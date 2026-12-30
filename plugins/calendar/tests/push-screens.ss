@@ -2,7 +2,7 @@
 (import (tuna) (test) (test-runner) (test-user) (calendar) (calendar store) (calendar sync) (calendar screen)
         (calendar-test server) (calendar-test account) (calendar-test sides) (calendar-test page)
         (processes) (buffers) (document) (views) (layout) (modes)
-        (command-picker) (completion) (minibuffer) (codicons))
+        (command-picker) (completion) (minibuffer) (codicons) (only (datetime) make-plain-date))
 
 (putenv "TZ" "Europe/London")
 
@@ -239,3 +239,43 @@
   (wait-until (lambda () (not (contains? (page-text) "Changed in two places"))))
   (sync!)
   (check-equal? 2 (length (calendar-test/server:names server "work"))))
+
+(define (split-conflicted!)
+  (fresh!)
+  (calendar-test/sides:make! "Standup" 3 10 14)
+  (calendar-test/sides:edit! "Standup" "RRULE" "RRULE:FREQ=WEEKLY;COUNT=4")
+  (sync!)
+  (unless (equal? "*calendar*" (buffer-name)) (press! "q"))
+  (go-to! "Lunch")
+  (calendar-test/page:jump! "24 mar 2027")
+  (wait-until (lambda () (equal? "Standup" (on))))
+  (press! "M-<down>")
+  (press! "RET")
+  (wait-until (lambda () (pair? (elements "transient-title"))))
+  (press! "f")
+  (wait-until (lambda () (equal? "waiting" (mark "Standup"))))
+  (server-change! "Standup" "LOCATION" "LOCATION:Cafe")
+  (sync!)
+  (open-page! "Standup"))
+
+(define (standups)
+  (length (filter (lambda (o) (equal? "Standup" (calendar/store:occurrence-title o)))
+            (calendar/store:events (make-plain-date 2027 3 1) (make-plain-date 2027 5 1)))))
+
+(test "changed in two places, on a series split here: s asks before it deletes the later half, and n changes nothing"
+  (split-conflicted!)
+  (press! "s")
+  (asks! "Taking the server's deletes the series Standup from Wednesday 24 March, changed here. Take it? (y or n) ")
+  (press! "n")
+  (wait-until (lambda () (equal? "" (question))))
+  (check (contains? (page-text) "Changed in two places"))
+  (check-equal? 2 (length (calendar/store:events (make-plain-date 2027 3 24) (make-plain-date 2027 4 1)))))
+
+(test "changed in two places, on a series split here: s and y take the server's, and the series is whole"
+  (press! "s")
+  (wait-until (lambda () (not (equal? "" (question)))))
+  (press! "y")
+  (wait-until (lambda () (not (contains? (page-text) "Changed in two places"))))
+  (sync!)
+  (check-equal? 4 (standups))
+  (check-equal? #t (calendar-test/sides:agreement server)))

@@ -1005,15 +1005,31 @@
   (%side-answer! id 'conflict calendar/reconcile:keep-mine
     (lambda (sides) (calendar/reconcile:sides-data (calendar/reconcile:keep-theirs sides)))))
 
+;; The later half split from ROW and not known to be settled, or #f.
+(define (%later-half db row)
+  (let ([later (and (%row-waits row) (%row-numbered db (%row-waits row)))])
+    (and later (calendar/reconcile:sides-data (%row-sides later)) later)))
+
+(define (later-half id)
+  "Returns the data of the later half that keep-theirs! of the event numbered ID deletes, or #f."
+  (open!)
+  (%in-turn
+    (lambda ()
+      (%load!)
+      (%on-database
+        (lambda ()
+          (let* ([row (%row-numbered %database id)]
+                 [later (and row (%later-half %database row))])
+            (and later (calendar/reconcile:sides-data (%row-sides later)))))))))
+
 (define (keep-theirs! id)
   "Takes the server's for every field of the event numbered ID that both sides changed, and returns whether undo! takes it back. A series split here and not yet sent is made whole again, and its later half deleted."
   (if (%waits-for id)
       (%answer! id 'conflict
         (lambda (db row sides)
-          (let ([later (%row-numbered db (%row-waits row))])
+          (let ([later (%later-half db row)])
             (%stop-waiting! db (%row-id row))
-            (when (and later (calendar/reconcile:sides-data (%row-sides later)))
-              (%save-gone! db later (calendar/reconcile:deleted-here (%row-sides later))))
+            (when later (%save-gone! db later (calendar/reconcile:deleted-here (%row-sides later))))
             (values (if later (list (%row-id later)) '()) (calendar/reconcile:take-server sides))))
         #f)
       (%side-answer! id 'conflict calendar/reconcile:keep-theirs
@@ -1768,6 +1784,12 @@
                    (calendar/event:answer component addresses) (calendar/event:repeats? parsed o) expanded?
                    (calendar/event:notes component) (calendar/event:zone-name component) (%state calendar resource))))
           found)))))
+
+(define (moved-ref ref date title)
+  "Returns the ref of the event of the number of REF and of TITLE that starts on the plain date DATE, which a change may have given another instance, or REF when none does."
+  (let ([found (find (lambda (o) (and (= (car ref) (car (occurrence-ref o))) (equal? date (start-date o)) (string=? title (occurrence-title o))))
+                 (events date (plain-date-add date (span [days 1]))))])
+    (if found (occurrence-ref found) ref)))
 
 (define (start-date o)
   "Returns the date, in the shown zone, on which the occurrence O starts."

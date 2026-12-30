@@ -293,13 +293,62 @@
                  (loop (cdr fields)
                    (if (null? (ical-find-components mine field))
                        (%with-components (%with-lines out field (%lines mine field)) field '())
-                       (%with-components out field (ical-find-components mine field)))
+                       (%with-components out field
+                         (%components-with-server-lines (if base (ical-find-components base field) '())
+                           (ical-find-components mine field) (ical-find-components theirs field))))
                    #t)]
                 [(eq? choice 'union)
                  (loop (cdr fields)
                    (%with-lines out field (%union base mine theirs base-calendar mine-calendar theirs-calendar field))
                    #t)]
                 [else (loop (cdr fields) out used-mine?)])))))))
+
+;; Which of THERE each of CHOSEN, the alarms of an event, stands for, as pairs:
+;; the one set for the same time, else, where mine set another time, the next
+;; one BASE also has.
+(define (%counterparts base chosen there)
+  (define (same-time? a b)
+    (and (string=? (ical-component-name a) (ical-component-name b)) (%field=? a b "ACTION") (%field=? a b "TRIGGER")))
+  (define (pair-each pairs match?)
+    (fold-left
+      (lambda (pairs c)
+        (let ([t (and (not (assq c pairs))
+                      (find (lambda (t) (and (match? c t) (not (exists (lambda (p) (eq? t (cdr p))) pairs)))) there))])
+          (if t (cons (cons c t) pairs) pairs)))
+      pairs chosen))
+  (pair-each (pair-each '() same-time?)
+    (lambda (c t)
+      (and (string=? (ical-component-name c) (ical-component-name t))
+           (exists (lambda (b) (same-time? b t)) base)))))
+
+;; CHOSEN, taken in the place of THERE, with the lines THERE alone has: a
+;; server that writes a line into what it stores writes it again after every
+;; write without it, so the change never counts as sent.
+(define (%with-server-lines base chosen there)
+  (make-ical-component (ical-component-name chosen)
+    (append (ical-component-properties chosen)
+      (remp (lambda (p)
+              (let ([name (ical-property-name p)])
+                (or (member name %when-names) (ical-find-property chosen name)
+                    (and base (ical-find-property base name)))))
+        (ical-component-properties there)))
+    (%components-with-server-lines (if base (ical-component-components base) '())
+      (ical-component-components chosen) (ical-component-components there))))
+
+(define (%components-with-server-lines base chosen there)
+  (let ([pairs (%counterparts base chosen there)])
+    (define (named? c list)
+      (exists (lambda (x) (string=? (ical-component-name c) (ical-component-name x))) list))
+    (append
+      (map (lambda (c)
+             (cond
+               [(assq c pairs) =>
+                (lambda (p)
+                  (let ([old (%counterparts '() (list (cdr p)) base)])
+                    (%with-server-lines (and (pair? old) (cdar old)) c (cdr p))))]
+               [else c]))
+        chosen)
+      (remp (lambda (c) (or (named? c chosen) (named? c base))) there))))
 
 ;; CALENDAR with ENTRIES, each a pair of a key and an event, and ZONES, each
 ;; in the place of the one it stands for, so that what was not changed stays
@@ -374,7 +423,11 @@
     (when series-clash? (clash! "When"))
     (map (lambda (key)
              (let*-values ([(b m t) (%sides-of base mine theirs key)])
-               (define (preferred) (if (eq? side 'mine) m t))
+               (define (preferred)
+                 (cond
+                   [(eq? side 'theirs) t]
+                   [(and m t) (%with-server-lines b m t)]
+                   [else m]))
                (define (component-merged b m t)
                  (%merge-component b m t
                    (list (and (pair? (%version-calendars base)) (car (%version-calendars base)))

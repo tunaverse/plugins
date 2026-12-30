@@ -278,3 +278,44 @@
                 [(theirs) (%series %weekly (%instance "SUMMARY:theirs" "DTSTART:20270308T090000Z" "DTEND:20270308T100000Z"))]
                 [(merged clashes) (calendar/merge:merge base mine theirs)])
     (check (member "When" clashes))))
+
+;; A server that writes lines of its own into what it stores puts them back
+;; after each write that leaves them out, so the change never counts as sent.
+(define (%alarm trigger . lines)
+  (append (list "BEGIN:VALARM" "ACTION:DISPLAY" (string-append "TRIGGER:" trigger)) lines '("END:VALARM")))
+
+(test "keep mine keeps the server's own lines in an instance mine takes whole"
+  (let* ([instance (lambda lines (apply %instance "SUMMARY:one" "DTSTART:20270308T090000Z" "DTEND:20270308T100000Z" lines))]
+         [base (%series %weekly (apply instance (%alarm "-PT5M")))]
+         [mine (%series (append (list-head %weekly 4) '("RRULE:FREQ=WEEKLY;COUNT=2"))
+                 (apply instance (%alarm "-PT5M")))]
+         [theirs (%series %weekly (apply instance "X-SERVER:kept" (%alarm "-PT5M" "X-ALARM:kept")))])
+    (check-equal? '(#f ("When"))
+      (call-with-values (lambda () (calendar/merge:merge base mine theirs)) list))
+    (let ([kept (calendar/merge:keep-mine base mine theirs)])
+      (check (%holds? kept "RRULE:FREQ=WEEKLY;COUNT=2"))
+      (check (%holds? kept "X-SERVER:kept"))
+      (check (%holds? kept "X-ALARM:kept")))))
+
+(test "keep mine keeps the server's own lines in an alarm both changed"
+  (let* ([event (lambda (alarm . lines) (%series (append %weekly lines alarm)))]
+         [base (event (%alarm "-PT5M"))]
+         [mine (event (%alarm "-PT10M"))]
+         [theirs (event (%alarm "-PT5M" "X-WR-ALARMUID:a") "X-SERVER:kept")])
+    (check-equal? '(#f ("Alarms"))
+      (call-with-values (lambda () (calendar/merge:merge base mine theirs)) list))
+    (let ([kept (calendar/merge:keep-mine base mine theirs)])
+      (check (%holds? kept "TRIGGER:-PT10M"))
+      (check (not (%holds? kept "TRIGGER:-PT5M")))
+      (check (%holds? kept "X-WR-ALARMUID:a"))
+      (check (%holds? kept "X-SERVER:kept")))))
+
+(test "keep mine leaves out an alarm's lines when mine took the alarm away"
+  (let* ([event (lambda alarms (%series (apply append %weekly alarms)))]
+         [base (event (%alarm "-PT5M") (%alarm "-PT1H"))]
+         [mine (event (%alarm "-PT1H"))]
+         [theirs (event (%alarm "-PT5M" "X-ALARM:five") (%alarm "-PT1H" "X-ALARM:hour"))]
+         [kept (calendar/merge:keep-mine base mine theirs)])
+    (check (%holds? kept "X-ALARM:hour"))
+    (check (not (%holds? kept "X-ALARM:five")))
+    (check (not (%holds? kept "TRIGGER:-PT5M")))))

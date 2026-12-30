@@ -49,7 +49,8 @@
                                    [data-tuna-at (views:keymap-mark link-keymap)])
           (%attribute node 'url))))
 
-(buffers:define-kind %link (content atom) (inline) (text (lambda (node) (%attribute node 'url))) (draw %draw-link))
+(buffers:define-kind %link (content atom) (inline) (text (lambda (node) (%attribute node 'url))) (draw %draw-link)
+  (keymap link-keymap))
 
 (define (%text class . content)
   (apply %line (list (cons 'class class)) (append content '("\n"))))
@@ -468,6 +469,11 @@
            (unless (string=? (buffers:name b) (%name o)) (buffers:rename! b (buffers:free-name (%name o))))
            (%write! b o)
            b))))
+
+(define (follow! from ref date title)
+  "Shows the event of REF and of TITLE on the plain date DATE on the page, when it shows FROM, which a change moved there."
+  (when (and (buffer) (equal? from %ref))
+    (show! (calendar/store:moved-ref ref date title) date)))
 
 (define (%changed)
   (when (and (buffer) %ref)

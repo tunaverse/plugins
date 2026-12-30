@@ -1,6 +1,6 @@
 #!tuna
 (plugin (calendar moving))
-(import (calendar screen) (calendar store) (calendar grid) (calendar form) (calendar text) (calendar event) (calendar confirm)
+(import (calendar screen) (calendar store) (calendar grid) (calendar form) (calendar text) (calendar event) (calendar confirm) (calendar page)
         (keys) (views) (layout) (web) (ask) (tables)
         (only (datetime) instant->zoned-date-time instant-add instant-seconds zoned-date-time-instant
               zoned-date-time-time-zone zoned-date-time->plain-date zoned-date-time-hour zoned-date-time-minute
@@ -212,9 +212,9 @@
            (calendar/screen:set-ghost! #f)
            (when ref
              (calendar/screen:tell! said)
-             (calendar/screen:point-at! v ref
-               (if (calendar/store:occurrence-all-day? (%held-occurrence held)) from (zoned-date-time->plain-date from))
-               (%title held))))))]))
+             (let ([date (if (calendar/store:occurrence-all-day? (%held-occurrence held)) from (zoned-date-time->plain-date from))])
+               (calendar/screen:point-at! v ref date (%title held))
+               (calendar/page:follow! (%held-ref held) ref date (%title held)))))))]))
 
 (define (make! v first last times dragged?)
   "Reads a new event from one line and adds it, its days and times those FIRST, LAST and TIMES say when the line names none, and puts point of V on it. DRAGGED? as for calendar/form:quick!."

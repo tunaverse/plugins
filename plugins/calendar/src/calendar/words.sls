@@ -173,8 +173,22 @@
     (assertion-violation 'calendar/words:read-date "not a string and a plain date" text today))
   (let ([words (list->vector (map %plain (split text)))])
     (and (> (vector-length words) 0)
-         (let-values ([(count first last weekday?) (%date-at words 0 today)])
+         (let-values ([(count first last weekday?) (%dated-range-at words 0 today)])
            (and (eqv? count (vector-length words)) first)))))
+
+(define (%dated-range-at words i today)
+  "As %range-at, but a weekday written before a date, as tue 9 feb, leaves the day to the date."
+  (define (word k) (if (< k (vector-length words)) (vector-ref words k) ""))
+  (define (none) (values #f #f #f #f))
+  (let-values ([(count first last weekday?)
+                ;; "fri next week" names the Friday, not the day a week from today.
+                (if (and (%weekday-of (word i)) (not (%weekday-of (word (+ i 1)))) (not (member (word (+ i 1)) '("today" "tomorrow" "next"))))
+                    (%date-at words (+ i 1) today)
+                    (none))])
+    (if count
+        (let-values ([(count first last weekday?) (%range-at words (+ i 1) today)])
+          (values (and count (+ count 1)) first last weekday?))
+        (%range-at words i today))))
 
 (define-record-type (%token %make-token %token?)
   (sealed #t)
@@ -421,7 +435,7 @@
                           (values #f #f))]
                      [(minutes length-count) (if length (values #f #f) (length-at i))]
                      [(date-count date-first date-last date-weekday?)
-                      (if first (values #f #f #f #f) (%range-at words i today))]
+                      (if first (values #f #f #f #f) (%dated-range-at words i today))]
                      [(bare-time bare-count) (if time (values #f #f) (time-at i (and after-date? (phrase-at? (+ i 1)))))])
           (cond
             [(and (not repeat) (of-every-month i))

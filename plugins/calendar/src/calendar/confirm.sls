@@ -119,12 +119,15 @@
                 (let ([start (calendar/event:occurrence-start o)])
                   (if (plain-date? start) start (zoned-date-time->plain-date start))))))))
 
-(define (%menu-title verb calendars)
+(define (%menu-title verb calendars later-kept?)
   (string-append verb " a repeating event: " (calendar/event:summary calendars)
     (let ([repeat (calendar/event:repeat calendars)])
       (if (and repeat (not (eq? repeat 'never)))
           (string-append ", " (calendar/text:repeat repeat 0))
-          ""))))
+          ""))
+    ;; The later ones would be a second event, which the guests of the first
+    ;; are not yet told of.
+    (if later-kept? ". Others are invited, so this and later ones is not offered" "")))
 
 (define (%entries ref choices)
   (let ([date (%occurrence-date ref)])
@@ -138,20 +141,14 @@
 ;; The menu's last line, which answers nothing.
 (define (%with-quit entries) (append entries (list (cons "q" "cancel"))))
 
-(define (%refused-later)
-  (ask:message "Others are invited, so this and later ones cannot be changed until invitations are sent"))
-
 ;; Which of CHOICES, a list of one, later and all, the act takes, or #f for a
 ;; quit.
 (define (%which-events verb ref calendars calendar choices)
-  (let* ([others? (invited? (calendar/store:data (car ref)) calendar)]
-         [later? (and (memq 'later choices)
+  (let* ([later? (and (memq 'later choices)
                       (calendar/event:splits? calendars (cdr ref)))]
-         [choices (filter (lambda (c) (or (not (eq? c 'later)) later?)) choices)])
-    (let ([answer (%series (%menu-title verb calendars) (%with-quit (%entries ref choices)))])
-      (cond
-        [(and (eq? answer 'later) others?) (%refused-later) #f]
-        [else answer]))))
+         [kept? (and later? (invited? (calendar/store:data (car ref)) calendar))]
+         [choices (filter (lambda (c) (or (not (eq? c 'later)) (and later? (not kept?)))) choices)])
+    (%series (%menu-title verb calendars kept?) (%with-quit (%entries ref choices)))))
 
 (define (%now) (current-instant))
 

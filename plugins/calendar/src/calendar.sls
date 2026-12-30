@@ -1,7 +1,7 @@
 #!tuna
 (plugin calendar)
 (import (calendar screen) (calendar store) (calendar grid) (calendar page) (calendar form) (calendar moving) (calendar words)
-        (calendar event) (calendar confirm) (calendar setup) (calendar panel) (calendar sync) (browse-url) (plugins)
+        (calendar event) (calendar text) (calendar confirm) (calendar setup) (calendar panel) (calendar sync) (browse-url) (plugins)
         (commands) (completion) (editing) (keys) (buffers) (views) (document) (layout) (ui) (status-line) (minibuffer) (ask) (isearch) (search) (web) (haml)
         (hooks) (tables))
 
@@ -142,7 +142,8 @@
          [part (and (document:node? node) (document:node-attribute node 'part #f))])
     (when part
       (layout:select! v)
-      (when clicked? (views:set-point! v (document:node-start node)))
+      ;; Toggle acts on the calendar point is on, which a move to the button would lose.
+      (when (and clicked? (not (equal? part "toggle"))) (views:set-point! v (document:node-start node)))
       (views:with-view v (%account-part part)))))
 
 (commands:define-command (%account-pick [event (keys:command-event)])
@@ -224,6 +225,12 @@
 (commands:define-command (color-calendar)
   "Offers colours for the calendar at point."
   (calendar/panel:pick! (%calendar-at-point)))
+
+(commands:define-command (%quit-panel)
+  "Puts away the colours offered, or else quits."
+  (if (calendar/panel:picking?)
+      (calendar/panel:pick! #f)
+      (commands:run keys:keyboard-quit)))
 
 (commands:define-command (day)
   "Shows one day, the date at point."
@@ -386,6 +393,11 @@
 (commands:define-command (%form-return)
   "Goes to the next field's line, and in the notes starts a line."
   (calendar/form:return!))
+
+(commands:define-command (%form-q)
+  "Types q where the form takes text; elsewhere leaves the form, which is kept until saved or thrown away."
+  (guard (c [(buffers:refused? c) (commands:run layout:quit-view)])
+    (commands:run editing:self-insert)))
 
 (commands:define-command (%press [event (keys:command-event)])
   "Takes hold of the event or the empty time under the pointer."
@@ -557,10 +569,22 @@
     (when (%guests-agree? "Change?" versions)
       (%tell-answer! (calendar/store:keep-mine! id) (string-append "Kept yours of " title ".")))))
 
+;; A series split here and not yet sent is made whole by taking the server's,
+;; which the question of the two sides does not say.
+(define (%later-half-agreed? id)
+  (let ([data (calendar/store:later-half id)])
+    (or (not data)
+        (let ([later (calendar/event:parse data)])
+          (ask:y-or-n?
+            (format "Taking the server's deletes the series ~a from ~a, changed here. Take it? "
+              (calendar/event:summary later)
+              (calendar/text:day (calendar/event:first-date later (calendar/store:shown-zone)))))))))
+
 (commands:define-command (take-servers)
   "Takes the server's for the fields both changed."
   (let-values ([(id title versions) (%answer-only 'conflict)])
-    (%tell-answer! (calendar/store:keep-theirs! id) (string-append "Took the server's " title "."))))
+    (when (%later-half-agreed? id)
+      (%tell-answer! (calendar/store:keep-theirs! id) (string-append "Took the server's " title ".")))))
 
 (define (%others versions)
   (let ([data (or (calendar/store:versions-data versions) (calendar/store:versions-server versions))]
@@ -794,7 +818,8 @@
   (list (cons "e" edit) (cons "C" duplicate) (cons "t" move-to)))
 
 (for-each (lambda (binding) (keys:bind! calendar/form:keymap (car binding) (cdr binding)))
-  (list (cons "C-c C-c" save) (cons "C-c C-k" discard) (cons "TAB" completion:complete-at-point) (cons "RET" %form-return)))
+  (list (cons "C-c C-c" save) (cons "C-c C-k" discard) (cons "TAB" completion:complete-at-point) (cons "RET" %form-return)
+    (cons "q" %form-q)))
 (keys:remap! calendar/form:keymap editing:kill-line %form-kill-line)
 (keys:bind! calendar/form:button-keymap "<mouse-1>" %form-button)
 (keys:bind! calendar/form:button-keymap "<down-mouse-1>" keys:ignore)
@@ -823,6 +848,7 @@
         (cons "RET" %account-enter) (cons "SPC" %account-toggle) (cons "o" %apple-page) (cons "u" change-server) (cons "G" sync)
         (cons "g" redraw)))
 (keys:remap! calendar/setup:keymap keys:keyboard-quit %cancel-account)
+(keys:remap! calendar/panel:keymap keys:keyboard-quit %quit-panel)
 (for-each (lambda (keymap)
             (for-each (lambda (key) (keys:bind! keymap key %next-row)) '("n" "C-n" "<down>"))
             (for-each (lambda (key) (keys:bind! keymap key %previous-row)) '("p" "C-p" "<up>")))

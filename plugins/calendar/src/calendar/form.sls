@@ -1,7 +1,7 @@
 #!tuna
 (plugin (calendar form))
 (import (calendar screen) (calendar store) (calendar grid) (calendar words) (calendar text) (calendar event) (calendar merge)
-        (calendar confirm)
+        (calendar confirm) (calendar page)
         (buffers) (document) (views) (modes) (layout) (text) (commands) (undo) (completion) (minibuffer) (saved) (hooks)
         (options) (ask) (tables) (keys) (web) (haml)
         (only (datetime) current-instant instant->zoned-date-time instant-add instant-seconds zoned-date-time-instant
@@ -563,15 +563,27 @@
     (set! %ghosting #f)
     (calendar/screen:set-ghost! #f)))
 
+;; A ghost stands for what a form in sight would save over or add.
+(define (%ghost-stands? form buffer)
+  (and (pair? (views:showing buffer))
+       (or (not (eq? (%form-kind form) 'edit))
+           (let ([current (calendar/store:data (car (%form-ref form)))])
+             (and current (%has? current (cdr (%form-ref form))))))))
+
 ;; After each batch a form typed in says again what it reads, and draws where
-;; it would land.
+;; it would land, or no longer does.
 (define (%after-batch ended)
   (vector-for-each
     (lambda (buffer)
       (let ([form (eq-hashtable-ref %forms buffer #f)])
-        (when (and form (buffers:live? buffer) (not (= (buffers:version buffer) (%form-version form))))
+        (when (and form (buffers:live? buffer))
           (guard (c [(not (or (cancelled? c) (warning-only? c))) (report c)])
-            (%show-ghost! form (%echo! form))))))
+            (let ([typed? (not (= (buffers:version buffer) (%form-version form)))])
+              (cond
+                [(not (%ghost-stands? form buffer))
+                 (%clear-ghost! form)
+                 (when typed? (%echo! form))]
+                [(or typed? (not %ghosting)) (%show-ghost! form (%echo! form))]))))))
     (hashtable-keys %forms))
   (ended))
 
@@ -820,7 +832,8 @@
                          [(%reading-start reading) => %shown-date]
                          [else (%shown-date-of result (%form-first form))])])
              (%close! form buffer)
-             (%show-saved! result date (%said-title title) (string-append "Saved " (%said-title title))))))])))
+             (%show-saved! result date (%said-title title) (string-append "Saved " (%said-title title)))
+             (calendar/page:follow! ref result date (%said-title title)))))])))
 
 (define (%shown-date-of ref fallback)
   (let ([o (calendar/store:find-occurrence ref fallback)])
@@ -966,7 +979,8 @@
                         (calendar/event:make-change #f #f #f from to #f #f) #f #f)])
           (when result
             (%show-saved! result (%shown-date from) title
-              (string-append "Moved " title " to " (%moment-words from) "."))))))))
+              (string-append "Moved " title " to " (%moment-words from) "."))
+            (calendar/page:follow! ref result (%shown-date from) title)))))))
 
 (advice-add! batch-ended %after-batch)
 (hooks:add! buffers:killed %killed)

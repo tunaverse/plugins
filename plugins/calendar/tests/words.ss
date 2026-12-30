@@ -55,7 +55,9 @@
       ("Walk /nowhere" "Walk /nowhere" "2027-03-03" "2027-03-03" #f #f "" #f)
       ("Pay 31 feb" "Pay 31 feb" "2027-03-03" "2027-03-03" #f #f "" #f)
       ("Review 14-12 jan" "Review 14-12 jan" "2027-03-03" "2027-03-03" #f #f "" #f)
-      ("Gym every tue 18:00" "Gym" "2027-03-09" "2027-03-09" ,(hm 18 0) ,(hm 19 0) "" #f))))
+      ("Gym every tue 18:00" "Gym" "2027-03-09" "2027-03-09" ,(hm 18 0) ,(hm 19 0) "" #f)
+      ("Dinner tue 9 feb 8am" "Dinner" "2027-02-09" "2027-02-09" ,(hm 8 0) ,(hm 9 0) "" #f)
+      ("Trip fri jan 8" "Trip" "2027-01-08" "2027-01-08" #f #f "" #f))))
 
 (test "a range across twelve ends after midday, and one from late to early runs overnight"
   (check-lines 24
@@ -98,7 +100,7 @@
       (check-equal? (cdr row)
         (let ([date (calendar/words:read-date (car row) today)]) (and date (plain-date->iso8601 date)))))
     '(("12 jan" . "2027-01-12") ("fri" . "2027-01-01") ("next month" . "2027-01-30") ("+3w" . "2027-01-20")
-      ("2027-05-01" . "2027-05-01") ("jan 12" . "2027-01-12") ("today" . "2026-12-30")
+      ("2027-05-01" . "2027-05-01") ("jan 12" . "2027-01-12") ("today" . "2026-12-30") ("tue 9 feb" . "2027-02-09")
       ("blorp" . #f) ("12 jan 3pm" . #f) ("" . #f))))
 
 ;; A line typed for a time dragged on the grid: from 14:15 to 16:00 on the day

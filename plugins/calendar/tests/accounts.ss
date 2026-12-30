@@ -128,6 +128,11 @@
   (press! "C-n")
   (press! "SPC")
   (wait-until (lambda () (equal? "false" (test-user:element-attribute (cadr (elements "calendar-pick")) "aria-checked"))))
+  (for-each
+    (lambda (checked)
+      (click! (find (lambda (e) (contains? (test-user:element-text e) "Toggle")) (elements "ui-button")))
+      (wait-until (lambda () (equal? checked (test-user:element-attribute (cadr (elements "calendar-pick")) "aria-checked")))))
+    '("true" "false"))
   (press! "RET")
   (wait-until (lambda () (= 1 (length (calendar/store:synced-accounts)))))
   (synced!)
@@ -274,6 +279,10 @@
   (press! "C-n")
   (press! "RET")
   (wait-until (lambda () (equal? "pink" (calendar/store:calendar-color (stored-calendar "Work")))))
+  (wait-until (lambda () (null? (elements "calendar-color-choice"))))
+  (press! "#")
+  (wait-until (lambda () (= 6 (length (elements "calendar-color-choice")))))
+  (press! "C-g")
   (wait-until (lambda () (null? (elements "calendar-color-choice")))))
 
 (test "jump from the small month: ‹ › turn it, and a click on a day shows that day's week"
@@ -315,7 +324,15 @@
     (check-equal? '("https://meet.example/abc" "https://docs.example/x") (map test-user:element-text links))
     (click! (car links))
     (wait-until (lambda () (equal? '("https://meet.example/abc") opened))))
-  (check-equal? "*event Call*" (buffer-name)))
+  (check-equal? "*event Call*" (buffer-name))
+  (set! opened '())
+  (let* ([v (layout:selected-view)] [doc (buffers:document (views:buffer v))])
+    (views:set-point! v
+      (let loop ([p 0])
+        (let ([token (document:token doc p)])
+          (if (and (document:node? token) (document:node-attribute token 'url #f)) p (loop (+ p 1)))))))
+  (press! "RET")
+  (wait-until (lambda () (equal? '("https://meet.example/abc") opened))))
 
 (define (messages)
   (let* ([b (buffers:find "*Messages*")] [doc (buffers:document b)])

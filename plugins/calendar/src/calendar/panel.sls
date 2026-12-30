@@ -333,6 +333,8 @@
       (map (lambda (c) (cons (calendar/store:calendar-id c) (and (not alone?) (not (eqv? id (calendar/store:calendar-id c))))))
         all))))
 
+(define (picking?) "Returns whether the colours of a calendar are offered." (and %picking #t))
+
 (define (pick! id)
   "Offers the colours under the calendar numbered ID, or puts them away for #f or a second time."
   (set! %picking (and (not (eqv? %picking id)) id))

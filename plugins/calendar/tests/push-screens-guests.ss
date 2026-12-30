@@ -156,6 +156,23 @@
   (check-equal? 1 (calendar-test/sides:count-of "PUT"))
   (check (contains? (calendar-test/server:text server "work" "Lunch@calendar.example.ics") "EXDATE;TZID=Europe/London:")))
 
+(test "a repeating event others are invited to is not offered this and later ones, and the menu says why"
+  (fresh!)
+  (server-change! "Lunch" "RRULE" "RRULE:FREQ=WEEKLY;COUNT=3")
+  (server-change! "Lunch" "ATTENDEE" "ATTENDEE:mailto:ana@x.example")
+  (sync!)
+  (clear!)
+  (calendar-test/page:jump! "17 mar 2027")
+  (wait-until (lambda () (equal? "Lunch" (on))))
+  (press! "D")
+  (wait-until (lambda () (pair? (elements "transient-title"))))
+  (check (contains? (text-of "transient-title") "Others are invited, so this and later ones is not offered"))
+  (check (not (contains? (text-of "transient-entry") "this and later ones")))
+  (check (contains? (text-of "transient-entry") "only this one"))
+  (press! "q")
+  (wait-until (lambda () (null? (elements "transient-title"))))
+  (check-equal? 0 (writes)))
+
 (test "remove an account with changes not sent: they are named, and q keeps the account"
   (fresh!)
   (go-to! "Lunch")

@@ -307,7 +307,10 @@
   "Moves point in V to the event N on in the same day."
   (let* ([atoms (%atom-positions (buffer))]
          [at (date v)]
-         [stops (remp (lambda (a) (%kind? (cdr a) "h")) (%day-stops atoms (%iso at)))]
+         ;; A count of hidden events shows only at some widths, which only the
+         ;; page knows, and each event it counts is a stop itself.
+         [stops (remp (lambda (a) (or (%kind? (cdr a) "h") (%kind? (cdr a) "p")))
+                  (%day-stops atoms (%iso at)))]
          [point (views:point v)]
          [index (let loop ([rest stops] [i 0])
                   (cond [(null? rest) #f] [(= (car (car rest)) point) i] [else (loop (cdr rest) (+ i 1))]))])
@@ -369,11 +372,7 @@
 (define (point-at! v ref at title)
   "Shows the date AT in V, point on the event of the number of REF and of TITLE there, which a change may have given another instance."
   (%show-date! at)
-  (let* ([found (find (lambda (o) (and (= (car ref) (car (calendar/store:occurrence-ref o)))
-                                      (equal? at (calendar/store:start-date o))
-                                      (string=? title (calendar/store:occurrence-title o))))
-                  %shown)]
-         [ref (if found (calendar/store:occurrence-ref found) ref)])
+  (let ([ref (calendar/store:moved-ref ref at title)])
     (let ([atoms (%atom-positions (buffer))])
       (%set-point! v (or (%ref-position atoms ref at) (%day-position atoms at -1))))))
 

@@ -160,6 +160,15 @@
   (press! "<up>")
   (wait-until (lambda () (equal? "Ana in Lisbon" (on)))))
 
+;; Events that overlap carry a count of those a narrow day hides, which a wide
+;; one does not show.
+(test "move within a day: C-n stays on events, never on a count of hidden ones"
+  (for-each (lambda (title) (add! title (at 4 7 12 0) (at 4 7 13 0))) '("First lane" "Second lane" "Third lane"))
+  (jump! "7 apr 2027")
+  (wait-until (lambda () (member (on) '("First lane" "Second lane" "Third lane"))))
+  (for-each (lambda (i) (press! "C-n")) (iota 4))
+  (check (member (on) '("First lane" "Second lane" "Third lane"))))
+
 (test "past the last event within three months, n says there is no later one"
   (jump! "1 jan 2028")
   (press! "n")
