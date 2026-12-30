@@ -39,7 +39,7 @@
 
   /* On a phone the state and author leave a title no room beside them. */
   @container (max-width: 40rem) {
-    .line:has(.git-forge-row-margin) {
+    .ui-section[data-type="forge-topic"] .ui-section-heading > .line {
       white-space: pre-wrap;
       padding-inline-start: 2ch;
       text-indent: -2ch;
