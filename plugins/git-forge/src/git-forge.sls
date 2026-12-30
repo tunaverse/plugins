@@ -3,7 +3,7 @@
 (import (git-forge failure) (git-forge model) (git-forge backend) (git-forge github) (git-forge store)
         (git-forge remote) (git-forge diff) (git-forge checkout) (git-forge auth) (git-forge rows) (git-forge page)
         (git) (git-mode) (git-status) (git-diff) (git-log) (git-branches) (git-worktrees) (diff) (diff-sections)
-        (projects) (ui) (buffers) (document) (views) (layout) (modes) (keys) (commands) (ask) (transient) (files)
+        (projects) (url) (ui) (buffers) (document) (views) (layout) (modes) (keys) (commands) (ask) (transient) (files)
         (faces) (web) (browse-url) (kill-ring) (tables) (options) (hooks))
 
 (define %self (current-owner))
@@ -211,12 +211,24 @@
       [(eq? (car (car detail)) 'raised) (raise (cdr (car detail)))]
       [else (cdr (car detail))])))
 
+;; An address made from a host name is read back, as a request reads it, so
+;; that no odd name takes the token elsewhere. One of api-addresses is the
+;; user's own to choose.
+(define (%api-address backend host)
+  (cond
+    [(assoc host (api-addresses)) => cdr]
+    [else
+     (let* ([address ((git-forge/backend:backend-address backend) host)]
+            [to (url-host (string->url address))])
+       (unless (and to (member (host->string to) (list host (string-append "api." host))))
+         (git-forge/failure:fail 'insecure (string-append "The token for " host " goes to no other host")))
+       address)]))
+
 (define (%fetch request cursor)
   (let* ([backend (%backend request)]
          [fetch (git-forge/backend:able backend (git-forge/backend:backend-fetch backend) "read")]
          [host (git-forge/model:host-name (%request-host request))]
-         [address (cond [(assoc host (api-addresses)) => cdr]
-                        [else ((git-forge/backend:backend-address backend) host)])]
+         [address (%api-address backend host)]
          [credential ((git-forge/backend:backend-sign-in backend) host)])
     (guard (c [(and (git-forge/failure:failure? c) (eq? (git-forge/failure:failure-kind c) 'token-refused))
                ((git-forge/backend:backend-refused backend) host)
@@ -434,8 +446,12 @@
 
 (define (%forge-of git-repository)
   (guard (c [(and (git-forge/failure:failure? c) (eq? (git-forge/failure:failure-kind c) 'unsupported)) #f])
-    (let ([base (repository git-repository)])
-      (and (tables:ref git-forge/backend:backends (git-forge/model:repository-kind base)) base))))
+    (let* ([base (repository git-repository)]
+           [backend (tables:ref git-forge/backend:backends (git-forge/model:repository-kind base))])
+      (and backend
+           ((git-forge/backend:backend-trusted? backend)
+             (git-forge/model:host-name (git-forge/model:repository-host base)))
+           base))))
 
 (define (%branch-request git-repository status)
   (let ([branch (git:status-branch status)])

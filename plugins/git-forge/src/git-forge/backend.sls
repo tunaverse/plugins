@@ -2,7 +2,9 @@
 (plugin (git-forge backend))
 (import (git-forge failure) (tables))
 
-;; ADDRESS gives the API's URL for a host name. SIGN-IN, called on the main
+;; TRUSTED? says whether a host name, which comes from a remote's address
+;; anyone may have written, is one to ask at all. ADDRESS gives the API's URL
+;; for a host name. SIGN-IN, called on the main
 ;; thread, returns the credential of a host; REFUSED forgets it. FETCH,
 ;; called on a thread of its own, returns the document of a request; a list's
 ;; holds "nodes", "total", "more", "cursor" and "partial". READ turns a
@@ -10,7 +12,7 @@
 ;; head in its repository. A field a forge cannot do is #f.
 (define-record-type backend
   (sealed #t)
-  (fields name address sign-in refused fetch read pull-ref))
+  (fields name trusted? address sign-in refused fetch read pull-ref))
 
 (tables:define-table backends
   "Maps a forges:kind to a git-forge/backend:backend, which reads its pull requests and issues.")

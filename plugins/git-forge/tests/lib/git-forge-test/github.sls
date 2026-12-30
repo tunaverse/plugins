@@ -21,17 +21,24 @@
       ""))
 
 (define (install-gh!)
-  "Puts a gh first on PATH that gives the token, unless signed out."
+  "Puts a gh first on PATH that gives the token, unless signed out. As gh does, it answers for a host it holds nothing for only with a token for GitHub Enterprise; it holds github.com, the hosts of github.example and those trust! names."
   (unless (file-directory? %home) (mkdir %home))
   (%write! (string-append %home "/gh")
     (string-append "#!/bin/sh\n"
                    "echo \"$*\" >> " %home "/calls\n"
                    "[ -f " %home "/signed-out ] && { echo 'no oauth token found' >&2; exit 1; }\n"
+                   "for last; do :; done\n"
+                   "case $last in github.com|github.example|*.ghe.com) ;; *) grep -qxF \"$last\" " %home "/hosts 2>/dev/null"
+                   " || [ -n \"$GH_ENTERPRISE_TOKEN\" ] || { echo \"no oauth token found for $last\" >&2; exit 1; } ;; esac\n"
                    "echo " token "\n"))
   (chmod (string-append %home "/gh") #o755)
   (putenv "PATH" (string-append %home ":" (getenv "PATH"))))
 
 (define (gh-calls) (%read (string-append %home "/calls")))
+
+(define (trust! hosts)
+  "Signs the gh of install-gh! in to HOSTS as well, and to no other it had been."
+  (%write! (string-append %home "/hosts") (apply string-append (map (lambda (h) (string-append h "\n")) hosts))))
 
 (define (sign-out!) (%write! (string-append %home "/signed-out") ""))
 

@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (git) (hooks) (options) (sqlite)
+(import (tuna) (test) (test-runner) (git) (hooks) (options) (sqlite) (tables) (forges)
         (git-forge) (git-forge model) (git-forge failure) (git-forge store)
         (git-forge-test github) (git-forge-test repositories))
 
@@ -7,6 +7,10 @@
 
 (git-forge-test/github:install-gh!)
 (git-forge-test/github:start!)
+;; Named, so they are hosts to ask also while gh is signed out or missing.
+(tables:set! forges:forges 'test
+  (forges:forge (forges:kind github) '("github.example" "nogh.example" "offline.example" "plain.example") #f))
+(git-forge-test/github:trust! '("offline.example" "plain.example"))
 
 (define host (git-forge/model:make-host 'github "github.example"))
 (define widget (git-forge/model:make-repository host "octo" "widget"))

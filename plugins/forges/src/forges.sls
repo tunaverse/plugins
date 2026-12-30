@@ -61,9 +61,17 @@
   (let* ([p (%without-suffix p "/")] [p (%without-suffix p ".git")])
     (if (and (fx> (string-length p) 0) (char=? (string-ref p 0) #\/)) (substring p 1 (string-length p)) p)))
 
+;; A host is dialled and may be sent a token, and a program that reads an
+;; address otherwise could take a ? or a % in it for the end of the host, or
+;; a letter that looks like another for it. Tested before string-downcase,
+;; which turns some letters outside ASCII into ones inside.
+(define (%host-character? c)
+  (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9) (char=? c #\.) (char=? c #\-)))
+
 (define (%make-remote-from host path)
   (let ([path (%trimmed-path path)])
-    (and (fx> (string-length host) 0) (fx> (string-length path) 0) (%make-remote (string-downcase host) path))))
+    (and (fx> (string-length host) 0) (for-all %host-character? (string->list host)) (fx> (string-length path) 0)
+         (%make-remote (string-downcase host) path))))
 
 (define (%authority-remote rest)
   (let* ([slash (or (%index-of rest #\/ 0) (string-length rest))]
