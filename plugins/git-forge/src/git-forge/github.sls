@@ -10,8 +10,8 @@
 (define %pull-row
   (string-append
     "fragment PullRow on PullRequest {
-       __typename number title url state isDraft createdAt updatedAt author { login }
-       repository { nameWithOwner defaultBranchRef { name } }
+       __typename number title url state isDraft createdAt updatedAt author { login } viewerDidAuthor locked
+       repository { nameWithOwner isArchived viewerPermission defaultBranchRef { name } }
        baseRefName baseRefOid headRefName headRefOid headRepository { nameWithOwner } maintainerCanModify
        reviewDecision mergeable additions deletions changedFiles totalCommentsCount "
     %labels
@@ -26,8 +26,8 @@
 (define %issue-row
   (string-append
     "fragment IssueRow on Issue {
-       __typename number title url issueState: state createdAt updatedAt author { login }
-       repository { nameWithOwner } comments { totalCount } "
+       __typename number title url issueState: state createdAt updatedAt author { login } viewerDidAuthor locked
+       repository { nameWithOwner isArchived viewerPermission } comments { totalCount } "
     %labels " }"))
 
 (define (%page selection) (string-append "{ totalCount pageInfo { hasNextPage endCursor } nodes { " selection " } }"))
@@ -103,6 +103,8 @@
    ... on CheckRun { name status conclusion detailsUrl description: title isRequired(pullRequestNumber: $number) checkSuite { workflowRun { workflow { name } } } }
    ... on StatusContext { context state targetUrl description isRequired(pullRequestNumber: $number) }")
 
+(define %latest-review "state author { login } body submittedAt commit { oid }")
+
 (define (%timeline types events)
   (string-append "timelineItems(first: 100, itemTypes: [" types "]) " (%page events)))
 
@@ -113,6 +115,7 @@
          ... on PullRequest { id body ...PullRow "
     (%timeline %pull-types %pull-events)
     " reviewThreads(first: 100) " (%page %thread)
+    " latestReviews(first: 50) { nodes { " %latest-review " } }"
     " commits(first: 100) " (%page %commit)
     " head: commits(last: 1) { nodes { commit { statusCheckRollup { id contexts(first: 100) " (%page %check) " } } } } }
          ... on Issue { id body ...IssueRow "
@@ -233,6 +236,107 @@
           [else (git-forge/failure:fail 'unsupported "GitHub cannot read that")]))
       (lambda () (git-forge/graphql:close-client! client)))))
 
+(define (%posted-fields reviews?)
+  (string-append "id createdAt body viewerDidAuthor" (if reviews? " state commit { oid }" "")))
+
+(define (%backwards selection)
+  (string-append "{ pageInfo { hasPreviousPage startCursor } nodes { " selection " } }"))
+
+;; A comment's time is the forge's, so what was there at one look and what
+;; came after are told apart without this computer's clock.
+(define (%look-query reviews?)
+  (let ([posted (string-append "posted: " (if reviews? "reviews" "comments") "(last: 100) "
+                  (%backwards (%posted-fields reviews?)))])
+    (string-append
+      "query Look($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
+         topic: issueOrPullRequest(number: $number) {
+           ... on PullRequest { id ...PullRow " posted
+      " after: commits(last: 100) " (%backwards "commit { oid }") " }
+           ... on Issue { id ...IssueRow posted: comments(last: 100) " (%backwards (%posted-fields #f)) " } } } } "
+      %pull-row " " %issue-row)))
+
+(define (%older-query type connection selection)
+  (string-append "query LookOlder($id: ID!, $before: String) { node(id: $id) { ... on " type " { page: " connection
+                 "(last: 100, before: $before) " (%backwards selection) " } } }"))
+
+;; Calls (ENOUGH? NODES) with the nodes so far, newest first, and reads an
+;; older page until it says so or there is none.
+(define (%back connection send query id enough?)
+  (let loop ([connection connection] [nodes (reverse (%nodes connection))])
+    (if (or (enough? nodes) (not (%ref connection "pageInfo" "hasPreviousPage")))
+        nodes
+        (let ([page (%ref (send query (list (cons "id" id) (cons "before" (%ref connection "pageInfo" "startCursor"))))
+                      "node" "page")])
+          (unless page
+            (git-forge/failure:fail 'server "The answer lost a page part way"))
+          (loop page (append nodes (reverse (%nodes page))))))))
+
+(define (%posted node)
+  (git-forge/model:make-posted (%ref node "id") (%ref node "createdAt") (or (%ref node "body") "")
+    (%word %review-states (%ref node "state")) (%ref node "commit" "oid") (and (%ref node "viewerDidAuthor") #t)))
+
+(define (%standing host node send reviews? read since)
+  (let* ([id (%ref node "id")]
+         [pull? (equal? (%ref node "__typename") "PullRequest")]
+         [type (if pull? "PullRequest" "Issue")]
+         [reviews? (and pull? reviews?)]
+         [posted (%back (%ref node "posted") send
+                   (%older-query type (if reviews? "reviews" "comments") (%posted-fields reviews?)) id
+                   (lambda (nodes)
+                     (or (not since)
+                         (exists (lambda (n) (string<? (%ref n "createdAt") since)) nodes))))]
+         [head (and pull? (%ref node "headRefOid"))]
+         [since-read
+           (and read head
+                (if (string=? read head)
+                    0
+                    (let* ([is-read? (lambda (n) (string=? read (%ref n "commit" "oid")))]
+                           [commits (%back (%ref node "after") send
+                                      (%older-query type "commits" "commit { oid }") id
+                                      (lambda (nodes) (exists is-read? nodes)))])
+                      (let count ([rest commits] [n 0])
+                        (cond
+                          [(null? rest) #f]
+                          [(is-read? (car rest)) n]
+                          [else (count (cdr rest) (fx+ n 1))])))))])
+    (git-forge/model:make-standing id (%topic host node) head since-read (map %posted posted))))
+
+(define (%look token address host datum reviews? read since)
+  (let ([client (git-forge/graphql:make-client)])
+    (define (send query variables)
+      (let-values ([(data some?) (git-forge/graphql:query client address token host query variables)])
+        data))
+    (dynamic-wind
+      void
+      (lambda ()
+        (let* ([owner (cadr datum)] [name (caddr datum)] [number (cadddr datum)]
+               [node (%ref (send (%look-query reviews?)
+                             (list (cons "owner" owner) (cons "name" name) (cons "number" number)))
+                       "repository" "topic")])
+          (unless node
+            (git-forge/failure:fail 'not-found
+              (string-append host " has no #" (number->string number) " in " owner "/" name)))
+          (%standing (git-forge/model:make-host (forges:kind github) host) node send reviews? read since)))
+      (lambda () (git-forge/graphql:close-client! client)))))
+
+(define %add-comment
+  "mutation($subject: ID!, $body: String!) { addComment(input: {subjectId: $subject, body: $body}) { commentEdge { node { id } } } }")
+
+(define %add-review
+  "mutation($pull: ID!, $commit: GitObjectID, $event: PullRequestReviewEvent!, $body: String!) { addPullRequestReview(input: {pullRequestId: $pull, commitOID: $commit, event: $event, body: $body}) { pullRequestReview { id } } }")
+
+(define %events '((approve . "APPROVE") (request-changes . "REQUEST_CHANGES") (review . "COMMENT")))
+
+(define (%send token address host standing kind body commit)
+  (if (eq? kind 'comment)
+      (git-forge/graphql:mutate address token host %add-comment
+        (list (cons "subject" (git-forge/model:standing-subject standing)) (cons "body" body))
+        "addComment")
+      (git-forge/graphql:mutate address token host %add-review
+        (list (cons "pull" (git-forge/model:standing-subject standing)) (cons "commit" (or commit 'null))
+              (cons "event" (cdr (assq kind %events))) (cons "body" body))
+        "addPullRequestReview")))
+
 (define (%days year month day)
   (let* ([y (if (<= month 2) (- year 1) year)]
          [era (div y 400)]
@@ -350,6 +454,19 @@
                (count-of 'failed)
                (- (fold-left (lambda (n entry) (+ n (%ref entry "count"))) 0 counts) (count-of 'skipped))))))
 
+;; A verdict stands over a later comment, so who only commented comes from the
+;; latest reviews of all kinds; its author's replies to threads are no review
+;; of it.
+(define (%reviews node)
+  (let* ([verdicts (or (%each node "latestOpinionatedReviews" %review) '())]
+         [decided (map git-forge/model:review-author verdicts)]
+         [author (%login node "author")])
+    (append verdicts
+      (filter (lambda (review)
+                (and (eq? (git-forge/model:review-state review) 'commented)
+                     (not (member (git-forge/model:review-author review) (cons author decided)))))
+        (or (%each node "latestReviews" %review) '())))))
+
 (define (%pull node)
   (let ([rollup (let ([heads (%nodes (%ref node "rollup"))])
                   (and (pair? heads) (%ref (car heads) "commit" "statusCheckRollup")))])
@@ -362,7 +479,7 @@
       (and rollup (%word %check-states (%ref rollup "state")))
       (and rollup (%check-counts rollup))
       (or (%each node "reviewRequests" %requested) '())
-      (or (%each node "latestOpinionatedReviews" %review) '())
+      (%reviews node)
       (%each node "reviewThreads" %thread-of)
       ;; A pull request with no checks has no connection of them.
       (and (%ref node "reviewThreads") (or (%each node "checks" %check-of) '()))
@@ -378,7 +495,11 @@
       (or (%each node "assignees" (lambda (a) (%ref a "login"))) '())
       (if pull? (%ref node "totalCommentsCount") (%ref node "comments" "totalCount"))
       (and pull? (%pull node))
-      (%each node "timelineItems" %event))))
+      (%each node "timelineItems" %event)
+      (and (%ref node "viewerDidAuthor") #t)
+      (and (%ref node "locked") #t)
+      (and (%ref node "repository" "isArchived") #t)
+      (and (member (%ref node "repository" "viewerPermission") '("ADMIN" "MAINTAIN" "WRITE")) #t))))
 
 (define (%read host datum document)
   (if (eq? (car datum) 'topic)
@@ -396,4 +517,5 @@
 
 (tables:set! git-forge/backend:backends (forges:kind github)
   (git-forge/backend:make-backend "GitHub" git-forge/auth:trusted? %address git-forge/auth:token git-forge/auth:forget-token! %fetch %read
-    (lambda (number) (string-append "refs/pull/" (number->string number) "/head"))))
+    (lambda (number) (string-append "refs/pull/" (number->string number) "/head"))
+    %look %send))

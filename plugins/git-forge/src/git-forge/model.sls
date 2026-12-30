@@ -19,11 +19,13 @@
 
 ;; A pull request, or an issue when PULL is #f. TIMELINE is #f when only the
 ;; row of a list was read. STATE is open, closed or merged; times are seconds
-;; since the epoch; LABELS are (name . color) pairs.
+;; since the epoch; LABELS are (name . color) pairs. MINE? says you wrote it,
+;; WRITER? that you may write to its repository, and each of the four is #f
+;; where the forge was not asked.
 (define-record-type topic
   (sealed #t)
   (fields repository number title state draft? author url created updated body labels assignees comment-count
-          pull timeline))
+          pull timeline mine? locked? archived? writer?))
 
 ;; HEAD-REPOSITORY is "owner/name", #f once deleted. REVIEW-DECISION is
 ;; approved, changes-requested or review-required; MERGEABLE is mergeable or
@@ -75,3 +77,18 @@
 (define-record-type listing
   (sealed #t)
   (fields topics total more? partial?))
+
+;; A comment or a review of yours that the forge holds. TIME is the forge's
+;; own text of it, which sorts as time does; STATE and COMMIT are a review's.
+(define-record-type posted
+  (sealed #t)
+  (fields id time body state commit mine?))
+
+;; What a forge says of a topic as a message to it is about to be sent, or is
+;; looked for. SUBJECT is what a write names, HEAD a pull request's, and
+;; SINCE-READ how many commits came after the one asked about, #f when that
+;; one is no longer among them. POSTED are the latest comments or reviews,
+;; newest first.
+(define-record-type standing
+  (sealed #t)
+  (fields subject topic head since-read posted))

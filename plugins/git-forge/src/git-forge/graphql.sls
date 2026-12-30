@@ -36,19 +36,25 @@
 
 (define (close-client! client) (http-client-close! client))
 
+(define (%no-connection? c)
+  (memq (http-error-code c) '(couldnt-resolve-proxy couldnt-resolve-host couldnt-connect ssl-connect-error)))
+
 ;; A condition of libcurl holds the request's headers, the token among them,
-;; so none is passed on.
-(define (%send client address token host body)
+;; so none is passed on. LOST is called for a failure after which the request
+;; may have reached the host, and raises what says so.
+(define (%send client address token host body lost)
   (unless (%token-may-go? address)
     (git-forge/failure:fail 'insecure (string-append "The token for " host " goes over HTTPS only")))
   (guard (c [(git-forge/failure:failure? c) (raise c)]
-            [(http-timeout? c) (git-forge/failure:fail 'slow (string-append host " did not answer in time"))]
+            [(http-timeout? c) (lost 'slow (string-append host " did not answer in time"))]
             [(http-error? c)
-             (if (memq (http-error-code c) '(peer-failed-verification ssl-connect-error ssl-cacert-badfile ssl-issuer-error))
-                 (git-forge/failure:fail 'certificate (string-append "The certificate of " host " is not trusted"))
-                 (git-forge/failure:fail 'offline (string-append host " cannot be reached")))]
+             (cond
+               [(memq (http-error-code c) '(peer-failed-verification ssl-connect-error ssl-cacert-badfile ssl-issuer-error))
+                (git-forge/failure:fail 'certificate (string-append "The certificate of " host " is not trusted"))]
+               [(%no-connection? c) (git-forge/failure:fail 'offline (string-append host " cannot be reached"))]
+               [else (lost 'offline (string-append host " cannot be reached"))])]
             [(and (serious-condition? c) (not (cancelled? c)))
-             (git-forge/failure:fail 'offline (string-append host " cannot be reached"))])
+             (lost 'offline (string-append host " cannot be reached"))])
     (call-with-http-response client "POST" address
       (list (cons "Authorization" (string-append "bearer " token))
             '("User-Agent" . "Tuna")
@@ -141,7 +147,8 @@
   "Sends the GraphQL query TEXT with VARIABLES, an alist, to ADDRESS, the API of HOST, and returns its data and whether single sign-on left some of it out."
   (let-values ([(response bytes)
                 (%send client address token host
-                  (json->bytevector (list (cons "query" text) (cons "variables" variables))))])
+                  (json->bytevector (list (cons "query" text) (cons "variables" variables)))
+                  git-forge/failure:fail)])
     (let ([status (http-response-status response)])
       (unless (= status 200) (%refused host status response bytes))
       (let* ([answer (%answer bytes)]
@@ -153,3 +160,46 @@
           (%check-errors host response (vector->list errors) data))
         (unless data (git-forge/failure:fail 'server (string-append host " sent no data")))
         (values data (and sso (%starts-with? sso "partial-results") #t))))))
+
+;; GitHub's words for what it did not do; an error without one of them, such
+;; as its own time limit, may have struck after the write.
+(define %refusals '("UNPROCESSABLE" "FORBIDDEN" "NOT_FOUND" "INSUFFICIENT_SCOPES"))
+
+(define (%unclear kind message)
+  (git-forge/failure:fail 'unclear message))
+
+;; A client of its own, so a connection used before is not one libcurl finds
+;; dead and sends the write a second time on.
+(define (mutate address token host text variables name)
+  "Sends the GraphQL mutation TEXT, whose field is NAME, once. Returns when the answer says it was done; else raises a failure of kind unclear when HOST may have done it, and of another kind when it has not."
+  (let ([client (make-client)])
+    (dynamic-wind
+      void
+      (lambda ()
+        (let-values ([(response bytes)
+                      (%send client address token host
+                        (json->bytevector (list (cons "query" text) (cons "variables" variables)))
+                        %unclear)])
+          (let ([status (http-response-status response)])
+            (cond
+              [(= status 200) (%check-written host response (%answer bytes) name)]
+              [(and (<= 400 status 499) (not (= status 408))) (%refused host status response bytes)]
+              [else (%unclear 'server (string-append host " answered with an error (HTTP " (number->string status) ")"))]))))
+      (lambda () (close-client! client)))))
+
+(define (%check-written host response answer name)
+  (unless answer
+    (%unclear 'server (string-append host " sent an answer that cannot be read")))
+  (unless (%member (%member answer "data") name)
+    (let ([errors (vector->list (or (%member answer "errors") '#()))])
+      (when (null? errors)
+        (%unclear 'server (string-append host " sent no data")))
+      (let ([types (map (lambda (e) (%member e "type")) errors)]
+            [message (string-append host ": " (or (%member (car errors) "message") "an error without words"))])
+        (cond
+          [(member "RATE_LIMITED" types) (%fail-rate-limit host (%limit-reset response))]
+          ;; A mutation whose variables are wrong is not run, and its
+          ;; answer has no data at all.
+          [(or (not (assoc "data" answer)) (for-all (lambda (type) (member type %refusals)) types))
+           (git-forge/failure:fail 'refused message)]
+          [else (%unclear 'server message)])))))
