@@ -19,9 +19,9 @@
     text-align: end;
   }
 
-  /* A phone has room for a row's state and age beside its title, not its
-     author. */
-  @media (max-width: 40rem) {
+  /* A view as narrow as a half of a window or a phone has room for a row's
+     state and age beside its title, not its author. */
+  @container (max-width: 56rem) {
     .git-forge-row-state {
       min-inline-size: 0;
     }
