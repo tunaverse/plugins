@@ -242,6 +242,7 @@
 (use-plugin git-sparse-checkout)
 (use-plugin git-ignore)
 (use-plugin git-clone)
+(use-plugin git-forge)
 (use-plugin difftastic)
 (use-plugin askpass)
 

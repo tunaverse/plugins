@@ -1,0 +1,1 @@
+{"data":{"node":{"page":{"totalCount":7,"pageInfo":{"hasNextPage":false,"endCursor":"C"},"nodes":[{"__typename":"IssueComment","author":{"login":"ada"},"createdAt":"2030-03-02T11:00:00Z","body":"Done."}]}}}}

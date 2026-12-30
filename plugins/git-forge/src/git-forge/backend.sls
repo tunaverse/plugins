@@ -1,0 +1,27 @@
+#!tuna
+(plugin (git-forge backend))
+(import (git-forge failure) (tables))
+
+;; ADDRESS gives the API's URL for a host name. SIGN-IN, called on the main
+;; thread, returns the credential of a host; REFUSED forgets it. FETCH,
+;; called on a thread of its own, returns the document of a request; a list's
+;; holds "nodes", "total", "more", "cursor" and "partial". READ turns a
+;; document into model records. PULL-REF names the ref of a pull request's
+;; head in its repository. A field a forge cannot do is #f.
+(define-record-type backend
+  (sealed #t)
+  (fields name address sign-in refused fetch read pull-ref))
+
+(tables:define-table backends
+  "Maps a forges:kind to a git-forge/backend:backend, which reads its pull requests and issues.")
+
+(define (backend-for kind)
+  "Returns the backend of the forge of KIND, or fails with the reason there is none."
+  (or (tables:ref backends kind)
+      (git-forge/failure:fail 'unsupported
+        (string-append "Tuna cannot read pull requests or issues from " (symbol->string kind)))))
+
+(define (able backend procedure what)
+  "Returns PROCEDURE, a field of BACKEND, or fails saying the forge cannot do WHAT."
+  (or procedure
+      (git-forge/failure:fail 'unsupported (string-append (backend-name backend) " cannot " what))))
