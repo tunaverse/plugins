@@ -510,11 +510,11 @@
   (buffers:with-buffer b
     (call-as-owner %self (lambda () (apply options:set-local! pairs)))))
 
-(define (%make-buffer name major-mode)
+(define (%make-buffer name major-mode wrap?)
   (let ([b (buffers:make name (%contents '()))])
     (buffers:set-silent! b #t)
     (modes:set-major-mode major-mode b)
-    (%set-local! b files:offer-save? #f views:wrap-lines #t)
+    (%set-local! b files:offer-save? #f views:wrap-lines wrap?)
     b))
 
 (define (%write! b contents)
@@ -556,7 +556,7 @@
 (define (%open-page! place number git-repository)
   (let* ([name (format "*git-forge: ~a/~a#~a*" (caddr place) (cadddr place) number)]
          [made (buffers:find name)]
-         [b (or made (%make-buffer name page-mode))])
+         [b (or made (%make-buffer name page-mode #t))])
     (%set-local! b %page (list place number) git-mode:repository git-repository)
     (%draw-page! b)
     (unless made
@@ -784,7 +784,7 @@
 (commands:define-command (show-lists)
   "Shows the pull requests that wait for your review, your own, and what is assigned to you, across repositories."
   (let* ([host (%current-host)]
-         [b (or (buffers:find "*git-forge*") (%make-buffer "*git-forge*" lists-mode))])
+         [b (or (buffers:find "*git-forge*") (%make-buffer "*git-forge*" lists-mode #f))])
     (%set-local! b %lists-host host)
     (%draw-lists! b)
     (%show! b)
