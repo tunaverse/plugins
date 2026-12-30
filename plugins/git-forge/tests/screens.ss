@@ -1,7 +1,7 @@
 #!tuna
 (import (tuna) (test) (test-user) (test-runner) (git) (git-status) (git-mode) (ui) (ui-test)
         (buffers) (views) (layout) (document) (options) (hooks) (kill-ring)
-        (git-forge) (git-forge model) (git-forge store) (git-forge auth)
+        (git-forge) (git-forge model) (git-forge store) (git-forge auth) (tables) (forges)
         ;; After git-forge, whose imports set where messages go.
         (git-status-test) (git-forge-test github) (git-forge-test repositories))
 
@@ -11,6 +11,8 @@
 
 (git-forge-test/github:install-gh!)
 (git-forge-test/github:start!)
+;; Named, so it is a host to ask also while gh is signed out or missing.
+(tables:set! forges:forges 'test (forges:forge (forges:kind github) '("github.example") #f))
 
 (define seed (git-forge-test/repositories:forge! "octo/widget" "forker/widget"))
 

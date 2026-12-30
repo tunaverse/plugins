@@ -395,5 +395,5 @@
       [else (string-append "https://" host "/api/graphql")])))
 
 (tables:set! git-forge/backend:backends (forges:kind github)
-  (git-forge/backend:make-backend "GitHub" %address git-forge/auth:token git-forge/auth:forget-token! %fetch %read
+  (git-forge/backend:make-backend "GitHub" git-forge/auth:trusted? %address git-forge/auth:token git-forge/auth:forget-token! %fetch %read
     (lambda (number) (string-append "refs/pull/" (number->string number) "/head"))))
