@@ -16,7 +16,7 @@
 ;; next reaches it.
 (define-record-type %branch-state
   (sealed #t)
-  (fields branch upstream push-remote remotes remote-branches current-remote))
+  (fields branch upstream push-remote push-ref remotes remote-branches current-remote))
 
 (define %state #f)
 
@@ -28,10 +28,26 @@
   (or (git:status-branch (git:status repository))
       (error 'git-remotes "No branch is checked out")))
 
+;; A remote's address, unlike its name, can be pushed to at another branch
+;; than the branch's own: the merge ref. That ref names a branch of
+;; branch.BRANCH.remote's repository, so it counts only for that one.
+(define (%push-ref repository branch push-remote)
+  (define (setting key) (git:config repository (string-append "branch." branch "." key)))
+  (let ([remotes (git:remotes repository)])
+    (or (and (equal? push-remote (setting "pushRemote"))
+             (not (member push-remote remotes))
+             (let ([fetched (setting "remote")])
+               (or (equal? push-remote fetched)
+                   (and (member fetched remotes)
+                        (equal? (list push-remote) (git:output-lines (git:query repository (list "remote" "get-url" fetched)))))))
+             (setting "merge"))
+        (string-append "refs/heads/" branch))))
+
 (define (%read-state! repository)
   (let* ([branch (git:status-branch (git:status repository))]
+         [push-remote (and branch (git:push-remote repository branch))]
          [state (make-%branch-state branch (and branch (git:upstream repository branch))
-                                    (and branch (git:push-remote repository branch))
+                                    push-remote (and push-remote (%push-ref repository branch push-remote))
                                     (git:remotes repository) (git:remote-branches repository) (git:current-remote repository))])
     (when (eq? repository %menu-repository)
       (set! %state state))))
@@ -45,12 +61,22 @@
 
 (define (%push-remote-name) (if (prefer-push-default?) "pushDefault" "pushRemote"))
 
+;; Git takes a push remote that is no remote's name as a URL or a path,
+;; which has one of these; a bare word is more likely a remote since gone.
+(define (%address? remote) (exists (lambda (c) (memv c '(#\: #\/))) (string->list remote)))
+
+(define (%short-ref ref)
+  (if (and (fx> (string-length ref) 11) (string=? (substring ref 0 11) "refs/heads/"))
+      (substring ref 11 (string-length ref))
+      ref))
+
 (define (%push-branch-description creating)
   (let ([remote (and %state (%branch-state-push-remote %state))] [branch (%branch-name)])
     (cond
       [(and remote (member remote (%branch-state-remotes %state)))
        (let ([target (string-append remote "/" branch)])
          (if (member target (%branch-state-remote-branches %state)) target (creating target)))]
+      [(and remote (%address? remote)) (string-append (%short-ref (%branch-state-push-ref %state)) " at " remote)]
       [remote (string-append (%push-remote-name) ", replacing invalid")]
       [else (string-append (%push-remote-name) ", setting that")])))
 
@@ -119,12 +145,12 @@
   (void))
 
 (commands:define-command (push-to-push-remote [arguments (transient:arguments push-menu)])
-  "Pushes the branch to the same-named branch of its push-remote, reading and setting the push-remote when it has none or with C-u."
+  "Pushes the branch to the same-named branch of its push-remote, or to the branch it merges when the push-remote is the address it merges from, reading and setting the push-remote when it has none or with C-u."
   (%check 'git-remotes:push-to-push-remote arguments)
   (let* ([repository (git-mode:current-repository)] [branch (%branch-of repository)]
          [remote (%push-remote! 'git-remotes:push-to-push-remote repository branch)])
     (%start! repository (append '("push" "-v") arguments
-                                (list remote (string-append "refs/heads/" branch ":refs/heads/" branch))))))
+                                (list remote (string-append "refs/heads/" branch ":" (%push-ref repository branch remote)))))))
 
 (commands:define-command (push-to-upstream [arguments (transient:arguments push-menu)])
   "Pushes the branch to its upstream, reading one and pushing with --set-upstream when it has none or with C-u."
@@ -152,20 +178,20 @@
     (%start! repository (append '("push" "-v") arguments
                                 (list (%remote-of target) (string-append branch ":refs/heads/" (%branch-of-remote-branch target)))))))
 
-(define (%pull! repository arguments remote branch)
+(define (%pull! repository arguments remote ref)
   (let* ([rebase? (equal? (git:config repository (string-append "branch." (%branch-of repository) ".rebase")) "true")]
          [arguments (if (and rebase? (not (member "--rebase" arguments))) (append arguments '("--rebase")) arguments)])
-    (git-mode:start repository (append '("pull") arguments (list remote (string-append "refs/heads/" branch)))
+    (git-mode:start repository (append '("pull") arguments (list remote ref))
       (lambda (command) (void))
       (append (with-editor:environment "GIT_EDITOR") '(("GIT_MERGE_AUTOEDIT" . "yes"))))
     (void)))
 
 (commands:define-command (pull-from-push-remote [arguments (transient:arguments pull-menu)])
-  "Pulls from the push-remote's same-named branch, setting the push-remote as P p does."
+  "Pulls from the branch P p would push to, setting the push-remote as P p does."
   (%check 'git-remotes:pull-from-push-remote arguments)
   (let* ([repository (git-mode:current-repository)] [branch (%branch-of repository)]
          [remote (%push-remote! 'git-remotes:pull-from-push-remote repository branch)])
-    (%pull! repository arguments remote branch)))
+    (%pull! repository arguments remote (%push-ref repository branch remote))))
 
 (define (%set-upstream! repository branch target)
   (git:run repository (list "branch" (string-append "--set-upstream-to=" target) branch)))
@@ -178,12 +204,14 @@
                        (let ([target (%read-upstream repository branch "pull from")])
                          (git-mode:call-with-failures-reported repository (lambda () (%set-upstream! repository branch target)))
                          target))])
-    (%pull! repository arguments (%remote-of upstream) (%branch-of-remote-branch upstream))))
+    (%pull! repository arguments (%remote-of upstream)
+      (string-append "refs/heads/" (%branch-of-remote-branch upstream)))))
 
 (commands:define-command (pull-elsewhere [source (%read-pull-source)] [arguments (transient:arguments pull-menu)])
   "Pulls from the remote branch SOURCE."
   (%check 'git-remotes:pull-elsewhere arguments)
-  (%pull! (git-mode:current-repository) arguments (%remote-of source) (%branch-of-remote-branch source)))
+  (%pull! (git-mode:current-repository) arguments (%remote-of source)
+    (string-append "refs/heads/" (%branch-of-remote-branch source))))
 
 (commands:define-command (fetch-from-push-remote [arguments (transient:arguments fetch-menu)])
   "Fetches the push-remote, setting it as P p does."

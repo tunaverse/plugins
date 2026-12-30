@@ -128,6 +128,62 @@
   (check-equal? '("Set upstream of lone and pull from there: ") (car (push! "F u")))
   (check-equal? "origin/main\n" (out "rev-parse" "--abbrev-ref" "lone@{upstream}")))
 
+(define (bare-tip repository ref) (utf8->string (git! "" "-C" repository "rev-parse" "--verify" ref)))
+
+(define (bare-branches repository) (utf8->string (git! "" "-C" repository "for-each-ref" "--format=%(refname:lstrip=2)" "refs/heads")))
+
+;; The menu shows before the task that reads the branch has ended.
+(define (push-target!)
+  (git-status-test:press! "P")
+  (test-runner:wait-until (lambda () (not (equal? "Push HEAD to" (car (list-ref (transient-test:menu) 2))))))
+  (let ([target (cadr (cadr (list-ref (transient-test:menu) 2)))])
+    (git-status-test:press! "C-g")
+    target))
+
+(define (fork! name)
+  (git! "" "init" "-q" "--bare" "-b" "main" name)
+  (git! "repo" "push" "-q" (git-status-test:path name) "main")
+  (git-status-test:path name))
+
+(define (check-out! branch remote push-remote merge)
+  (git! "repo" "checkout" "-q" "-b" branch "main")
+  (git! "repo" "config" (string-append "branch." branch ".remote") remote)
+  (git! "repo" "config" (string-append "branch." branch ".pushRemote") push-remote)
+  (git! "repo" "config" (string-append "branch." branch ".merge") merge)
+  (git! "repo" "commit" "-q" "--allow-empty" "-m" branch)
+  (git-mode:refresh-repository repo))
+
+(test "P p and F p go to the merge ref of a push-remote given as the address the branch merges from, which the menu names"
+  (let ([fork (fork! "fork.git")])
+    (git! "repo" "push" "-q" fork "main:refs/heads/theirs")
+    (check-out! "pr-1" fork fork "refs/heads/theirs")
+    (check-equal? (string-append "theirs at " fork) (push-target!))
+    (check-equal? (list '() (list "push" "-v" fork "refs/heads/pr-1:refs/heads/theirs")) (push! "P p"))
+    (check-equal? (out "rev-parse" "pr-1") (bare-tip fork "theirs"))
+    (check-equal? "main\ntheirs\n" (bare-branches fork))
+    (check-equal? (list '() (list "pull" fork "refs/heads/theirs")) (push! "F p"))))
+
+(test "a push-remote given as the URL of the remote the branch merges from counts as that remote's address"
+  (let ([url (car (git:output-lines (git:query repo '("remote" "get-url" "origin"))))])
+    (git! "repo" "push" "-q" "origin" "main:refs/heads/shared")
+    (check-out! "mine" "origin" url "refs/heads/shared")
+    (check-equal? (list '() (list "push" "-v" url "refs/heads/mine:refs/heads/shared")) (push! "P p"))))
+
+(test "a push-remote given as the address of another repository takes the branch's own name, and the merge ref there is left alone"
+  (let* ([other (fork! "other.git")] [main (bare-tip other "main")])
+    (check-out! "topic-2" "origin" other "refs/heads/main")
+    (check-equal? (string-append "topic-2 at " other) (push-target!))
+    (check-equal? (list '() (list "push" "-v" other "refs/heads/topic-2:refs/heads/topic-2")) (push! "P p"))
+    (check-equal? main (bare-tip other "main"))
+    (check-equal? (out "rev-parse" "topic-2") (bare-tip other "topic-2"))))
+
+(test "a push-remote given as a remote's name takes the branch's own name, whatever it merges"
+  (check-out! "named" "origin" "origin" "refs/heads/main")
+  (check-equal? (list '() (list "push" "-v" "origin" "refs/heads/named:refs/heads/named")) (push! "P p"))
+  (git-status-test:answer! "origin")
+  (check-equal? '("Set branch.named.pushRemote and push there (default origin): ") (car (push! "P C-u p")))
+  (git! "repo" "checkout" "-q" "main"))
+
 (test "git-remotes:pull-arguments sets the switches the pull menu starts with, and a pull adds --rebase when branch.BRANCH.rebase is true"
   (git! "repo" "checkout" "-q" "main")
   (options:set! git-remotes:pull-arguments '("--ff-only"))
