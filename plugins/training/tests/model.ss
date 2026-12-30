@@ -1,0 +1,176 @@
+#!tuna
+(import (tuna) (test) (test-runner) (tables) (hooks) (activities store) (training model) (training figures))
+
+;; The made-up format .lst holds a recording as a datum.
+(tables:set! activities/store:formats "lst"
+  (activities/store:file-format (lambda (bytes) (read (open-input-string (utf8->string bytes)))) 1))
+
+(define today (date->day (training/model:today)))
+
+(define (date ago) (day->date (- today ago)))
+
+(define %files 0)
+
+;; SECONDS of SPORT from HOUR o'clock AGO days ago, a sample a second, each of
+;; MEASURED a series' name and its value, or for distance its metres a second.
+(define (record! sport ago hour seconds . measured)
+  (set! %files (+ %files 1))
+  (let ([path (format "~a/~a.lst" (getenv "HOME") %files)]
+        [series (lambda (entry)
+                  (cons (car entry)
+                        (list->vector
+                          (map (lambda (t)
+                                 (cond
+                                   [(eq? (car entry) 'distance) (* (cdr entry) t)]
+                                   [(procedure? (cdr entry)) ((cdr entry) t)]
+                                   [else (cdr entry)]))
+                            (iota (+ seconds 1))))))])
+    (call-with-output-file path
+      (lambda (p)
+        (write `(((sport . ,sport) (start . ,(+ (* 86400 (- today ago)) (* 3600 hour) %files)) (zone . "+00:00")
+                  (series (time . ,(list->vector (iota (+ seconds 1)))) ,@(map series measured))))
+          p))
+      'replace)
+    (activities/store:activity-id (car (activities/store:outcome-activities (activities/store:import-file! path))))))
+
+(define (read-all!) (test-runner:wait-until (lambda () (= 0 (training/model:pending)))))
+
+(define (of id key) (cdr (assq key (training/model:workout id))))
+
+(define (near? expected got) (< (abs (- expected got)) (max 0.01 (* 0.005 (abs expected)))))
+
+(define-syntax check-near
+  (syntax-rules ()
+    [(_ expected got) (let ([v got]) (if (and v (near? expected v)) (check #t) (check-equal? expected v)))]))
+
+(define changes 0)
+(hooks:add! training/model:changed (lambda () (set! changes (+ changes 1))))
+
+(define (after-change thunk)
+  (let ([before changes])
+    (thunk)
+    (test-runner:wait-until (lambda () (> changes before)))))
+
+(define ride #f)
+(define run-with-heart #f)
+(define run-by-pace #f)
+(define strength #f)
+
+(test "with nothing set each workout's load says what made it"
+  (set! ride (record! 'cycling 3 10 3600 '(distance . 8) '(power . 200)))
+  (set! run-with-heart (record! 'running 2 10 2400 '(distance . 3) '(heart-rate . 150)))
+  (set! run-by-pace (record! 'running 1 10 1800 '(distance . 3)))
+  (set! strength (record! 'strength 1 15 3600))
+  (read-all!)
+  (check-equal? '(power heart-rate pace #f) (map (lambda (id) (of id 'method)) (list ride run-with-heart run-by-pace strength)))
+  (check-equal? '(#t #t #t) (map (lambda (id) (of id 'estimated)) (list ride run-with-heart run-by-pace)))
+  (check-near 190. (of ride 'threshold))
+  (check-near (* 100 (expt (/ 200. 190) 2)) (of ride 'load))
+  (check-near 147. (of run-with-heart 'threshold))
+  (check-near 3. (of run-by-pace 'threshold))
+  (check-near 50. (of run-by-pace 'load))
+  (check-equal? #f (of strength 'load)))
+
+(test "an effort gives a workout with nothing else a load, and tells of it"
+  (after-change (lambda () (training/model:set-effort! strength 6)))
+  (check-equal? 'effort (of strength 'method))
+  (check-near 70. (of strength 'load))
+  (after-change (lambda () (training/model:set-effort! strength #f)))
+  (check-equal? #f (of strength 'load))
+  (after-change (lambda () (training/model:set-effort! strength 6))))
+
+(test "a threshold set from a date changes loads from it on and no earlier ones"
+  (let* ([earlier (record! 'cycling 40 10 3600 '(distance . 8) '(power . 200))]
+         [later (record! 'cycling 10 10 3600 '(distance . 8) '(power . 200))])
+    (read-all!)
+    (let ([before (of earlier 'load)])
+      (after-change (lambda () (training/model:set-threshold! 'cycling 'power 250 (date 20))))
+      (check-near before (of earlier 'load))
+      (check-near 64. (of later 'load))
+      (check-near 64. (of ride 'load))
+      (check-equal? #f (of later 'estimated))
+      (check-equal? `((cycling power ,(date 20) 250.))
+        (map (lambda (t) (map cdr t)) (training/model:set-thresholds)))
+      (after-change (lambda () (training/model:remove-threshold! 'cycling 'power (date 20))))
+      (check-near before (of later 'load)))))
+
+(test "a better estimate after a set threshold is only suggested"
+  (training/model:set-threshold! 'cycling 'power 150 (date 20))
+  (let ([s (find (lambda (s) (eq? 'power (cdr (assq 'kind s)))) (training/model:suggestions))])
+    (check-near 190. (cdr (assq 'estimate s)))
+    (check-near 150. (cdr (assq 'value s))))
+  (check-near (* 100 (expt (/ 200. 150) 2)) (of ride 'load))
+  (training/model:remove-threshold! 'cycling 'power (date 20)))
+
+(test "two recordings of one workout count once, the one with more"
+  (let ([fewer (record! 'running 5 10 1800 '(distance . 3))]
+        [more (record! 'running 5 10 1790 '(distance . 3) '(heart-rate . 150))])
+    (read-all!)
+    (check-equal? more (of fewer 'replaced-by))
+    (check-equal? #f (of more 'replaced-by))
+    (let ([day (car (training/model:days (date 5) (date 5)))])
+      (check-near (of more 'load) (cdr (assq 'load day))))
+    (after-change (lambda () (activities/store:delete! (activities/store:activity more))))
+    (check-equal? #f (of fewer 'replaced-by))
+    (check-equal? #f (training/model:workout more))))
+
+(test "a week's totals are the sum of its workouts"
+  (let* ([weeks (training/model:weeks 10)]
+         [counted (remp (lambda (w) (cdr (assq 'replaced-by w))) (training/model:workouts))]
+         [sum (lambda (key items) (fold-left (lambda (n x) (+ n (or (cdr (assq key x)) 0))) 0 items))]
+         [totals (map (lambda (w) (cdr (assq 'total w))) weeks)])
+    (check-equal? (length counted) (sum 'count totals))
+    (check-near (sum 'time counted) (sum 'time totals))
+    (check-near (sum 'distance counted) (sum 'distance totals))
+    (check-near (sum 'load counted) (sum 'load totals))
+    (for-each
+      (lambda (week)
+        (let ([sports (map cdr (cdr (assq 'sports week)))] [total (cdr (assq 'total week))])
+          (check-equal? (cdr (assq 'count total)) (sum 'count sports))
+          (check-near (cdr (assq 'load total)) (sum 'load sports))))
+      weeks)))
+
+(test "fitness and fatigue are exponential means of daily load, and form their difference"
+  (let ([first (car (training/model:days (date 40) (date 40)))]
+        [load (of (cdr (assq 'id (car (reverse (training/model:workouts))))) 'load)])
+    (check-near (* load (- 1 (exp (/ -1 42)))) (cdr (assq 'fitness first)))
+    (check-near (* load (- 1 (exp (/ -1 7)))) (cdr (assq 'fatigue first)))
+    (check-near (- (cdr (assq 'fitness first)) (cdr (assq 'fatigue first))) (cdr (assq 'form first)))))
+
+;; Made-up series and the values other programs give for them.
+(test "fitness and fatigue agree with GoldenCheetah's"
+  (let* ([loads (list->vector
+                  (append '(60 80 0 100 60 150 0 66 88 0 110 66 165 0 72 96 0 120 72 180 0 36 48 0 60 36 90 0 60 80 0 100 60 150 0 66 88 0 110 66 165 0)
+                    (make-list 56 0)))]
+         [curve (fitness-and-fatigue loads 42 7)])
+    (check-near 1.4117 (car (vector-ref curve 0)))
+    (check-near 7.9873 (cdr (vector-ref curve 0)))
+    (check-near 9.8777 (car (vector-ref curve 6)))
+    (check-near 40.5876 (cdr (vector-ref curve 6)))
+    (check-near 29.7367 (car (vector-ref curve 27)))
+    (check-near 50.3331 (cdr (vector-ref curve 27)))))
+
+(test "a load from heart rate is Banister's TRIMP against an hour at threshold"
+  (for-each
+    (lambda (seconds beats resting highest threshold load)
+      (check-near load (heart-load beats (flvector (inexact seconds)) resting highest threshold #f)))
+    '(3600 5400 1800) '(150 135 172) '(50. 45. 55.) '(190. 185. 195.) '(170. 165. 175.) '(63.3429 74.5541 46.785)))
+
+(test "weighted power and its load agree with sweatpy's"
+  (let* ([steps (append (map (lambda (t) (+ 100 (* 100 (/ t 119)))) (iota 120))
+                  (apply append (map (lambda (s) (make-list (cadr s) (car s)))
+                                  '((400 30) (100 30) (400 30) (100 30) (400 30) (100 30) (400 30) (100 30) (400 30) (100 30)
+                                    (400 30) (100 30) (250 300) (0 60) (180 180) (320 120) (150 60)))))]
+         [watts (list->vector steps)]
+         [id (record! 'indoor-cycling 7 10 1199 (cons 'power (lambda (t) (inexact (vector-ref watts t)))))])
+    (training/model:set-threshold! 'cycling 'power 250 (date 8))
+    (read-all!)
+    (check-near 255.1946 (of id 'weighted-power))
+    (check-near 34.73 (of id 'load))
+    (training/model:remove-threshold! 'cycling 'power (date 8))))
+
+(test "what cannot be set is refused"
+  (check-raises assertion-violation? (training/model:set-threshold! 'any 'power 200 (date 0)))
+  (check-raises assertion-violation? (training/model:set-threshold! 'running 'resting-heart-rate 50 (date 0)))
+  (check-raises assertion-violation? (training/model:set-threshold! 'cycling 'power 200 "2025-02-30"))
+  (check-raises assertion-violation? (training/model:set-effort! strength 11)))

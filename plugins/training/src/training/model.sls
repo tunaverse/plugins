@@ -1,0 +1,856 @@
+#!tuna
+(plugin (training model))
+(import (activities store) (activities on-thread) (training figures) (hooks) (options) (tables) (plugins) (sqlite)
+        (only (datetime) zoned-date-time-year zoned-date-time-month zoned-date-time-day))
+
+(define %methods '(power heart-rate pace effort))
+
+(define %kinds '(power heart-rate pace resting-heart-rate highest-heart-rate))
+
+(hooks:define-hook changed
+  "Called after the workouts, their loads or the thresholds change.")
+
+(define (%settings-changed v) (%invalidate!))
+
+(options:define-option methods '((#t power heart-rate pace effort))
+  (lambda (v)
+    (and (list? v)
+         (for-all (lambda (entry)
+                    (and (pair? entry) (or (symbol? (car entry)) (eq? #t (car entry))) (list? (cdr entry))
+                         (for-all (lambda (m) (and (memq m %methods) #t)) (cdr entry))))
+           v)))
+  "Which way of working out a workout's load is tried first. An association list from a sport, or #t for every other sport, to a list of power, heart-rate, pace and effort; the first that has what it needs is used."
+  %settings-changed)
+
+(define (%days? v) (and (real? v) (> v 0)))
+
+(options:define-option fitness-days 42 %days? "The days of fitness's exponential mean of daily load." %settings-changed)
+(options:define-option fatigue-days 7 %days? "The days of fatigue's exponential mean of daily load." %settings-changed)
+
+(options:define-option first-day-of-week 'monday (lambda (v) (and (memq v weekdays) #t))
+  "The day a week of training begins on, such as monday or sunday." %settings-changed)
+
+(options:define-option sex #f (lambda (v) (and (memq v '(#f female male)) #t))
+  "female, male or #f; it changes the weight of high heart rates in a load from heart rate by a few percent, and #f counts as male."
+  %settings-changed)
+
+(tables:define-table sport-groups
+  "Maps a sport to the group whose thresholds it shares; a sport with no entry is a group of its own.")
+
+(tables:define-table pace-rules
+  "Maps a group of sports to the pace-rule that makes a load from its pace; a group with no entry has no load from pace.")
+
+(define-record-type (%pace-rule %make-pace-rule pace-rule?)
+  (sealed #t)
+  (fields (immutable exponent %pace-rule-exponent) (immutable fastest %pace-rule-fastest)))
+
+;; EXPONENT is 2 where resistance to going faster grows as in running, and 3
+;; as in water; FASTEST, in metres a second, is beyond anyone's sport.
+(define (pace-rule exponent fastest)
+  (unless (and (real? exponent) (> exponent 0)) (assertion-violation 'training/model:pace-rule "not a positive number" exponent))
+  (unless (and (real? fastest) (> fastest 0)) (assertion-violation 'training/model:pace-rule "not a speed" fastest))
+  (%make-pace-rule exponent fastest))
+
+(define (sport-group sport)
+  "Returns the group whose thresholds SPORT shares."
+  (unless (symbol? sport) (assertion-violation 'training/model:sport-group "not a sport" sport))
+  (or (tables:ref sport-groups sport) sport))
+
+;; ---- the training's own file
+
+(define (%folder) (string-append (plugins:data-folder) "/training"))
+(define (%database) (string-append (%folder) "/training.sqlite"))
+
+(define %mutex (make-mutex))
+(define %ready? #f)
+
+(define (%make-folder! folder)
+  (unless (file-directory? folder)
+    (%make-folder! (path-parent folder))
+    (guard (c [(file-directory? folder) (void)])
+      (mkdir folder #o700))))
+
+;; Raised when summary's shape changes; summaries are then made again.
+(define %derived-shape 1)
+
+(define (%set-up!)
+  (unless %ready?
+    (%make-folder! (%folder))
+    (chmod (%folder) #o700)
+    (close-port (open-file-output-port (%database)
+                  (file-options no-fail no-truncate perm-no-group-read perm-no-group-write
+                                perm-no-other-read perm-no-other-write)))
+    (%on-database
+      (lambda (db)
+        (sqlite-execute db "pragma journal_mode = wal")
+        (sqlite-call-with-transaction db
+          (lambda ()
+            (sqlite-execute-script db
+              "create table if not exists threshold (
+                 sport_group text not null, kind text not null, day integer not null, value real not null,
+                 primary key (sport_group, kind, day)) strict, without rowid;
+               create table if not exists effort (activity integer primary key, effort integer not null) strict;")
+            (unless (eqv? %derived-shape (vector-ref (sqlite-row db "pragma user_version") 0))
+              (sqlite-execute-script db
+                "drop table if exists summary;
+                 create table summary (
+                   activity integer primary key, key text not null, power20 real, heart20 real, heart5 real,
+                   reaches text not null, heart_low integer, heart_seconds blob) strict;")
+              (sqlite-execute db (format "pragma user_version = ~a" %derived-shape))))
+          (sqlite-transaction-mode immediate))))
+    (set! %ready? #t)))
+
+(define (%on-database proc)
+  (let ([db (sqlite-open (%database) (sqlite-open-options read-write))])
+    (dynamic-wind
+      void
+      (lambda () (sqlite-set-busy-timeout! db 5000) (proc db))
+      (lambda () (sqlite-close db)))))
+
+;; Every use is on a thread of its own, one at a time, so a slow disk holds
+;; no typing and no writer waits inside SQLite.
+(define (%with-database proc)
+  (activities/on-thread:call
+    (lambda () (with-mutex %mutex (%set-up!) (%on-database proc)))))
+
+(define (%doubles v)
+  (and v
+       (let ([out (make-bytevector (fx* 8 (flvector-length v)))])
+         (do ([i 0 (fx+ i 1)]) ((fx= i (flvector-length v)) out)
+           (bytevector-ieee-double-set! out (fx* 8 i) (flvector-ref v i) (endianness little))))))
+
+(define (%undoubles bytes)
+  (and bytes
+       (let ([out (make-flvector (fxquotient (bytevector-length bytes) 8))])
+         (do ([i 0 (fx+ i 1)]) ((fx= i (flvector-length out)) out)
+           (flvector-set! out i (bytevector-ieee-double-ref bytes (fx* 8 i) (endianness little)))))))
+
+;; ---- what the model holds
+
+;; Read from the training's file once, then kept as it is written: the
+;; thresholds as (group kind day value), the efforts and the summaries by
+;; activity id, a summary with the key it was made for.
+(define %thresholds '())
+(define %efforts (make-eqv-hashtable))
+(define %summaries (make-eqv-hashtable))
+(define %loaded? #f)
+
+(define (%load!)
+  (unless %loaded?
+    (let-values ([(thresholds efforts summaries)
+                  (%with-database
+                    (lambda (db)
+                      (values
+                        (sqlite-rows db "select sport_group, kind, day, value from threshold")
+                        (sqlite-rows db "select activity, effort from effort")
+                        (sqlite-rows db "select activity, key, power20, heart20, heart5, reaches, heart_low, heart_seconds from summary"))))])
+      (unless %loaded?
+        (set! %thresholds
+          (map (lambda (row)
+                 (list (string->symbol (vector-ref row 0)) (string->symbol (vector-ref row 1)) (vector-ref row 2) (vector-ref row 3)))
+            thresholds))
+        (for-each (lambda (row) (hashtable-set! %efforts (vector-ref row 0) (vector-ref row 1))) efforts)
+        (for-each
+          (lambda (row)
+            (hashtable-set! %summaries (vector-ref row 0)
+              (cons (vector-ref row 1)
+                    (make-summary (vector-ref row 2) (vector-ref row 3) (vector-ref row 4)
+                      (read (open-input-string (vector-ref row 5))) (vector-ref row 6) (%undoubles (vector-ref row 7))))))
+          summaries)
+        (set! %loaded? #t)))))
+
+;; The activities as last read, and the ids changed since: #t for all of
+;; them.
+(define %activities (make-eqv-hashtable))
+(define %changed-ids #t)
+
+;; A snapshot is good while %made equals %wanted.
+(define %wanted 1)
+(define %made 0)
+(define %last #f)
+
+(define (%read-activities!)
+  (let ([ids %changed-ids])
+    (set! %changed-ids '())
+    (cond
+      [(eq? ids #t)
+       (guard (c [(not (cancelled? c)) (set! %changed-ids #t) (raise c)])
+         (let ([all (activities/store:activities)])
+           (hashtable-clear! %activities)
+           (for-each (lambda (a) (hashtable-set! %activities (activities/store:activity-id a) a)) all)))]
+      [(pair? ids)
+       (guard (c [(not (cancelled? c)) (set! %changed-ids #t) (raise c)])
+         (for-each
+           (lambda (id)
+             (let ([a (activities/store:activity id)])
+               (if a (hashtable-set! %activities id a) (hashtable-delete! %activities id))))
+           ids))])))
+
+;; ---- a workout worked out
+
+(define-record-type (%workout %make-workout %workout?)
+  (sealed #t)
+  (fields (immutable activity %workout-activity) (immutable day %workout-day) (immutable group %workout-group)
+          (immutable summary %workout-summary)
+          (mutable replaced-by %workout-replaced-by %workout-replaced-by-set!)
+          (mutable effort %workout-effort %workout-effort-set!)
+          (mutable load %workout-load %workout-load-set!)
+          (mutable method %workout-method %workout-method-set!)
+          (mutable threshold %workout-threshold %workout-threshold-set!)
+          (mutable estimated? %workout-estimated? %workout-estimated-set!)))
+
+(define-record-type (%snapshot %make-snapshot %snapshot?)
+  (sealed #t)
+  (fields (immutable workouts %snapshot-workouts) (immutable by-id %snapshot-by-id)
+          (immutable estimates %snapshot-estimates) (immutable thresholds %snapshot-thresholds)
+          (immutable settings %snapshot-settings)))
+
+(define-record-type (%settings %make-settings %settings?)
+  (sealed #t)
+  (fields (immutable methods %settings-methods) (immutable female? %settings-female?)
+          (immutable first-day %settings-first-day) (immutable fitness-days %settings-fitness-days)
+          (immutable fatigue-days %settings-fatigue-days) (immutable groups %settings-groups)
+          (immutable paces %settings-paces)))
+
+(define (%table->hashtable table)
+  (let ([out (make-eq-hashtable)])
+    (for-each (lambda (entry) (hashtable-set! out (car entry) (cdr entry))) (tables:entries table))
+    out))
+
+(define (%current-settings)
+  (%make-settings (methods) (eq? (sex) 'female) (first-day-of-week) (fitness-days) (fatigue-days)
+    (%table->hashtable sport-groups) (%table->hashtable pace-rules)))
+
+(define (%group settings sport) (hashtable-ref (%settings-groups settings) sport sport))
+
+(define (%figure a name)
+  (let ([v (activities/store:figure a name)]) (and v (> v 0) v)))
+
+(define (%duration a) (or (%figure a 'moving-time) (%figure a 'timer-time) (%figure a 'elapsed-time) 0))
+
+(define (%session-duration a) (or (%figure a 'timer-time) (%figure a 'elapsed-time) 0))
+
+(define (%watts a) (or (%figure a 'weighted-power) (%figure a 'average-power)))
+
+(define (%summary-key settings a)
+  (let ([versions (activities/store:activity-versions a)]
+        [rule (hashtable-ref (%settings-paces settings) (%group settings (activities/store:activity-sport a)) #f)])
+    (format "~s" (list (activities/store:activity-hash a) (car versions) (cdr versions) summary-version
+                       (and rule (%pace-rule-fastest rule))))))
+
+(define (%summary-of settings summaries a)
+  (let ([kept (hashtable-ref summaries (activities/store:activity-id a) #f)])
+    (and kept (string=? (car kept) (%summary-key settings a)) (cdr kept))))
+
+(define (%local-day a)
+  (let ([when (activities/store:activity-local-start a)])
+    (civil->day (zoned-date-time-year when) (zoned-date-time-month when) (zoned-date-time-day when))))
+
+;; The greater of two, either of which may be #f.
+(define (%greater a b) (cond [(not a) b] [(not b) a] [else (max a b)]))
+
+;; What one quarter's workouts showed: the best 20 minutes of power and the
+;; best distances by group, and the best heart rates.
+(define-record-type (%quarter %make-quarter %quarter?)
+  (fields (immutable power) (immutable reaches) (mutable heart20) (mutable heart5)))
+
+(define (%quarters workouts)
+  (let ([out (make-eqv-hashtable)])
+    (vector-for-each
+      (lambda (w)
+        (let ([s (%workout-summary w)])
+          (when s
+            (let* ([q (quarter (%workout-day w))]
+                   [its (or (hashtable-ref out q #f)
+                            (let ([new (%make-quarter (make-eq-hashtable) (make-eq-hashtable) #f #f)])
+                              (hashtable-set! out q new)
+                              new))])
+              (when (summary-power20 s)
+                (hashtable-update! (%quarter-power its) (%workout-group w) (lambda (v) (%greater v (summary-power20 s))) #f))
+              (when (exists values (summary-reaches s))
+                (hashtable-update! (%quarter-reaches its) (%workout-group w)
+                  (lambda (v) (map %greater v (summary-reaches s)))
+                  (map (lambda (w) #f) reach-windows)))
+              (%quarter-heart20-set! its (%greater (%quarter-heart20 its) (summary-heart20 s)))
+              (%quarter-heart5-set! its (%greater (%quarter-heart5 its) (summary-heart5 s)))))))
+      workouts)
+    out))
+
+;; A quarter's estimate is made from it and the three before it, so a
+;; workout changes no estimate of an earlier time. Where those show nothing,
+;; the nearest before stands in, and before all workouts the first after.
+(define (%estimate-for quarters q pick combine)
+  (define (of q) (let ([its (hashtable-ref quarters q #f)]) (and its (pick its))))
+  (define (window q) (fold-left (lambda (out k) (combine out (of (- q k)))) #f '(0 1 2 3)))
+  (or (window q)
+      (let-values ([(keys) (hashtable-keys quarters)])
+        (let ([having (sort < (filter of (vector->list keys)))])
+          (let ([before (filter (lambda (k) (< k q)) having)])
+            (cond
+              [(pair? before) (window (car (last-pair before)))]
+              [(pair? having) (window (car having))]
+              [else #f]))))))
+
+(define (%estimator quarters)
+  (let ([made (make-hashtable equal-hash equal?)])
+    (define (once key thunk)
+      (let ([kept (hashtable-ref made key 'none)])
+        (if (eq? kept 'none)
+            (let ([v (thunk)]) (hashtable-set! made key v) v)
+            kept)))
+    (lambda (kind group q)
+      (once (list kind group q)
+        (lambda ()
+          (case kind
+            [(power)
+             (let ([best (%estimate-for quarters q (lambda (its) (hashtable-ref (%quarter-power its) group #f)) %greater)])
+               (and best (estimate-power best)))]
+            [(pace)
+             (let ([best (%estimate-for quarters q (lambda (its) (hashtable-ref (%quarter-reaches its) group #f))
+                           (lambda (a b) (cond [(not a) b] [(not b) a] [else (map %greater a b)])))])
+               (and best
+                    (critical-speed (filter cdr (map cons reach-windows best)))))]
+            [(highest-heart-rate)
+             (let ([best (%estimate-for quarters q %quarter-heart5 %greater)])
+               (min 220.0 (inexact (%greater best least-highest-heart-rate))))]
+            [(heart-rate)
+             (let* ([highest (min 220.0 (inexact (%greater (%estimate-for quarters q %quarter-heart5 %greater) least-highest-heart-rate)))]
+                    [best (%estimate-for quarters q %quarter-heart20 %greater)])
+               (min highest (%greater (and best (estimate-heart best)) (* least-threshold-share highest))))]
+            [(resting-heart-rate) default-resting-heart-rate]
+            ;; What the workouts showed, without the floor under the estimate.
+            [(shown-heart-rate)
+             (let ([best (%estimate-for quarters q %quarter-heart20 %greater)])
+               (and best (estimate-heart best)))]))))))
+
+;; The value set for GROUP and KIND from the latest day at or before DAY.
+(define (%set-value thresholds group kind day)
+  (let loop ([rest thresholds] [best #f])
+    (cond
+      [(null? rest) (and best (cadddr best))]
+      [else
+       (let ([t (car rest)])
+         (loop (cdr rest)
+           (if (and (eq? (car t) group) (eq? (cadr t) kind) (<= (caddr t) day) (or (not best) (> (caddr t) (caddr best))))
+               t
+               best)))])))
+
+;; Returns the threshold of KIND in force for GROUP on DAY, and whether it is
+;; an estimate.
+(define (%threshold thresholds estimate group kind day)
+  (let* ([anyone (memq kind '(resting-heart-rate highest-heart-rate))]
+         [set (or (%set-value thresholds (if anyone 'any group) kind day)
+                  (and (eq? kind 'heart-rate) (%set-value thresholds 'any kind day)))])
+    (if set
+        (values set #f)
+        (values (estimate kind (and (memq kind '(power pace)) group) (quarter day)) #t))))
+
+;; Returns the load of workout W by METHOD, its threshold and whether that
+;; was estimated, or #f.
+(define (%load-by method w settings thresholds estimate)
+  (let* ([a (%workout-activity w)] [group (%workout-group w)] [day (%workout-day w)] [s (%workout-summary w)]
+         [threshold (lambda (kind) (%threshold thresholds estimate group kind day))])
+    (case method
+      [(power)
+       (let ([watts (%watts a)])
+         (and watts
+              (let-values ([(value estimated?) (threshold 'power)])
+                (and value (values (power-load (%duration a) watts value) value estimated?)))))]
+      [(heart-rate)
+       (and s (summary-heart-seconds s)
+            (let*-values ([(value estimated?) (threshold 'heart-rate)]
+                          [(resting r) (threshold 'resting-heart-rate)]
+                          [(highest h) (threshold 'highest-heart-rate)])
+              (and (> highest resting) (> value resting)
+                   (let ([load (heart-load (summary-heart-low s) (summary-heart-seconds s) (inexact resting) (inexact highest)
+                                 value (%settings-female? settings))])
+                     (and load (values load value estimated?))))))]
+      [(pace)
+       (let ([rule (hashtable-ref (%settings-paces settings) group #f)] [speed (%figure a 'average-speed)])
+         (and rule speed
+              (let-values ([(value estimated?) (threshold 'pace)])
+                (and value (values (pace-load (%duration a) speed value (%pace-rule-exponent rule)) value estimated?)))))]
+      [(effort)
+       (and (%workout-effort w)
+            (values (effort-load (%session-duration a) (%workout-effort w)) #f #f))])))
+
+(define (%set-load! w settings thresholds estimate)
+  (let* ([sport (activities/store:activity-sport (%workout-activity w))]
+         [order (cdr (or (assq sport (%settings-methods settings)) (assv #t (%settings-methods settings)) (cons #t %methods)))])
+    (let loop ([rest order])
+      (when (pair? rest)
+        (call-with-values
+          (lambda () (%load-by (car rest) w settings thresholds estimate))
+          (case-lambda
+            [(none) (loop (cdr rest))]
+            [(load value estimated?)
+             (%workout-load-set! w (inexact load))
+             (%workout-method-set! w (car rest))
+             (%workout-threshold-set! w value)
+             (%workout-estimated-set! w estimated?)]))))))
+
+;; The better recording is the one that says most: power, then heart rate,
+;; then distance, then the longer.
+(define (%better? a b)
+  (let ([score (lambda (w)
+                 (let ([its (%workout-activity w)] [s (%workout-summary w)])
+                   (list (if (%watts its) 1 0) (if (and s (summary-heart-seconds s)) 1 0) (if (%figure its 'distance) 1 0)
+                         (%duration its) (- (activities/store:activity-id its)))))])
+    (let loop ([x (score a)] [y (score b)])
+      (and (pair? x) (or (> (car x) (car y)) (and (= (car x) (car y)) (loop (cdr x) (cdr y))))))))
+
+;; Marks each recording that shares its time with a better one as replaced by
+;; it, WORKOUTS being in order of start.
+(define (%mark-doubles! workouts)
+  (let* ([n (vector-length workouts)]
+         [start (lambda (i) (activities/store:activity-start (%workout-activity (vector-ref workouts i))))]
+         [longest (let loop ([i 0] [most 0])
+                    (if (= i n)
+                        (min most (* 7 24 3600))
+                        (loop (+ i 1) (max most (or (%figure (%workout-activity (vector-ref workouts i)) 'elapsed-time) 0)))))]
+         [kept (make-vector n #f)])
+    (for-each
+      (lambda (i)
+        (let* ([w (vector-ref workouts i)]
+               [a (%workout-activity w)]
+               [end (+ (start i) (or (%figure a 'elapsed-time) 0))]
+               [doubled (lambda (j)
+                          (and (vector-ref kept j)
+                               (activities/store:overlap? a (%workout-activity (vector-ref workouts j)))
+                               (vector-ref workouts j)))]
+               [by (or (let back ([j (- i 1)])
+                         (and (>= j 0) (>= (start j) (- (start i) longest))
+                              (or (doubled j) (back (- j 1)))))
+                       (let on ([j (+ i 1)])
+                         (and (< j n) (< (start j) end)
+                              (or (doubled j) (on (+ j 1))))))])
+          (if by
+              (begin
+                (%workout-replaced-by-set! w (activities/store:activity-id (%workout-activity by)))
+                ;; An effort given to either recording is of the workout.
+                (unless (%workout-effort by) (%workout-effort-set! by (%workout-effort w))))
+              (vector-set! kept i #t))))
+      (sort (lambda (i j) (%better? (vector-ref workouts i) (vector-ref workouts j))) (iota n)))))
+
+(define (%work-out activities summaries efforts thresholds settings)
+  (let* ([workouts
+          (vector-map
+            (lambda (a)
+              (%make-workout a (%local-day a) (%group settings (activities/store:activity-sport a))
+                (%summary-of settings summaries a) #f
+                (hashtable-ref efforts (activities/store:activity-id a) #f) #f #f #f #f))
+            activities)]
+         [by-id (make-eqv-hashtable)])
+    (vector-sort!
+      (lambda (a b)
+        (let ([s (activities/store:activity-start (%workout-activity a))] [t (activities/store:activity-start (%workout-activity b))])
+          (or (< s t) (and (= s t) (< (activities/store:activity-id (%workout-activity a)) (activities/store:activity-id (%workout-activity b)))))))
+      workouts)
+    (%mark-doubles! workouts)
+    (let ([estimate (%estimator (%quarters workouts))])
+      (vector-for-each
+        (lambda (w)
+          (hashtable-set! by-id (activities/store:activity-id (%workout-activity w)) w)
+          ;; Without its samples read, a workout may yet have a better load.
+          (when (%workout-summary w) (%set-load! w settings thresholds estimate)))
+        workouts)
+      (%make-snapshot workouts by-id estimate thresholds settings))))
+
+(define %builder #f)
+
+(define (%build!)
+  (%load!)
+  (let ([target %wanted] [settings (%current-settings)])
+    (%read-activities!)
+    (let-values ([(ids read) (hashtable-entries %activities)])
+      (let ([summaries (hashtable-copy %summaries)] [efforts (hashtable-copy %efforts)] [thresholds %thresholds])
+        (set! %last
+          (activities/on-thread:call (lambda () (%work-out read summaries efforts thresholds settings))))
+        (set! %made target)))))
+
+;; The snapshot of everything at least as new as the call, made if need be.
+(define (%current)
+  (let ([asked %wanted])
+    (let loop ()
+      (if (and %last (>= %made asked))
+          %last
+          (begin
+            (unless (and %builder (not (eq? (task-state %builder) 'done)))
+              (set! %builder (spawn-task (lambda (restore) (%build!)))))
+            (let-values ([(how detail) (join-task %builder)])
+              (unless (eq? how 'returned) (errorf 'training "the training could not be worked out")))
+            (loop))))))
+
+;; ---- reading the samples, in the background
+
+;; How many workouts are read between two keepings, and so lost when Tuna
+;; stops.
+(define %batch 25)
+
+(define (%pending-of snapshot)
+  (let loop ([i 0] [out '()])
+    (let ([workouts (%snapshot-workouts snapshot)])
+      (cond
+        [(= i (vector-length workouts)) out]
+        [else
+         (loop (+ i 1) (if (%workout-summary (vector-ref workouts i)) out (cons (vector-ref workouts i) out)))]))))
+
+(define (%summarize-one settings)
+  (lambda (a series)
+    (let ([of (lambda (name) (cond [(assq name series) => cdr] [else #f]))]
+          [rule (hashtable-ref (%settings-paces settings) (%group settings (activities/store:activity-sport a)) #f)])
+      (cons* (activities/store:activity-id a)
+             (%summary-key settings a)
+             (summarize (of 'time) (of 'stretch) (of 'distance) (of 'heart-rate) (of 'power)
+               (and rule (%pace-rule-fastest rule)))))))
+
+(define (%keep-summaries! made)
+  (%with-database
+    (lambda (db)
+      (sqlite-call-with-transaction db
+        (lambda ()
+          (for-each
+            (lambda (m)
+              (let ([s (cddr m)])
+                (sqlite-execute db "insert or replace into summary values (?, ?, ?, ?, ?, ?, ?, ?)"
+                  (car m) (cadr m) (summary-power20 s) (summary-heart20 s) (summary-heart5 s)
+                  (format "~s" (summary-reaches s)) (summary-heart-low s) (%doubles (summary-heart-seconds s)))))
+            made))
+        (sqlite-transaction-mode immediate))))
+  (for-each (lambda (m) (hashtable-set! %summaries (car m) (cons (cadr m) (cddr m)))) made))
+
+(define %task #f)
+;; Set by a change, for the task to tell of it.
+(define %untold? #f)
+
+;; Telling of every batch would draw an open view hundreds of times over a
+;; long history.
+(define %tell-every 2000)
+
+(define (%now-ms)
+  (let ([t (current-time 'time-monotonic)])
+    (+ (* 1000 (time-second t)) (div (time-nanosecond t) 1000000))))
+
+(define (%read-samples! settings workouts)
+  (let* ([activities (map %workout-activity workouts)]
+         [read (lambda (some)
+                 (apply activities/store:map-samples (%summarize-one settings) some
+                   '(time stretch distance heart-rate power)))]
+         [made (guard (c [(not (or (cancelled? c) (warning-only? c))) #f]) (read activities))])
+    (%keep-summaries!
+      (or made
+          ;; One that cannot be read must not keep the rest from being
+          ;; read; it is tried again at the next start.
+          (filter values
+            (map (lambda (a)
+                   (guard (c [(not (or (cancelled? c) (warning-only? c)))
+                              (report c)
+                              (hashtable-set! %summaries (activities/store:activity-id a)
+                                (cons (%summary-key settings a)
+                                      (make-summary #f #f #f (map (lambda (w) #f) reach-windows) #f #f)))
+                              #f])
+                     (car (read (list a)))))
+              activities))))))
+
+(define (%keep-up!)
+  (let loop ()
+    (let ([snapshot (%current)])
+      (when %untold?
+        (set! %untold? #f)
+        (changed))
+      (let ([since (%now-ms)])
+        (let read ([rest (%pending-of snapshot)])
+          (when (pair? rest)
+            (let ([n (min %batch (length rest))])
+              (%read-samples! (%snapshot-settings snapshot) (list-head rest n))
+              (set! %wanted (+ %wanted 1))
+              (if (or %untold? (null? (list-tail rest n)) (>= (- (%now-ms) since) %tell-every))
+                  (set! %untold? #t)
+                  (read (list-tail rest n))))))))
+    (when (or %untold? (not (= %made %wanted)))
+      (loop))))
+
+(define (%work!)
+  (unless (and %task (not (eq? (task-state %task) 'done)))
+    (set! %task (spawn-task (lambda (restore) (%keep-up!))))))
+
+(define (%invalidate!)
+  (set! %wanted (+ %wanted 1))
+  (set! %untold? #t)
+  (%work!))
+
+(define (%activities-changed ids)
+  (unless (eq? %changed-ids #t) (set! %changed-ids (append ids %changed-ids)))
+  (%invalidate!))
+
+;; ---- what is asked and told
+
+(define (%check-date who text)
+  (or (date->day text) (assertion-violation who "not a date as YYYY-MM-DD" text)))
+
+(define (%today-day)
+  (let ([d (current-date)]) (civil->day (date-year d) (date-month d) (date-day d))))
+
+(define (today)
+  "Returns today's date as YYYY-MM-DD."
+  (day->date (%today-day)))
+
+(define (%describe w)
+  (let* ([a (%workout-activity w)]
+         [figure (lambda (name) (activities/store:figure a name))])
+    `((id . ,(activities/store:activity-id a))
+      (date . ,(day->date (%workout-day w)))
+      (sport . ,(activities/store:activity-sport a))
+      (group . ,(%workout-group w))
+      (load . ,(%workout-load w))
+      (method . ,(%workout-method w))
+      (threshold . ,(%workout-threshold w))
+      (estimated . ,(%workout-estimated? w))
+      (time . ,(%duration a))
+      (distance . ,(figure 'distance))
+      (climb . ,(figure 'climb))
+      (weighted-power . ,(figure 'weighted-power))
+      (effort . ,(%workout-effort w))
+      (replaced-by . ,(%workout-replaced-by w))
+      (pending . ,(not (%workout-summary w))))))
+
+;; Newest first.
+(define (%workouts-between snapshot from to)
+  (let ([workouts (%snapshot-workouts snapshot)])
+    (let loop ([i 0] [out '()])
+      (if (= i (vector-length workouts))
+          out
+          (let* ([w (vector-ref workouts i)] [day (%workout-day w)])
+            (loop (+ i 1) (if (<= from day to) (cons w out) out)))))))
+
+(define workouts
+  (case-lambda
+    [()
+     "Returns every workout, newest first, as association lists: id (the activity's, as activities/store:activity takes it), date (local, YYYY-MM-DD), sport, group, load (100 is an hour at threshold, #f when there is nothing to work it from or it is not worked out yet), method (power, heart-rate, pace, effort or #f), threshold (the one the load was made with: watts, beats a minute or metres a second), estimated (whether that threshold is an estimate), time (seconds, moving where known), distance (metres), climb (metres), weighted-power (watts), effort (1 to 10 or #f), replaced-by (the id of the better recording of this workout, which counts instead of this one, or #f) and pending (its samples are still to be read)."
+     (map %describe (%workouts-between (%current) (least-fixnum) (greatest-fixnum)))]
+    [(from to)
+     (let ([from (%check-date 'training/model:workouts from)] [to (%check-date 'training/model:workouts to)])
+       (map %describe (%workouts-between (%current) from to)))]))
+
+(define (workout id)
+  "Returns the workout of the activity ID as training/model:workouts describes one, or #f."
+  (unless (fixnum? id) (assertion-violation 'training/model:workout "not an id" id))
+  (let ([w (hashtable-ref (%snapshot-by-id (%current)) id #f)])
+    (and w (%describe w))))
+
+(define (%counting snapshot from to)
+  (remp %workout-replaced-by (%workouts-between snapshot from to)))
+
+(define (%days snapshot from to)
+  (let* ([workouts (%snapshot-workouts snapshot)]
+         [settings (%snapshot-settings snapshot)]
+         [first (if (= 0 (vector-length workouts))
+                    from
+                    (min from (%workout-day (vector-ref workouts 0))))]
+         [loads (make-vector (max 0 (+ 1 (- to first))) 0)])
+    (vector-for-each
+      (lambda (w)
+        (let ([day (%workout-day w)])
+          (when (and (%workout-load w) (not (%workout-replaced-by w)) (<= first day to))
+            (vector-set! loads (- day first) (+ (vector-ref loads (- day first)) (%workout-load w))))))
+      workouts)
+    (let ([curve (fitness-and-fatigue loads (%settings-fitness-days settings) (%settings-fatigue-days settings))])
+      (map (lambda (i)
+             (let ([day (+ from i)])
+               (let ([its (vector-ref curve (- day first))])
+                 `((date . ,(day->date day))
+                   (load . ,(inexact (vector-ref loads (- day first))))
+                   (fitness . ,(car its))
+                   (fatigue . ,(cdr its))
+                   (form . ,(- (car its) (cdr its)))))))
+        (iota (max 0 (+ 1 (- to from))))))))
+
+(define (days from to)
+  "Returns each day from the date FROM to the date TO, both YYYY-MM-DD and included, as association lists: date, load (of the workouts that count, 0 on a rest day), fitness and fatigue (exponential means of daily load over training/model:fitness-days and fatigue-days, from nothing before the first workout) and form (fitness less fatigue of the same day)."
+  (let ([from (%check-date 'training/model:days from)] [to (%check-date 'training/model:days to)])
+    (%days (%current) from to)))
+
+(define (%week-total workouts)
+  (let ([sum (lambda (f) (fold-left (lambda (total w) (+ total (or (f w) 0))) 0 workouts))])
+    `((count . ,(length workouts))
+      (time . ,(sum (lambda (w) (%duration (%workout-activity w)))))
+      (distance . ,(sum (lambda (w) (activities/store:figure (%workout-activity w) 'distance))))
+      (climb . ,(sum (lambda (w) (activities/store:figure (%workout-activity w) 'climb))))
+      (load . ,(sum %workout-load))
+      (without-load . ,(length (remp %workout-load workouts))))))
+
+(define (weeks n)
+  "Returns the last N weeks, this one first, as association lists: start (the date of its first day, per training/model:first-day-of-week), sports (an association list from a sport to its totals) and total. Totals are of the workouts that count: count, time (seconds), distance and climb (metres), load, and without-load, how many of them have no load and are not in it."
+  (unless (and (fixnum? n) (> n 0)) (assertion-violation 'training/model:weeks "not a positive count" n))
+  (let* ([snapshot (%current)]
+         [this (week-start (%today-day) (%settings-first-day (%snapshot-settings snapshot)))])
+    (map (lambda (i)
+           (let* ([start (- this (* 7 i))]
+                  [its (%counting snapshot start (+ start 6))]
+                  [sports (fold-left (lambda (out w)
+                                       (let ([sport (activities/store:activity-sport (%workout-activity w))])
+                                         (if (memq sport out) out (append out (list sport)))))
+                            '() its)])
+             `((start . ,(day->date start))
+               (sports . ,(map (lambda (sport)
+                                 (cons sport (%week-total
+                                               (filter (lambda (w) (eq? sport (activities/store:activity-sport (%workout-activity w)))) its))))
+                            sports))
+               (total . ,(%week-total its)))))
+      (iota n))))
+
+(define (%groups snapshot)
+  (let ([seen (make-eq-hashtable)])
+    (vector-for-each (lambda (w) (hashtable-set! seen (%workout-group w) #t)) (%snapshot-workouts snapshot))
+    (for-each (lambda (t) (unless (eq? (car t) 'any) (hashtable-set! seen (car t) #t))) (%snapshot-thresholds snapshot))
+    (sort (lambda (a b) (string<? (symbol->string a) (symbol->string b))) (vector->list (hashtable-keys seen)))))
+
+(define (%has-data? snapshot group kind)
+  (let ([settings (%snapshot-settings snapshot)])
+    (exists (lambda (w)
+              (and (eq? group (%workout-group w))
+                   (case kind
+                     [(power) (and (%watts (%workout-activity w)) #t)]
+                     [(pace) (and (hashtable-ref (%settings-paces settings) group #f) (%figure (%workout-activity w) 'average-speed) #t)]
+                     [else #t])))
+      (vector->list (%snapshot-workouts snapshot)))))
+
+(define (%in-force snapshot group kind day)
+  (%threshold (%snapshot-thresholds snapshot) (%snapshot-estimates snapshot) group kind day))
+
+;; What thresholds there are on DAY, each a list of a group, a kind, a value,
+;; the day it is set from or #f, and whether it is an estimate. Only kinds
+;; that the group's workouts or settings give a use are listed.
+(define (%thresholds-on snapshot day)
+  (let ([row (lambda (group kind)
+               (let-values ([(value estimated?) (%in-force snapshot group kind day)])
+                 (and value
+                      (let ([from (and (not estimated?)
+                                       (fold-left
+                                         (lambda (from t)
+                                           (if (and (eq? (cadr t) kind) (<= (caddr t) day) (= (cadddr t) value)
+                                                    (memq (car t) (list group 'any)))
+                                               (max (or from (caddr t)) (caddr t))
+                                               from))
+                                         #f (%snapshot-thresholds snapshot)))])
+                        (list group kind value from estimated?)))))])
+    (filter values
+      (append
+        (list (row 'any 'resting-heart-rate) (row 'any 'highest-heart-rate) (row 'any 'heart-rate))
+        (apply append
+          (map (lambda (group)
+                 (list (and (or (%set-value (%snapshot-thresholds snapshot) group 'power day) (%has-data? snapshot group 'power))
+                            (row group 'power))
+                       (and (%set-value (%snapshot-thresholds snapshot) group 'heart-rate day) (row group 'heart-rate))
+                       (and (or (%set-value (%snapshot-thresholds snapshot) group 'pace day) (%has-data? snapshot group 'pace))
+                            (row group 'pace))))
+            (%groups snapshot)))))))
+
+(define (%describe-threshold row)
+  `((group . ,(car row)) (kind . ,(cadr row)) (value . ,(caddr row))
+    (from . ,(and (cadddr row) (day->date (cadddr row))))
+    (estimated . ,(car (cddddr row)))))
+
+(define thresholds
+  (case-lambda
+    [() (thresholds (today))]
+    [(date)
+     "Returns the thresholds in force on DATE, today if not given, as association lists: group (a sport's group, or any for all sports), kind (power in watts, heart-rate in beats a minute, pace as a speed in metres a second, resting-heart-rate, highest-heart-rate), value, from (the date it was set from, #f for an estimate) and estimated (worked out from the workouts of the year before, not set)."
+     (let ([day (%check-date 'training/model:thresholds date)])
+       (map %describe-threshold (%thresholds-on (%current) day)))]))
+
+(define (set-thresholds)
+  "Returns every threshold that was set, as association lists of group, kind, from and value."
+  (%load!)
+  (map (lambda (t) `((group . ,(car t)) (kind . ,(cadr t)) (from . ,(day->date (caddr t))) (value . ,(cadddr t))))
+    (sort (lambda (a b)
+            (let ([x (format "~a ~a" (car a) (cadr a))] [y (format "~a ~a" (car b) (cadr b))])
+              (or (string<? x y) (and (string=? x y) (< (caddr a) (caddr b))))))
+      %thresholds)))
+
+;; A difference within this of the set value is noise.
+(define %better-by 1.02)
+
+(define (suggestions)
+  "Returns the estimates that are over 2% above the threshold set and in force today, as association lists of group, kind, value (the set one) and estimate. Nothing is changed by them."
+  (let* ([snapshot (%current)] [day (%today-day)])
+    (filter values
+      (map (lambda (row)
+             (and (not (car (cddddr row)))
+                  (memq (cadr row) '(power heart-rate pace))
+                  (let* ([group (car row)] [kind (cadr row)]
+                         [estimate ((%snapshot-estimates snapshot) (if (eq? kind 'heart-rate) 'shown-heart-rate kind)
+                                     (and (memq kind '(power pace)) group) (quarter day))])
+                    (and estimate
+                         (> estimate (* (caddr row) %better-by))
+                         `((group . ,group) (kind . ,kind) (value . ,(caddr row)) (estimate . ,estimate))))))
+        (%thresholds-on snapshot day)))))
+
+(define (pending)
+  "Returns how many workouts' samples are still to be read, whose loads are not yet worked out."
+  (length (%pending-of (%current))))
+
+(define (%check-threshold who group kind)
+  (unless (symbol? group) (assertion-violation who "not a group of sports or any" group))
+  (unless (memq kind %kinds) (assertion-violation who "not power, heart-rate, pace, resting-heart-rate or highest-heart-rate" kind))
+  (when (and (memq kind '(resting-heart-rate highest-heart-rate)) (not (eq? group 'any)))
+    (assertion-violation who "a resting or highest heart rate is of the group any" group))
+  (when (and (memq kind '(power pace)) (eq? group 'any))
+    (assertion-violation who "power and pace are set for a group of sports" kind)))
+
+(define (%without group kind day)
+  (remp (lambda (t) (and (eq? (car t) group) (eq? (cadr t) kind) (= (caddr t) day))) %thresholds))
+
+(define (set-threshold! group kind value from)
+  "Sets the threshold of KIND for GROUP (a sport's group, as training/model:sport-group gives, or any) from the date FROM, YYYY-MM-DD, on: power in watts, heart-rate in beats a minute, pace as a speed in metres a second, and, for the group any, resting-heart-rate and highest-heart-rate."
+  (%check-threshold 'training/model:set-threshold! group kind)
+  (unless (and (real? value) (> value 0)) (assertion-violation 'training/model:set-threshold! "not a positive number" value))
+  (let ([day (%check-date 'training/model:set-threshold! from)] [value (inexact value)])
+    (%load!)
+    (%with-database
+      (lambda (db)
+        (sqlite-execute db "insert or replace into threshold values (?, ?, ?, ?)"
+          (symbol->string group) (symbol->string kind) day value)))
+    (set! %thresholds (cons (list group kind day value) (%without group kind day)))
+    (%invalidate!)))
+
+(define (remove-threshold! group kind from)
+  "Removes the threshold of KIND for GROUP set from the date FROM."
+  (%check-threshold 'training/model:remove-threshold! group kind)
+  (let ([day (%check-date 'training/model:remove-threshold! from)])
+    (%load!)
+    (%with-database
+      (lambda (db)
+        (sqlite-execute db "delete from threshold where sport_group = ? and kind = ? and day = ?"
+          (symbol->string group) (symbol->string kind) day)))
+    (set! %thresholds (%without group kind day))
+    (%invalidate!)))
+
+(define (set-effort! id effort)
+  "Says how hard the workout of the activity ID felt, from 1, very easy, to 10, all out, or takes it back with #f."
+  (unless (fixnum? id) (assertion-violation 'training/model:set-effort! "not an id" id))
+  (unless (or (not effort) (and (fixnum? effort) (<= 1 effort 10)))
+    (assertion-violation 'training/model:set-effort! "not from 1 to 10 or #f" effort))
+  (unless (activities/store:activity id) (assertion-violation 'training/model:set-effort! "no activity of this id" id))
+  (%load!)
+  (%with-database
+    (lambda (db)
+      (if effort
+          (sqlite-execute db "insert or replace into effort values (?, ?)" id effort)
+          (sqlite-execute db "delete from effort where activity = ?" id))))
+  (if effort (hashtable-set! %efforts id effort) (hashtable-delete! %efforts id))
+  (%invalidate!))
+
+(for-each
+  (lambda (entry) (for-each (lambda (sport) (tables:set! sport-groups sport (car entry))) (cdr entry)))
+  '((running running trail-running track-running treadmill-running)
+    (cycling cycling mountain-biking gravel-cycling indoor-cycling virtual-cycling)
+    (walking walking hiking)
+    (swimming pool-swimming open-water-swimming)
+    (rowing rowing indoor-rowing)))
+
+(tables:set! pace-rules 'running (%make-pace-rule 2 7.0))
+(tables:set! pace-rules 'swimming (%make-pace-rule 3 2.5))
+
+(hooks:add! activities/store:changed %activities-changed)
+(%work!)
