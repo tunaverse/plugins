@@ -518,6 +518,22 @@
   (wait-for "it is merged")
   (check-equal? '() (writes)))
 
+(test "a locked conversation and an archived repository take no message, and each says which"
+  (for-each
+    (lambda (old new reason)
+      (fresh!)
+      (git-forge-test/github:route! '("issueOrPullRequest") (replaced (real "topic") old new))
+      (open-rename!)
+      (press! "g")
+      (wait-for reason)
+      (check (exists (lambda (report) (holds? (cadr report) (string-append "Cannot comment: " reason)))
+               (git-status-test:press-reporting! "R")))
+      (check (not (buffers:find "Comment octo/widget#2")))
+      (check-equal? '() (writes)))
+    '("\"title\":\"Rename the button\"" "\"nameWithOwner\":\"octo/widget\",")
+    '("\"title\":\"Rename the button\",\"locked\":true" "\"nameWithOwner\":\"octo/widget\",\"isArchived\":true,")
+    '("the conversation is locked" "the repository is archived")))
+
 (test "the page's Reviews lists each reviewer's latest verdict, whether on an older commit, and who is still asked"
   (fresh!)
   (git-forge-test/github:route! '("issueOrPullRequest")
