@@ -194,6 +194,10 @@
            (%forward! there target)))
        (%without-slash (or held folder)))]))
 
+(define (branch-for git-repository topic head-ref)
+  "The local branch a checkout of the pull request TOPIC, whose head is HEAD-REF, uses."
+  (or (%existing git-repository topic head-ref) (%new-name git-repository topic)))
+
 (define (checkout git-repository base-remote topic head-ref folder)
   "Checks out the pull request TOPIC, whose repository is BASE-REMOTE and whose head there is HEAD-REF: here when FOLDER is #f, else in a worktree at FOLDER. Returns the branch and its worktree's folder."
   (unless (git-forge/model:topic-pull topic)
