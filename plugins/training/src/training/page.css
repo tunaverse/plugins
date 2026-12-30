@@ -126,7 +126,8 @@
   .training-more { margin-block-start: var(--tuna-space-3); }
   .training-suggestion { display: flex; flex-wrap: wrap; gap: var(--tuna-space-1) var(--tuna-space-3); align-items: center; padding: var(--tuna-space-2) var(--tuna-space-3); margin-block-start: var(--tuna-space-3); border-radius: var(--tuna-control-radius); background-color: var(--tuna-surface-subtle); }
   .training-effort { display: inline-flex; flex-wrap: wrap; gap: var(--tuna-space-1); align-items: center; }
-  .training-page .training-effort .training-choice-button { min-inline-size: calc(1.75 * var(--training-rem)); text-align: center; }
+  .training-page .training-effort .training-choice-button { min-inline-size: calc(1.625 * var(--training-rem)); padding-inline: 0; text-align: center; }
+  .training-page .training-asks .training-how { padding-inline-start: var(--tuna-space-2); }
 
   @container training-page (min-width: 83em) {
     .training-page { grid-template-columns: minmax(0, 66fr) minmax(0, 34fr); }

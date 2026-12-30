@@ -134,8 +134,8 @@
                           (format "a number, such as ~a" example))])
     (ui/form:row label (ui/form:text name "8rem" example)
       (cond
-        [(not text) (ui/form:missing name (string-append "Say the threshold: " format-note))]
-        [(not value) (ui/form:mistake name (format "Not ~a" format-note))]
+        [(not text) (ui/form:missing name "Say the threshold")]
+        [(not value) (ui/form:mistake name (if (eq? kind 'pace) "Not minutes and seconds" "Not a number"))]
         [(eq? kind 'pace) (ui/form:aside (format "~a a ~a" (activities/text:pace (%pace-seconds text)) (%length-word group)))]
         [else (ui/form:aside (format "~a ~a" text (if (eq? kind 'power) "watts" "beats a minute")))])
       (ui/form:note format-note))))
@@ -145,7 +145,7 @@
     (ui/form:row "From" (ui/form:text 'from "10rem" (day-text (dates:today)))
       (cond
         [(not text) (ui/form:missing 'from "Say from which day it holds")]
-        [(not day) (ui/form:mistake 'from "Not a day, such as 5 Dec 2025, 5 Dec or today")]
+        [(not day) (ui/form:mistake 'from "Not a day")]
         [else (ui/form:aside (%said-day day))])
       (ui/form:note "a day, such as 5 Dec 2025, 5 Dec or today"))))
 
