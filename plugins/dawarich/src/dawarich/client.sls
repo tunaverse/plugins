@@ -15,6 +15,8 @@
   (fields kind start end name mode seconds moving-seconds distance
           ;; The date it began, when that was before the day.
           since
+          ;; Whether Dawarich doubts that a stop was one, and nobody has confirmed it.
+          doubted?
           ;; A stop's (longitude . latitude), or #f.
           position
           ;; A trip's stretches, each a list of (longitude . latitude).
@@ -246,6 +248,7 @@
       (* 60 (%need (%ref visit "duration") real?))
       #f #f
       (and (string<? (%date-of start) date) (%date-of start))
+      (and (equal? (%ref visit "confidence_band") "low") (not (equal? (%ref visit "status") "confirmed")))
       position '())))
 
 (define (%trip journey line)
@@ -260,7 +263,7 @@
       (%need (if since (%ref journey "day_duration") (%ref journey "duration")) real?)
       (and (not since) (%ref journey "moving_duration"))
       (%need (if since (%ref journey "day_distance") (%ref journey "distance")) real?)
-      since #f line)))
+      since #f #f line)))
 
 (define (%place longitude latitude)
   (%need (cons longitude latitude)

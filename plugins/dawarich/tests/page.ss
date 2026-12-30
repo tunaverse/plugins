@@ -105,7 +105,7 @@
       "07:40Drive6.1 mi22 min"
       "08:02StopRivoli Café3 h 10"
       "11:12Walk0.9 mi18 min"
-      "11:30StopUnnamed place1 h 15"
+      "11:30StopUnnamed placelow confidence1 h 15"
       "12:45Drive5.0 mi15 min moving"
       "14:00StopPrint works4 h 00"
       "18:00Cycle2.0 mi25 min"

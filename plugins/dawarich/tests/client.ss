@@ -66,6 +66,7 @@
     (check-equal? "Rivoli Café" (dawarich/client:entry-name (stop 2)))
     (check-equal? "Print works" (dawarich/client:entry-name (stop 6)))
     (check-equal? #f (dawarich/client:entry-name (stop 4)))
+    (check-equal? '(#t #f #f) (map (lambda (i) (dawarich/client:entry-doubted? (stop i))) '(4 6 8)))
     (check (near? -9.1470 (car (dawarich/client:entry-position (stop 4)))))
     (check (near? 38.7190 (cdr (dawarich/client:entry-position (stop 4)))))
     ;; Minutes in Dawarich's reply.

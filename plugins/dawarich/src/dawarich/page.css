@@ -58,6 +58,6 @@
 
   .dawarich-kind { color: var(--tuna-text-muted); }
   .dawarich-what { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--tuna-space-3); }
-  .dawarich-since { color: var(--tuna-text-muted); white-space: nowrap; }
+  .dawarich-aside { color: var(--tuna-text-muted); white-space: nowrap; }
   .dawarich-long { color: var(--tuna-text-muted); white-space: nowrap; }
 }

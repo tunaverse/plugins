@@ -149,7 +149,8 @@
     (haml (:div.dawarich-row
             (:span.dawarich-time (%time (dawarich/client:entry-start entry)))
             (:span.dawarich-kind (%kind entry))
-            (:span.dawarich-what (:span (%what p entry)) (when since (:small.dawarich-since since)))
+            (:span.dawarich-what (:span (%what p entry)) (when since (:small.dawarich-aside since))
+              (when (dawarich/client:entry-doubted? entry) (:small.dawarich-aside "low confidence")))
             (:span.dawarich-long (%duration entry))))))
 
 (define (%summary day)

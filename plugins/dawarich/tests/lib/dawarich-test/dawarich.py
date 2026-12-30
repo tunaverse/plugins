@@ -25,9 +25,9 @@ def at(day, clock):
     return datetime.fromisoformat(f"2026-06-{day:02d}T{clock}:00").replace(tzinfo=ZONE)
 
 
-def visit(number, start, end, where=None, name=None, place=None, area=None):
+def visit(number, start, end, where=None, name=None, place=None, area=None, status="suggested", band="high"):
     """where is the position of the points recorded during the visit, which Dawarich gives no visit."""
-    return dict(id=number, start=start, end=end, where=where, name=name, place=place, area=area)
+    return dict(id=number, start=start, end=end, where=where, name=name, place=place, area=area, status=status, band=band)
 
 
 def track(number, start, end, mode, metres, moving, stops):
@@ -48,9 +48,9 @@ VISITS = [
     visit(3, at(17, "00:20"), at(17, "17:00"), where=MARKET),
     visit(4, at(17, "22:10"), at(18, "07:40"), where=MARKET),
     visit(5, at(18, "08:02"), at(18, "11:12"), place=("Rivoli Café", CAFE)),
-    visit(6, at(18, "11:30"), at(18, "12:45"), where=LIBRARY, name="Unknown Location"),
-    visit(7, at(18, "14:00"), at(18, "18:00"), area=("Print works", WORKS)),
-    visit(8, at(18, "18:25"), at(19, "08:00"), where=GARDEN),
+    visit(6, at(18, "11:30"), at(18, "12:45"), where=LIBRARY, name="Unknown Location", band="low"),
+    visit(7, at(18, "14:00"), at(18, "18:00"), area=("Print works", WORKS), status="confirmed", band="low"),
+    visit(8, at(18, "18:25"), at(19, "08:00"), where=GARDEN, band=None),
 ]
 
 TRACKS = [
@@ -116,7 +116,8 @@ def visit_entry(v):
     area = v["area"] and dict(id=1, name=v["area"][0], lat=v["area"][1][0], lng=v["area"][1][1], radius=100)
     return dict(type="visit", visit_id=v["id"], name=v["name"] or (v["place"] or ["Unknown Location"])[0],
                 started_at=v["start"].isoformat(), ended_at=v["end"].isoformat(),
-                duration=int((v["end"] - v["start"]).total_seconds() // 60), place=place, area=area)
+                duration=int((v["end"] - v["start"]).total_seconds() // 60), place=place, area=area,
+                status=v["status"], confidence_band=v["band"])
 
 
 def journey_entry(t, day, share):
