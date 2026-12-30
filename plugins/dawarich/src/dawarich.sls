@@ -285,7 +285,8 @@
           (modes:set-major-mode mode b)
           (buffers:set-read-only! b #t)
           (buffers:with-buffer b
-            (options:set-local! views:hand-scroll-moves-point #f views:position-description #f views:scroll-margin 0))
+            (options:set-local! views:cursor-visible #f views:hand-scroll-moves-point #f views:position-description #f
+              views:scroll-margin 0))
           (set! %shown (%make-page b (map:make b) #f 'latest 0 #f (vector)))))))
   %shown)
 
