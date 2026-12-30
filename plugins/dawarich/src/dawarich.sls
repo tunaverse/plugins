@@ -395,5 +395,7 @@
 
 (tables:set! web:stylesheets 'dawarich "dawarich/page.css")
 
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list dawarich set-account))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
   (list next-day previous-day today goto-date next-row previous-row whole-day reload))

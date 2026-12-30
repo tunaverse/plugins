@@ -90,7 +90,7 @@
      dired:unmark-backward proced:unmark-backward ui:tree-unmark-backward denote/list:unmark-backward calendar:delete)
     ("It opens or closes a branch, whose rows only Tuna has, or selects a row of a list, which is no text to put a cursor in."
      ui:tree-expand ui:tree-collapse ui:next-row ui:previous-row top:next-process top:previous-process top:previous-page
-     calendar:%next-row calendar:%previous-row)
+     calendar:%next-row calendar:%previous-row dawarich:next-row dawarich:previous-row)
     ("It marks a place on a drawing, which has no text."
      activities:cursor-forward activities:cursor-backward activities:next-lap activities:previous-lap)
     ("It goes to a cell, a field or a choice, whose extent only Tuna has."
