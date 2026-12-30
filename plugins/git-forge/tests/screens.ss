@@ -266,3 +266,46 @@
   (press! "N c")
   (check (member "Checked out #2 as fix-2" (git-status-test:take-said!)))
   (check-equal? "fix-2" (git folder "branch" "--show-current")))
+
+(test "an @name in drawn text opens the person's web page"
+  (open-rename!)
+  (let ([link (find (lambda (e) (equal? "@grace" (test-user:element-text e)))
+                (test-user:elements (git-status-test:drawn) "ui-link"))])
+    (test-user:take-page-calls!)
+    (test-user:click-element! link)
+    (git-status-test:settle!)
+    (check (exists (lambda (call) (equal? "tunaOpen" (car call))) (test-user:take-page-calls!)))))
+
+(test "without gh one line says to install it and sign in"
+  (status!)
+  (forget!)
+  (git-forge/auth:forget-token! "github.example")
+  (options:set! git-forge/auth:gh-program (path "no-gh"))
+  (fetch!)
+  (wait-for "install it and run gh auth login")
+  (check (not (shows? "Pull requests")))
+  (options:unset! git-forge/auth:gh-program)
+  (answers!)
+  (fetch!))
+
+(test "a command with no pull request at point, of a page or of the branch asks, with completion over the saved ones"
+  (git-forge-test/github:route! '("pullRequests(headRefName: $branch" "\"branch\":\"main\"")
+    "{\"data\":{\"repository\":{\"list\":{\"totalCount\":0,\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null},\"nodes\":[]}}}}")
+  (git folder "switch" "-q" "main")
+  (status!)
+  (go-to! "Head:")
+  (git-status-test:take-asked!)
+  (git-status-test:answer! "#7")
+  (press! "N v")
+  (wait-for "It does.")
+  (check-equal? "*git-forge: octo/widget#7*" (git-status-test:shown-buffer))
+  (check (member "Pull request or issue: " (git-status-test:take-asked!))))
+
+(test "RET on the row below a list brings its next rows"
+  (git-forge-test/github:answer! '("pullRequests(states: OPEN" "\"after\":\"P1\"") "pulls-2")
+  (status!)
+  (wait-for "More… (2 of 3 shown)")
+  (go-to! "More…")
+  (press! "RET")
+  (wait-for "Older work")
+  (check (not (shows? "More…"))))
