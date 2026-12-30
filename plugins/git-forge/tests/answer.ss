@@ -1,7 +1,7 @@
 #!tuna
 (import (tuna) (test) (test-user) (test-runner) (git) (git-status) (git-mode) (ui) (ui-test)
         (buffers) (views) (layout) (document) (options) (hooks) (ask) (json) (sqlite) (git-forge failure)
-        (git-forge) (git-forge model) (git-forge store) (git-forge drafts) (tables) (forges)
+        (git-forge) (git-forge model) (git-forge store) (git-forge drafts) (tables) (forges) (commands) (keys) (ending)
         ;; After git-forge, whose imports set where messages go.
         (git-status-test) (git-forge-test github) (git-forge-test repositories))
 
@@ -320,6 +320,73 @@
   (press! "N a")
   (check-equal? '("Approve #2 Rename the button, which you have not opened? ") (git-status-test:take-asked!)))
 
+(define other-commit (make-string 40 #\c))
+
+(define page-name "*git-forge: octo/widget#2*")
+
+(define (forget-reading!)
+  (git-forge/drafts:close!)
+  (delete-file (git-forge/drafts:path)))
+
+(define (reading-while-asked q options)
+  (git-forge/drafts:set-read-head! place 2 other-commit)
+  (git-status-test:multiple-choice-answer q options))
+
+(test "an approval names the commit that was read when it asked, not one that arrives while the question stands"
+  (fresh!)
+  (open-rename!)
+  (git-status-test:answer! "y")
+  (options:set! ask:multiple-choice-reader reading-while-asked)
+  (press! "N a")
+  (options:set! ask:multiple-choice-reader git-status-test:multiple-choice-answer)
+  (wait-sent)
+  (check-equal? other-commit (git-forge/drafts:read-head place 2))
+  (check (holds? (car (writes)) (string-append "\"commit\":\"" head "\""))))
+
+(test "what a refresh brings to a page already left is not read"
+  (fresh!)
+  (open-rename!)
+  ;; Another view may show the page too.
+  (buffers:kill! (buffers:find page-name))
+  (status!)
+  (check-equal? head (git-forge/drafts:read-head place 2))
+  (git-forge-test/github:route-slow! '("issueOrPullRequest" "\"number\":2")
+    (replaced (real "topic") head other-commit) 1)
+  (git-status-test:go-to! "Rename the button")
+  ;; press! would wait for the refresh.
+  (test-user:press! "RET")
+  (test-runner:wait-until (lambda () (equal? page-name (shown))) (lambda () (shown)))
+  (test-user:press! "q")
+  (test-runner:wait-until (lambda () (null? (views:showing (buffers:find page-name)))) (lambda () (shown)))
+  (test-runner:wait-until
+    (lambda ()
+      (let-values ([(value age) (git-forge:saved (git-forge:topic (git-forge:repository repo) 2))])
+        (equal? other-commit (git-forge/model:pull-head-commit (git-forge/model:topic-pull value)))))
+    (lambda () (lines)))
+  (git-status-test:settle!)
+  (check-equal? head (git-forge/drafts:read-head place 2)))
+
+(test "an approval's message opened again keeps the commit it was begun against"
+  (fresh!)
+  (open-rename!)
+  (status!)
+  (forget-reading!)
+  (git-status-test:go-to! "Rename the button")
+  (git-status-test:answer! "m")
+  (press! "N a")
+  (type! "Read on the web.")
+  (let ([begun (git-forge/drafts:draft-head (draft 2 'approve))])
+    (check (string? begun))
+    (buffers:kill! (buffers:find "Approve octo/widget#2"))
+    (git-forge-test/github:route! '("pullRequests(states: OPEN") (replaced (answer-file "pulls") begun other-commit))
+    (git-forge:refresh (git-forge:pulls (git-forge:repository repo)))
+    (status!)
+    (git-status-test:go-to! "Rename the button")
+    (press! "N a")
+    (check-equal? "Approve octo/widget#2" (shown))
+    (check-equal? "Read on the web." (text-of "Approve octo/widget#2"))
+    (check-equal? begun (git-forge/drafts:draft-head (draft 2 'approve)))))
+
 (test "after new commits an approval says how many and sends nothing until you say, and then names the commit you read"
   (fresh!)
   (open-rename!)
@@ -602,6 +669,16 @@
 
 (define damaged '())
 
+(commands:define-command (kill-current) "Kills the current buffer." (buffers:kill! (buffers:current)))
+
+(keys:bind! keys:global "C-c z" kill-current)
+
+(define asked '())
+
+(define answer #f)
+
+(options:set! ask:yes-or-no-reader (lambda (question) (set! asked (cons question asked)) answer))
+
 (test "a drafts file from a later version is left alone, and the buffer says the text is not saved"
   (with-drafts-file
     (lambda ()
@@ -619,4 +696,13 @@
         (check (holds? line "written by a later Tuna")))
       (check-equal? "Words to keep" (text-of "Comment octo/widget#2"))
       (check-equal? 9 (in-file (lambda (db) (sqlite-value db "pragma user_version"))))
-      (check-equal? damaged (damaged-files)))))
+      (check-equal? damaged (damaged-files))
+      (set! asked '())
+      (test-user:press! "C-c z")
+      (test-runner:wait-until (lambda () (pair? asked)) (lambda () asked))
+      (git-status-test:settle!)
+      (check (buffers:find "Comment octo/widget#2"))
+      (check (exists (lambda (entry) (entry 'exit)) (hooks:entries ending:questions)))
+      (set! answer #t)
+      (press! "C-c z")
+      (check (not (buffers:find "Comment octo/widget#2"))))))

@@ -5,7 +5,7 @@
         (git-forge drafts) (git-forge deliver) (git-forge answer) (header-line) (markdown) (timers) (haml)
         (git) (git-mode) (git-status) (git-diff) (git-log) (git-branches) (git-worktrees) (diff) (diff-sections)
         (projects) (url) (ui) (buffers) (document) (views) (layout) (modes) (keys) (commands) (ask) (transient) (files)
-        (faces) (web) (browse-url) (kill-ring) (tables) (options) (hooks))
+        (ending) (faces) (web) (browse-url) (kill-ring) (tables) (options) (hooks))
 
 (define %self (current-owner))
 
@@ -852,7 +852,7 @@
     (git-forge/drafts:read-head place number)))
 
 ;; What opening a page or asking for it shows is read; what a refresh of
-;; Tuna's own brings is not.
+;; Tuna's own brings is not, nor what comes once the page is out of sight.
 (define (%read-page! place number)
   (let ([request (%page-request (list place number))])
     (%mark-read! place number (%head-of (%saved-value request)))
@@ -863,7 +863,10 @@
             (lambda (restore)
               ;; The refreshed hook has said why it failed.
               (guard (c [(git-forge/failure:failure? c) (void)])
-                (%mark-read! place number (%head-of (%await task request)))))))))))
+                (let ([value (%await task request)])
+                  (when (exists (lambda (b) (and (equal? (%page-of b) (list place number)) (pair? (views:showing b))))
+                          (buffers:all))
+                    (%mark-read! place number (%head-of value))))))))))))
 
 ;;; Messages to a forge
 
@@ -1050,6 +1053,23 @@
 (define (%save-messages!)
   (for-each %save-message! (buffers:all)))
 
+;; Whether B holds words that cannot be kept, after trying again.
+(define (%unkept? b)
+  (and (%message-of b)
+       (begin
+         (%save-message! b)
+         (hashtable-ref %unsaved (apply %message-key (%message-of b)) #f))
+       (not (%blank? (%text b)))))
+
+(define (%may-close? b)
+  (or (not (commands:this-command))
+      (not (%unkept? b))
+      (ask:yes-or-no? (format "~a cannot be saved; close it and lose its text? " (buffers:name b)))))
+
+(define (%unkept-question verb)
+  (and (exists %unkept? (buffers:all))
+       (format "A message to a forge cannot be saved; ~a and lose its text? " verb)))
+
 ;; The view each message was opened from, which closing it selects again, as
 ;; Emacs's quit-window does.
 (define %opened-from (make-weak-eq-hashtable))
@@ -1084,7 +1104,9 @@
         (when quote
           (%set-text! b (git-forge/answer:with-quote (%text b) quote)))
         (%try-keep! (%with-body (or draft (%new-draft place number kind #f)) (%text b)
-                      (%shown-head place number value))))
+                      ;; The commit it was begun against, not the newest the list has.
+                      (or (and (%waiting? draft) (git-forge/drafts:draft-head draft))
+                          (%shown-head place number value)))))
       (let ([from (layout:selected-view)]
             [view (layout:display-buffer b)])
         (unless (eq? from view)
@@ -1094,7 +1116,8 @@
         (%point-at-end! b))
       (%redraw-page! place number)
       (when (and draft (git-forge/drafts:draft-attempt draft) (not (%busy key)))
-        (%deliver! (%with-body draft (%text b) (git-forge/drafts:draft-head draft)) #f)))))
+        (let ([draft (%with-body draft (%text b) (git-forge/drafts:draft-head draft))])
+          (%deliver! draft (%commit-of draft) #f))))))
 
 (define (%command-name kind)
   (case kind
@@ -1137,7 +1160,7 @@
 ;; names: #t to send it all the same, else what to keep the draft with.
 (define (%approve-moved place number read standing)
   (let* ([since (git-forge/model:standing-since-read standing)]
-         [when-read (if (%read-head place number) "you read it" "Tuna listed it")]
+         [when-read (if (equal? read (%read-head place number)) "you read it" "Tuna listed it")]
          [words (cond
                   [(not since) (string-append "The branch was rewritten since " when-read)]
                   [(eqv? since 1) (string-append "1 commit since " when-read)]
@@ -1186,9 +1209,15 @@
               (lambda (saved) (%with-topic-row saved node)))
             (%redraw! (lambda (keys) #t))))))))
 
+;; The commit a verdict names, or #f for a comment.
+(define (%commit-of draft)
+  (and (not (eq? (git-forge/drafts:draft-kind draft) 'comment))
+       (or (%read-head (git-forge/drafts:draft-place draft) (git-forge/drafts:draft-number draft))
+           (git-forge/drafts:draft-head draft))))
+
 ;; Sends DRAFT, or with POST? #f looks for what it sent, in a task of the
 ;; plugin's own, which a quit of the command that began it does not stop.
-(define (%deliver! draft post?)
+(define (%deliver! draft commit post?)
   (let* ([place (git-forge/drafts:draft-place draft)]
          [number (git-forge/drafts:draft-number draft)]
          [kind (git-forge/drafts:draft-kind draft)]
@@ -1206,18 +1235,16 @@
                 (spawn-task
                   (lambda (restore)
                     (guard (c [#t (release!) (%redraw-page! place number) (raise c)])
-                      (let-values ([(outcome kept standing) (%delivery draft post?)])
+                      (let-values ([(outcome kept standing) (%delivery draft commit post?)])
                         (release!)
                         (%delivered! place number kind outcome kept standing)))))))))
     (%redraw-page! place number)))
 
-(define (%delivery draft post?)
+(define (%delivery draft commit post?)
   (let* ([place (git-forge/drafts:draft-place draft)]
          [number (git-forge/drafts:draft-number draft)]
          [kind (git-forge/drafts:draft-kind draft)]
          [host (git-forge/model:repository-host (git-forge/rows:place->repository place))]
-         [commit (and (not (eq? kind 'comment))
-                      (or (%read-head place number) (git-forge/drafts:draft-head draft)))]
          [seen #f])
     (define (look since)
       (%ask-forge host
@@ -1602,14 +1629,16 @@
        (let ([reason (git-forge/answer:refusal value 'approve (%forge-name value))])
          (when reason
            (error 'git-forge:approve (format "Cannot approve #~a: ~a" number reason))))
-       (let ([head (%shown-head place number value)])
+       ;; Taken before the question: a refresh may bring another while it stands.
+       (let* ([read (%read-head place number)]
+              [commit (or read (%shown-head place number value))])
          (case (ask:multiple-choice
                  (format "Approve #~a ~a~a? " number (%cut (git-forge/model:topic-title value) 50)
-                   (if (%read-head place number) "" ", which you have not opened"))
+                   (if read "" ", which you have not opened"))
                  (list (ask:option "y" "yes" 'yes) (ask:option "n" "no" 'no) (ask:option "m" "add a message" 'message)))
            [(yes)
             (ask:message (format "Approving #~a…" number))
-            (%deliver! (%new-draft place number 'approve head) #t)]
+            (%deliver! (%new-draft place number 'approve commit) commit #t)]
            [(message) (%open-message! place number 'approve #f)]
            [else (void)]))])))
 
@@ -1666,7 +1695,7 @@
               (ask:message "An empty message is not sent")
               (let ([draft (or (%try-load place number kind)
                                (%new-draft place number kind (%head-of (%saved-topic place number))))])
-                (%deliver! (%with-body draft text (git-forge/drafts:draft-head draft)) #t))))))))
+                (%deliver! (%with-body draft text (git-forge/drafts:draft-head draft)) (%commit-of draft) #t))))))))
 
 (commands:define-command (discard-message)
   "Throws away the message the buffer holds, asking first when it holds text."
@@ -1782,6 +1811,8 @@
 (tables:set! header-line:segments message-line (header-line:staying 10))
 (hooks:add! buffers:after-edit %message-edited)
 (hooks:add! buffers:killed %save-message!)
+(hooks:add! buffers:kill-queries %may-close?)
+(hooks:add! ending:questions %unkept-question)
 
 (tables:set! web:stylesheets 'git-forge "git-forge/git-forge.css")
 (tables:set! git-mode:margins page-mode

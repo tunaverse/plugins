@@ -217,9 +217,13 @@
                (%entry-shown? e) reason))
 
 (define (%inapt-reason s e)
-  (and (%entry-inapt e)
-       (%call s 'transient:inapt-if (%entry-inapt e) (lambda (v) (or (not v) (string? v)))
-              "a reason that is neither a string nor #f")))
+  (let ([reason (%entry-inapt e)])
+    (and reason
+         (guard (c [(not (cancelled? c)) (%report-once! s reason c) "whether it applies could not be found out"])
+           (let ([v (reason)])
+             (unless (or (not v) (string? v))
+               (assertion-violation 'transient:inapt-if "a reason that is neither a string nor #f" v))
+             v)))))
 
 (options:define-option default-level 4 (lambda (v) (and (fixnum? v) (fx<= 1 v 7) #t))
   "The level of a menu that has none of its own: a menu shows the entries at or below its level.")

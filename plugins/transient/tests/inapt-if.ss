@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-user) (commands) (keys) (hooks) (options) (ask) (transient) (transient-test))
+(import (tuna) (test) (test-user) (test-runner) (commands) (keys) (hooks) (options) (ask) (transient) (transient-test))
 
 (define log '())
 
@@ -39,6 +39,19 @@
   (check-equal? '() (reason-drawn))
   (test-user:press! "a")
   (check-equal? '(ran) log))
+
+(test "while its predicate fails it runs nothing, and the failure is reported"
+  (set! log '())
+  (check-equal? 1
+    (length
+      (test-runner:reports-during
+        (lambda ()
+          (transient:add! m "Actions"
+            (transient:inapt-if (lambda () (car '())) (transient:command "b" "Break" note)))
+          (test-user:press! "C-c t")
+          (test-user:press! "b")
+          (test-user:press! "C-g")))))
+  (check-equal? '() log))
 
 (test "transient:inapt-if checks its arguments"
   (check-raises assertion-violation? (transient:inapt-if "closed" (transient:command "a" "Apply" note)))
