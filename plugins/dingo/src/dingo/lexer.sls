@@ -1,5 +1,5 @@
 (library (dingo lexer)
-  (export read-chez page-name page-header)
+  (export read-chez page-name-span page-header)
   (import (chezscheme) (only (chez-scheme lexer) lex-text lexeme-kind lexeme-start lexeme-end lexeme-open-ended?)
           (only (at-syntax lexer) make-header))
 
@@ -20,23 +20,30 @@
              (let ([t (vector-ref lexemes 0)])
                (values (lexeme-kind t) (fx+ i (lexeme-start t)) (fx+ i (lexeme-end t)) (lexeme-open-ended? t)))])))))
 
-  (define (name-char? c)
-    (or (char-alphabetic? c) (char-numeric? c) (and (memv c '(#\+ #\- #\_ #\/)) #t)))
+  (define (blank? c) (and (memv c '(#\space #\tab #\return)) #t))
 
-  (define (page-name text)
+  ;; Where the name on a page's first line, #!dingo NAME, starts and ends: an
+  ;; empty span where it has none, and #f for a text that is no page. A
+  ;; #!dingo/plugin file holds Scheme, so it is none.
+  (define (page-name-span text)
     (unless (string? text)
-      (assertion-violation 'page-name "not a string" text))
+      (assertion-violation 'page-name-span "not a string" text))
     (let ([n (string-length text)])
-      (and (fx> n 2) (char=? (string-ref text 0) #\#) (char=? (string-ref text 1) #\!)
-           (let loop ([i 2])
-             (if (and (fx< i n) (name-char? (string-ref text i)))
-                 (loop (fx+ i 1))
-                 (and (fx> i 2) (substring text 2 i)))))))
+      (and (fx>= n 7) (string=? (substring text 0 7) "#!dingo")
+           (or (fx= n 7) (char-whitespace? (string-ref text 7)))
+           (let skip ([i 7])
+             (if (and (fx< i n) (blank? (string-ref text i)))
+                 (skip (fx+ i 1))
+                 (let name ([end i])
+                   (if (or (fx= end n) (char-whitespace? (string-ref text end)))
+                       (cons i end)
+                       (name (fx+ end 1)))))))))
 
   (define (page-header languages text)
-    (let ([name (page-name text)])
-      (and name
-           (let ([command (cond [(assoc name languages) => cdr] [else #\@])])
+    (let ([span (page-name-span text)])
+      (and span
+           (let* ([name (substring text (car span) (cdr span))]
+                  [command (cond [(assoc name languages) => cdr] [else #\@])])
              (unless (char? command)
                (assertion-violation 'dingo:languages "not a command character" name command))
-             (make-header command #t `((0 ,(fx+ 2 (string-length name)) directive))))))))
+             (make-header command #t `((0 ,(if (string=? name "") 7 (cdr span)) directive))))))))

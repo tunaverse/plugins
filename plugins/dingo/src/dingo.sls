@@ -6,7 +6,7 @@
 (tables:define-table keymap "Keys in Dingo buffers.")
 
 (tables:define-table languages
-  "Maps the name on a page's #! line to the character that starts its commands, such as #\\◊; a name without an entry reads with @ commands.")
+  "Maps a Dingo plugin's name, as after #!dingo on a page's first line, to the character that starts that page's commands, such as #\\◊; a name without an entry reads with @ commands.")
 
 (hooks:define-hook mode-hook "Called in each buffer that turns on dingo:mode, after prog:mode-hook.")
 
@@ -36,11 +36,10 @@
   (let ([doc (buffers:document b)])
     (document:text doc 0 (fxmin 1000 (document:length doc)))))
 
-;; The #! line names the language, so it outranks the file's name, as
-;; auto-mode's programs do.
+;; The first line says what the file holds, so it outranks the file's name,
+;; as auto-mode's programs do.
 (define (%choose buffer name)
-  (let ([page (page-name (%first-line buffer))])
-    (and page (tables:ref languages page #f) mode)))
+  (and (page-name-span (%first-line buffer)) mode))
 
 ;; The languages' comment starts with @, which a page of another command
 ;; character reads as text.
@@ -68,6 +67,5 @@
 
 (at-syntax:register-mode! mode read-chez %header %highlighter
   (lambda (buffer) (tables:entries languages)))
-(tables:set! languages "dingo" #\@)
 (hooks:add! mode-hook %set-up)
 (hooks:add! auto-mode:choosers %choose -10)

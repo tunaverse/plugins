@@ -18,9 +18,9 @@
     '(("#!dingo" keyword.directive) ("@" function) ("em" function) ("#:a" keyword) ("1" number) ("#\\a" character)
       ("\"b\"" string) ("@; d" comment))))
 
-(test "editing the #! line changes how the page reads"
-  (tables:set! dingo:languages "test/other" #\x25CA)
+(test "editing the first line changes how the page reads"
+  (tables:set! dingo:languages "test-other" #\x25CA)
   (let ([b (page "#!dingo\na @b ◊c\n")])
     (faces-become b '(("#!dingo" keyword.directive) ("@" function) ("b" function)))
-    (buffers:replace! b 3 8 "test/other")
-    (faces-become b '(("#!test/other" keyword.directive) ("◊" function) ("c" function)))))
+    (buffers:replace! b 8 8 " test-other")
+    (faces-become b '(("#!dingo test-other" keyword.directive) ("◊" function) ("c" function)))))
