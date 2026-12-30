@@ -2,7 +2,7 @@
 (plugin (activities page))
 (import (activities store) (activities text)
         (except (drop-prefix (activities reading) activities/reading:) %scope lap)
-        (activities on-thread) (only (activities graphs) graph-width graph-height)
+        (activities on-thread) (ui graph)
         (map) (buffers) (document) (views) (modes) (ui) (icons) (keys) (hooks) (commands) (options) (tables) (web) (haml))
 
 (define %self (current-owner))
@@ -184,8 +184,8 @@
          (let-values ([(long from to at) (apply values p)])
            (cond
              [(eq? axis 'time)
-              (haml (:rect.activities-break ([x (format "~,1f" (* 1.0 from graph-width))] [width (format "~,1f" (* 1.0 (- to from) graph-width))] [y "0"] [height graph-height])))]
-             [(>= long 60) (haml (:path.activities-pause ([d (format "M~,1f 0V~a" (* 1.0 at graph-width) graph-height)])))]
+              (haml (:rect.activities-break ([x (format "~,1f" (* 1.0 from ui/graph:graph-width))] [width (format "~,1f" (* 1.0 (- to from) ui/graph:graph-width))] [y "0"] [height ui/graph:graph-height])))]
+             [(>= long 60) (haml (:path.activities-pause ([d (format "M~,1f 0V~a" (* 1.0 at ui/graph:graph-width) ui/graph:graph-height)])))]
              [else '()])))
     pauses))
 
@@ -194,7 +194,7 @@
 (define (%draw-grid ticks)
   (map (lambda (marks class)
          (haml (:path ([class (string-append "activities-grid " class)]
-                       [d (apply string-append (map (lambda (tick) (format "M~a 0V~a" (exact (round (* graph-width (car tick)))) graph-height)) marks))]))))
+                       [d (apply string-append (map (lambda (tick) (format "M~a 0V~a" (exact (round (* ui/graph:graph-width (car tick)))) ui/graph:graph-height)) marks))]))))
     ticks '("activities-many" "activities-few")))
 
 (define (%draw-graph g reading axis tint name)
@@ -213,14 +213,14 @@
               (:p.activities-value (:b.activities-resting (graph-rest g)) (:b.activities-at-cursor) (:small (graph-unit g)))
               (when (graph-most g) (:p.activities-rest (graph-most g))))
             (:div.activities-plot
-              (:svg ([viewBox (format "0 0 ~a ~a" graph-width graph-height)] [preserveAspectRatio "none"] [aria-hidden "true"])
+              (:svg ([viewBox (format "0 0 ~a ~a" ui/graph:graph-width ui/graph:graph-height)] [preserveAspectRatio "none"] [aria-hidden "true"])
                 (:defs
-                  (:linearGradient ([id id] [x1 "0"] [x2 "0"] [y1 "0"] [y2 graph-height] [gradientUnits "userSpaceOnUse"])
+                  (:linearGradient ([id id] [x1 "0"] [x2 "0"] [y1 "0"] [y2 ui/graph:graph-height] [gradientUnits "userSpaceOnUse"])
                     (map (lambda (o) (haml (:stop ([offset (format "~a%" o)] [class (format "activities-stop-~a" o)])))) %stops)))
                 (%draw-breaks (reading-pauses reading) axis)
                 (%path "activities-area" paint #f (cdr paths))
                 (%draw-grid (cdr (assq axis (reading-ticks reading))))
-                (:path.activities-grid ([d (apply string-append (map (lambda (l) (format "M0 ~aH~a" (exact (round (* graph-height (car l)))) graph-width)) (graph-levels g)))]))
+                (:path.activities-grid ([d (apply string-append (map (lambda (l) (format "M0 ~aH~a" (exact (round (* ui/graph:graph-height (car l)))) ui/graph:graph-width)) (graph-levels g)))]))
                 (%path "activities-line" #f paint (car paths)))
               (:i.activities-dot))
             (:div.activities-levels
