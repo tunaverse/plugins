@@ -1,292 +1,201 @@
 #!tuna
 (plugin training)
-(import (training model) (training figures) (activities store) (activities text) (activities page) (activities importing)
-        (buffers) (views) (document) (layout) (commands) (keys) (modes) (ui) (ask) (hooks) (options) (tables))
+(import (training model) (training figures) (training screen) (training page) (training form) (activities store) (activities text)
+        (activities page) (activities importing) (only (activities) activities:import-file activities:import-folder)
+        (buffers) (views) (document) (layout) (editing) (commands) (keys) (modes) (ask) (hooks) (options) (tables) (transient))
 
-(define %name "*Training*")
+(tables:define-table effort-keymap "Keys while a workout offers efforts.")
 
-(define %weeks-shown 8)
-(define %workouts-shown 30)
+;; The share of the chart a key moves its cursor by.
+(define %cursor-step 0.01)
 
-(tables:define-table keymap "Keys in the list of training.")
-(hooks:define-hook mode-hook "Called in the list of training when its mode is set.")
-(modes:define-major-mode mode (parent ui:section-mode) (lighter "Training") (keymap keymap) (hook mode-hook) (plugin-only #t))
-
-(buffers:define-kind %body (content nodes))
-(buffers:define-kind %line)
+;; More lines than any page has, since views tells no end of a page to
+;; scroll to.
+(define %all-lines 1000000)
 
 (define (%get alist key) (cdr (assq key alist)))
 
-(define (%buffer)
-  (let ([b (buffers:find %name)]) (and b (eq? mode (modes:major-mode b)) b)))
+(define (%here who)
+  (let* ([view (views:current)] [b (and view (views:buffer view))])
+    (unless (and b (training/page:page? b)) (error who "Not on the page of training"))
+    (values view b)))
 
-;; ---- words
+(define (%redraw)
+  (when (training/page:buffer) (training/page:redraw!)))
 
-(define %month-names '#("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"))
+(define (%changed . ignored) (%redraw))
 
-(define (%date-word date)
-  (let ([year (substring date 0 4)] [month (string->number (substring date 5 7) 10)]
-        [day (string->number (substring date 8 10) 10)])
-    (string-append (format "~a ~a" day (vector-ref %month-names (- month 1)))
-      (if (string=? year (substring (training/model:today) 0 4)) "" (string-append " " year)))))
+;; ---- rows
 
-(define (%weekday-word date)
-  (vector-ref '#("Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat") (mod (+ (date->day date) 4) 7)))
+(define (%show-cursor! b)
+  (buffers:with-buffer b (options:set-local! views:cursor-visible #t)))
 
-(define (%round v) (exact (round v)))
+(define (%go-to! view b position)
+  (%show-cursor! b)
+  (views:set-point! view position))
 
-(define (%capitalized text)
-  (if (= 0 (string-length text))
-      text
-      (string-append (string (char-upcase (string-ref text 0))) (substring text 1 (string-length text)))))
-
-(define (%group-word group) (%capitalized (symbol->string group)))
-
-;; The sport whose units tell the pace of a group.
-(define (%pace-sport group)
-  (case group [(running) 'running] [(swimming) 'pool-swimming] [(rowing) 'rowing] [(walking) 'walking] [else group]))
-
-(define (%kind-word group kind)
-  (case kind
-    [(resting-heart-rate) "Resting heart rate"]
-    [(highest-heart-rate) "Highest heart rate"]
-    [(heart-rate) (if (eq? group 'any) "Threshold heart rate" (string-append (%group-word group) " threshold heart rate"))]
-    [(power) (string-append (%group-word group) " threshold power")]
-    [(pace) (string-append (%group-word group) " threshold pace")]))
-
-(define (%value-word group kind value)
-  (case kind
-    [(power) (format "~a W" (%round value))]
-    [(pace) (let ([sport (%pace-sport group)])
-              (format "~a ~a" (activities/text:rate-text sport value) (activities/text:rate-unit sport)))]
-    [else (format "~a bpm" (%round value))]))
-
-(define (%method-word method)
-  (case method [(power) "power"] [(heart-rate) "heart rate"] [(pace) "pace"] [(effort) "effort"]))
-
-(define (%load-word workout)
-  (cond
-    [(%get workout 'replaced-by) "counted once, with a better recording"]
-    [(%get workout 'load) => (lambda (load) (format "load ~a from ~a" (%round load) (%method-word (%get workout 'method))))]
-    [(%get workout 'pending) "load not worked out yet"]
-    [else "no load: nothing to work it from"]))
-
-(define (%signed n) (if (> n 0) (format "+~a" n) (format "~a" n)))
-
-;; ---- the list
-
-(define (%section type value heading . body)
-  (apply ui:section (list (cons 'type type) (cons 'value value)) heading body))
-
-(define (%today-datums)
-  (let* ([today (training/model:today)]
-         [day (car (training/model:days today today))]
-         [fitness (%round (%get day 'fitness))] [fatigue (%round (%get day 'fatigue))]
-         [pending (training/model:pending)])
-    (append
-      (list (%section 'today #f "Today"
-              (format "Fitness ~a   Fatigue ~a   Form ~a" fitness fatigue (%signed (%round (%get day 'form))))))
-      (if (null? (training/model:latest 1))
-          (list (%section 'empty #f "No workouts yet: M-x activities:import-folder"))
-          '())
-      (if (> pending 0)
-          (list (%section 'pending #f (format "Reading ~a ~a; loads and fitness are not complete"
-                                        pending (if (= pending 1) "workout" "workouts"))))
-          '()))))
-
-(define (%threshold-line threshold)
-  (let ([group (%get threshold 'group)] [kind (%get threshold 'kind)])
-    (format "~a: ~a, ~a" (%kind-word group kind) (%value-word group kind (%get threshold 'value))
+(define (%step! who n)
+  (let-values ([(view b) (%here who)])
+    (let* ([rows (training/page:selectable-rows b)] [point (views:point view)]
+           [ahead (if (> n 0)
+                      (filter (lambda (row) (> (car row) point)) rows)
+                      (reverse (filter (lambda (row) (< (car row) point)) rows)))])
       (cond
-        [(%get threshold 'estimated) "estimated"]
-        [(%get threshold 'from) => (lambda (from) (format "from ~a" (%date-word from)))]
-        [else "set"]))))
+        [(pair? ahead) (%go-to! view b (car (list-ref ahead (min (- (abs n) 1) (- (length ahead) 1)))))]
+        [(> n 0) (error who "No row after this one")]
+        [else
+         (buffers:with-buffer b (options:set-local! views:cursor-visible #f))
+         (views:set-point! view 0)
+         (views:scroll-down %all-lines)]))))
 
-(define (%thresholds-datum)
-  (let ([thresholds (training/model:thresholds)] [suggestions (training/model:suggestions)])
-    (apply %section 'thresholds #f "Thresholds"
-      (append
-        (map (lambda (t) (%threshold-line t)) thresholds)
-        (map (lambda (s)
-               (let ([group (%get s 'group)] [kind (%get s 'kind)])
-                 (format "Suggested: ~a ~a, ~a than the set ~a" (string-downcase (%kind-word group kind))
-                   (%value-word group kind (%get s 'estimate)) (if (eq? kind 'pace) "faster" "higher")
-                   (%value-word group kind (%get s 'value)))))
-          suggestions)))))
+(commands:define-command (next-row [n (commands:prefix-number)])
+  "Moves to the week or workout after."
+  (%step! 'training:next-row n))
 
-(define (%totals-text totals)
-  (let ([load (%get totals 'load)] [without (%get totals 'without-load)] [distance (%get totals 'distance)]
-        [climb (%get totals 'climb)])
-    (string-append
-      (activities/text:clock (%get totals 'time))
-      (if (> distance 0) (string-append "  " (activities/text:distance distance)) "")
-      (if (> climb 0) (format "  ~a ~a up" (activities/text:height-text climb) (activities/text:height-unit)) "")
-      (cond
-        [(= without (%get totals 'count)) "  no load"]
-        [(> without 0) (format "  load ~a (~a without)" (%round load) without)]
-        [else (format "  load ~a" (%round load))]))))
+(commands:define-command (previous-row [n (commands:prefix-number)])
+  "Moves to the week or workout before."
+  (%step! 'training:previous-row (- n)))
 
-(define (%week-datum week)
-  (let ([start (%get week 'start)] [total (%get week 'total)])
-    (apply %section 'week start
-      (if (= 0 (%get total 'count))
-          (format "  ~a: rest" (%date-word start))
-          (format "  ~a: ~a" (%date-word start) (%totals-text total)))
-      (map (lambda (entry)
-             (format "    ~a ×~a  ~a" (activities/text:sport-name (car entry)) (%get (cdr entry) 'count) (%totals-text (cdr entry))))
-        (%get week 'sports)))))
+(define (%row who)
+  (let-values ([(view b) (%here who)])
+    (or (training/page:row-at view) (error who "No week or workout here"))))
 
-(define (%workout-datum workout)
-  (let ([date (%get workout 'date)] [distance (%get workout 'distance)] [effort (%get workout 'effort)])
-    (%section 'workout (%get workout 'id)
-      (format "~a ~a  ~a  ~a~a~a  ~a"
-        (%weekday-word date) (%date-word date)
-        (activities/text:sport-name (%get workout 'sport))
-        (activities/text:clock (%get workout 'time))
-        (if (and distance (> distance 0)) (string-append "  " (activities/text:distance distance)) "")
-        (if effort (format "  effort ~a" effort) "")
-        (%load-word workout)))))
-
-(define (%recent-datum)
-  (apply %section 'recent #f "Recent workouts"
-    (map %workout-datum (training/model:latest %workouts-shown))))
-
-(define (%datums)
-  (append (%today-datums)
-    (list (%thresholds-datum)
-      (apply %section 'weeks #f "Weeks, by their first day" (map %week-datum (training/model:weeks %weeks-shown)))
-      (%recent-datum))))
-
-(define (%write! b)
-  (let ([datums (%datums)])
-    (when (buffers:live? b)
-      (buffers:with-read-only-inhibited b
-        (buffers:reconcile! b (document:token (buffers:document b) 0) datums)))))
-
-(define %drawer #f)
-(define %stale? #f)
-
-(define (%redraw!)
-  (set! %stale? #t)
-  (unless (and %drawer (not (eq? (task-state %drawer) 'done)))
-    (set! %drawer
-      (spawn-task
-        (lambda (restore)
-          (let loop ()
-            (when (and %stale? (%buffer))
-              (set! %stale? #f)
-              (%write! (%buffer))
-              (loop))))))))
-
-(define (%changed . ignored) (when (%buffer) (%redraw!)))
-
-(define (%open-buffer!)
-  (or (%buffer)
-      (let ([b (buffers:make %name (%body '() (%line '((key . wait)) "Working it out…" "\n")))])
-        (buffers:set-silent! b #t)
-        (modes:set-major-mode mode b)
-        (buffers:set-read-only! b #t)
-        b)))
-
-;; ---- commands
-
-(define (%workout-at-point who)
-  (let* ([view (views:current)]
-         [b (and view (views:buffer view))])
-    (unless (and b (eq? b (%buffer))) (error who "Not in the list of training"))
-    (let loop ([section (ui:section-at view)])
-      (cond
-        [(not section) (error who "No workout here")]
-        [(eq? 'workout (ui:section-type section)) (ui:section-value section)]
-        [else (loop (ui:section-parent section b))]))))
-
-(commands:define-command (show)
-  "Shows fitness, fatigue and form, the thresholds, the last weeks and the latest workouts."
-  (let* ([b (%open-buffer!)] [shown (layout:reuse-view b)])
-    (if shown (layout:select! shown) (layout:switch-to-buffer b))
-    (activities/importing:read-stale!)
-    (%redraw!)))
-
-(commands:define-command (refresh)
-  "Draws the list again. It follows every change by itself."
-  (%redraw!))
-
-(commands:define-command (open-workout)
-  "Shows the page of the workout at point."
-  (let ([a (activities/store:activity (%workout-at-point 'training:open-workout))])
+(define (%open-activity! id)
+  (let ([a (activities/store:activity id)])
     (if a
         (layout:switch-to-buffer (activities/page:open! a))
         (ask:message "This activity is no longer here"))))
 
-(define (%parse-effort text)
-  (cond
-    [(string=? "" text) #f]
-    [else
-     (let ([n (string->number text 10)])
-       (unless (and n (fixnum? n) (<= 1 n 10)) (error 'training:set-effort "An effort is a whole number from 1 to 10"))
-       n)]))
+(define (%act! b row)
+  (case (car (%get row 'key))
+    [(week) (training/page:toggle-week! b (%get row 'start))]
+    [else (%open-activity! (%get row 'id))]))
 
-(define (%read-effort)
-  (let ([id (%workout-at-point 'training:set-effort)])
-    (values id (%parse-effort (ask:line "Effort, 1 very easy to 10 all out (empty for none): ")))))
+(commands:define-command (activate)
+  "Opens or closes the week at point, or shows the page of the workout at point."
+  (let ([row (%row 'training:activate)])
+    (let-values ([(view b) (%here 'training:activate)])
+      (%act! b row))))
 
-(commands:define-command (set-effort [(id effort) (%read-effort)])
-  "Says how hard the workout at point felt, from 1 to 10."
-  (training/model:set-effort! id effort))
+(commands:define-command (open-row [event (keys:command-event)])
+  "Opens or closes the week clicked, or shows the page of the workout clicked."
+  (let* ([posn (keys:event-start event)] [view (views:posn-view posn)] [node (views:posn-node posn)]
+         [row (and node (document:node-attribute node 'row))])
+    (when row
+      (layout:select! view)
+      (%go-to! view (views:buffer view) (document:node-start node))
+      (views:with-view view (%act! (views:buffer view) row)))))
 
-;; Each a group and a kind, of the groups whose workouts may have it.
-(define (%settable)
-  (append
-    '((any . heart-rate) (any . resting-heart-rate) (any . highest-heart-rate))
-    (apply append
-      (map (lambda (group)
-             (append
-               (if (memq group '(cycling running rowing)) (list (cons group 'power)) '())
-               (if (tables:ref training/model:pace-rules group) (list (cons group 'pace)) '())
-               (list (cons group 'heart-rate))))
-        '(running cycling swimming walking rowing)))))
+;; ---- efforts
 
-(define (%read-threshold-name)
-  (ask:choice "Threshold: " (map (lambda (s) (cons (%kind-word (car s) (cdr s)) s)) (%settable))))
+(commands:define-command (offer-effort)
+  "Offers the ten efforts in the row of the workout at point, or takes them away."
+  (let ([row (%row 'training:offer-effort)])
+    (when (eq? 'week (car (%get row 'key))) (error 'training:offer-effort "An effort is of a workout: open the week"))
+    (let-values ([(view b) (%here 'training:offer-effort)])
+      (let ([id (%get row 'id)])
+        (training/page:set-effort-row! b (and (not (eqv? id (training/page:effort b))) id))))))
 
-(define (%read-number text who)
-  (let ([n (string->number text 10)])
-    (unless (and n (real? n) (> n 0)) (error who "Not a number above 0"))
-    n))
+(define (%give! b id effort)
+  (training/page:set-effort-row! b #f)
+  (training/model:set-effort! id effort)
+  (ask:message (if effort (format "Effort ~a" effort) "Effort taken back")))
 
-(define (%read-pace group)
-  (let* ([sport (%pace-sport group)]
-         [text (ask:line (format "Time for each ~a, as m:ss: "
-                           (if (eqv? (activities/text:pace-metres sport) 100.0) "100 m" (activities/text:rate-unit sport))))]
-         [at (let loop ([i 0]) (cond [(= i (string-length text)) #f] [(char=? #\: (string-ref text i)) i] [else (loop (+ i 1))]))]
-         [minutes (and at (string->number (substring text 0 at) 10))]
-         [seconds (and at (string->number (substring text (+ at 1) (string-length text)) 10))])
-    (unless (and minutes seconds (>= minutes 0) (< -1 seconds 60) (> (+ (* 60 minutes) seconds) 0))
-      (error 'training:set-threshold "Not a time as m:ss"))
-    (/ (activities/text:pace-metres sport) (+ (* 60 minutes) seconds))))
+(commands:define-command (give-effort [char (keys:typed-char)])
+  "Gives the workout offering efforts the effort of the digit typed, 0 for 10; another key takes its effort back."
+  (let-values ([(view b) (%here 'training:give-effort)])
+    (let ([id (training/page:effort b)])
+      (unless id (error 'training:give-effort "No workout is offering efforts"))
+      (%give! b id (and char (char-numeric? char) (let ([n (- (char->integer char) (char->integer #\0))]) (if (= n 0) 10 n)))))))
 
-(define (%read-threshold)
-  (let* ([name (%read-threshold-name)]
-         [group (car name)] [kind (cdr name)]
-         [value (case kind
-                  [(pace) (%read-pace group)]
-                  [(power) (%read-number (ask:line "Watts: ") 'training:set-threshold)]
-                  [else (%read-number (ask:line "Beats a minute: ") 'training:set-threshold)])]
-         [from (ask:line-with-history "From date (YYYY-MM-DD): " (training/model:today) #f)])
-    (unless (date->day from) (error 'training:set-threshold "Not a date as YYYY-MM-DD"))
-    (values group kind value from)))
+(define (%gives-effort?)
+  (let ([b (buffers:current)]) (and b (training/page:page? b) (training/page:effort b) #t)))
 
-(commands:define-command (set-threshold [(group kind value from) (%read-threshold)])
-  "Sets a threshold from a date on: loads from that date on are worked out with it, earlier ones are not."
-  (training/model:set-threshold! group kind value from))
+(modes:define-minor-mode gives-effort? "Whether a workout on the page of training offers efforts."
+  (state () (%gives-effort?))
+  (depth -10)
+  (keymap effort-keymap))
+
+(commands:define-command (clear)
+  "Takes away the efforts offered, else the cursor of the chart, else quits as C-g does."
+  (let-values ([(view b) (%here 'training:clear)])
+    (cond
+      [(training/page:effort b) (training/page:set-effort-row! b #f)]
+      [else
+       (training/page:clear-cursor! b)
+       (commands:run keys:keyboard-quit)])))
+
+;; ---- the chart
+
+(commands:define-command (cursor-forward [n (commands:prefix-number)])
+  "Moves the cursor of the chart forward."
+  (let-values ([(view b) (%here 'training:cursor-forward)])
+    (training/page:move-cursor! b (* n %cursor-step))))
+
+(commands:define-command (cursor-backward [n (commands:prefix-number)])
+  "Moves the cursor of the chart back."
+  (let-values ([(view b) (%here 'training:cursor-backward)])
+    (training/page:move-cursor! b (* n (- %cursor-step)))))
+
+(define (%step-range! who by)
+  (let-values ([(view b) (%here who)])
+    (let* ([keys (map car training/screen:ranges)]
+           [at (let loop ([l keys] [i 0]) (if (eq? (car l) (training/page:range)) i (loop (cdr l) (+ i 1))))])
+      (training/page:set-range! b (list-ref keys (mod (+ at by) (length keys)))))))
+
+(commands:define-command (next-range)
+  "Shows the chart over the next longer range, after the longest the shortest."
+  (%step-range! 'training:next-range 1))
+
+(commands:define-command (previous-range)
+  "Shows the chart over the next shorter range, before the shortest the longest."
+  (%step-range! 'training:previous-range -1))
+
+;; ---- the rest of the page
+
+(commands:define-command (show-more)
+  "Lists earlier weeks."
+  (let-values ([(view b) (%here 'training:show-more)])
+    (training/page:show-more! b)))
+
+(commands:define-command (toggle-asking)
+  "Lists the workouts without a load, to give them efforts, or hides them."
+  (let-values ([(view b) (%here 'training:toggle-asking)])
+    (training/page:toggle-asking! b)))
+
+(commands:define-command (scroll-to-start)
+  "Scrolls the page to its start."
+  (views:scroll-down %all-lines))
+
+(commands:define-command (scroll-to-end)
+  "Scrolls the page to its end."
+  (views:scroll-up %all-lines))
+
+;; ---- thresholds
+
+(commands:define-command (set-threshold)
+  "Sets a threshold from a date on, in a form: loads from that date on are worked out with it, earlier ones are not."
+  (training/form:show! (training/model:threshold-kinds) #f #f #f))
+
+(define (%use-suggestion! b i)
+  (let ([suggestion (training/page:suggestion b i)])
+    (unless suggestion (error 'training:use-suggestion "Nothing is suggested"))
+    (let-values ([(text group kind value) (apply values suggestion)])
+      (training/form:show! (training/model:threshold-kinds) group kind value))))
+
+(commands:define-command (use-suggestion)
+  "Opens the form of a threshold filled in with the first one suggested."
+  (let-values ([(view b) (%here 'training:use-suggestion)])
+    (%use-suggestion! b 0)))
 
 (define (%read-set)
   (let ([set (training/model:set-thresholds)])
     (when (null? set) (error 'training:remove-threshold "No threshold is set"))
     (let ([t (ask:choice "Remove threshold: "
                (map (lambda (t)
-                      (cons (format "~a: ~a from ~a" (%kind-word (%get t 'group) (%get t 'kind))
-                              (%value-word (%get t 'group) (%get t 'kind) (%get t 'value)) (%get t 'from))
+                      (cons (format "~a, ~a: ~a from ~a" (training/screen:group-name (%get t 'group))
+                              (string-downcase (training/screen:kind-name (%get t 'kind)))
+                              (training/screen:value-text (%get t 'group) (%get t 'kind) (%get t 'value)) (%get t 'from))
                             t))
                  set))])
       (values (%get t 'group) (%get t 'kind) (%get t 'from)))))
@@ -295,18 +204,109 @@
   "Removes a threshold that was set; an earlier one or an estimate then counts."
   (training/model:remove-threshold! group kind from))
 
-(define (%revert-by-refresh) (options:set-local! buffers:revert-function refresh))
+;; ---- the page
 
-(hooks:add! mode-hook %revert-by-refresh)
+(commands:define-command (show)
+  "Shows fitness, fatigue and form, the weeks of training, the thresholds and what loads are made from."
+  (let* ([b (training/page:make!)] [shown (layout:reuse-view b)])
+    (if shown (layout:select! shown) (layout:switch-to-buffer b))
+    (activities/importing:read-stale!)
+    (training/page:redraw!)))
+
+(commands:define-command (refresh)
+  "Works out the page again. It follows every change by itself."
+  (%redraw))
+
+(transient:define-menu menu "What the page of training shows, and what is done on it.")
+
+(commands:define-command (show-menu)
+  "Shows the menu of everything the page of training can do."
+  (let-values ([(view b) (%here 'training:show-menu)])
+    (transient:show! menu)))
+
+(define (%after text prefix)
+  (let ([n (string-length prefix)])
+    (and (>= (string-length text) n) (string=? prefix (substring text 0 n)) (substring text n (string-length text)))))
+
+(define (%split text)
+  (let loop ([i 0])
+    (cond
+      [(= i (string-length text)) (values text "")]
+      [(char=? #\: (string-ref text i)) (values (substring text 0 i) (substring text (+ i 1) (string-length text)))]
+      [else (loop (+ i 1))])))
+
+(commands:define-command (press [event (keys:command-event)])
+  "Does what the button clicked on the page of training is for."
+  (let* ([posn (keys:event-start event)] [view (views:posn-view posn)] [part (views:posn-part posn)])
+    (when (and view part)
+      (layout:select! view)
+      (views:with-view view
+        (let-values ([(view b) (%here 'training:press)])
+          (cond
+            [(%after part "range:") => (lambda (range) (training/page:set-range! b (string->symbol range)))]
+            [(%after part "effort:")
+             => (lambda (rest)
+                  (let-values ([(id effort) (%split rest)])
+                    (let ([effort (string->number effort)])
+                      (%give! b (string->number id) (and (> effort 0) effort)))))]
+            [(%after part "ask:") => (lambda (id) (training/page:set-effort-row! b (string->number id)))]
+            [(%after part "use:") => (lambda (i) (%use-suggestion! b (string->number i)))]
+            [(string=? part "import") (commands:run activities:import-folder)]
+            [(string=? part "import-file") (commands:run activities:import-file)]
+            [(string=? part "threshold") (commands:run set-threshold)]
+            [(string=? part "more") (commands:run show-more)]
+            [(string=? part "asking") (commands:run toggle-asking)]))))))
+
+(define (%revert-by-refresh) (options:set-local! buffers:revert-function refresh views:cursor-visible #f))
+
+(define (%bind-click! keymap command)
+  (for-each (lambda (key) (keys:bind! keymap key command)) '("<mouse-1>" "<double-mouse-1>"))
+  (for-each (lambda (key) (keys:bind! keymap key keys:ignore)) '("<down-mouse-1>" "<double-down-mouse-1>" "<drag-mouse-1>")))
+
+(hooks:add! training/page:mode-hook %revert-by-refresh)
 (hooks:add! training/model:changed %changed)
 (hooks:add! activities/text:units-changed %changed)
 
-(keys:bind! keymap "RET" open-workout)
-(keys:bind! keymap "e" set-effort)
-(keys:bind! keymap "t" set-threshold)
-(keys:bind! keymap "T" remove-threshold)
+(%bind-click! training/page:click-keymap press)
+(for-each (lambda (keymap) (keys:bind! keymap "<mouse-1>" open-row))
+  (list training/page:week-keymap training/page:workout-keymap))
 
-(for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
-  (list refresh open-workout set-effort))
+(for-each (lambda (key command) (keys:bind! training/page:keymap key command))
+  '("RET" "n" "p" "<right>" "<left>" "e" "t" "T" "u" "r" "R" "a" "E" "i" "I" "?")
+  (list activate next-row previous-row cursor-forward cursor-backward offer-effort set-threshold remove-threshold use-suggestion
+        next-range previous-range show-more toggle-asking activities:import-file activities:import-folder show-menu))
+(for-each (lambda (pair) (keys:remap! training/page:keymap (car pair) (cdr pair)))
+  (list (cons keys:keyboard-quit clear) (cons editing:next-line next-row) (cons editing:previous-line previous-row)
+        (cons editing:beginning-of-buffer scroll-to-start) (cons editing:end-of-buffer scroll-to-end)
+        (cons editing:forward-char cursor-forward) (cons editing:backward-char cursor-backward)))
+(for-each (lambda (key) (keys:bind! effort-keymap key give-effort)) '("1" "2" "3" "4" "5" "6" "7" "8" "9" "0" "DEL"))
+
+(transient:add! menu "Move"
+  (transient:staying-command "n" "Next week or workout" next-row)
+  (transient:staying-command "p" "Previous week or workout" previous-row)
+  (transient:command "RET" "Open or close the week, or show the workout" activate)
+  (transient:command "e" "Give the workout an effort" offer-effort))
+(transient:add! menu "Chart"
+  (transient:staying-command "r" "Longer range" next-range)
+  (transient:staying-command "R" "Shorter range" previous-range)
+  (transient:staying-command "<right>" "Cursor forward" cursor-forward)
+  (transient:staying-command "<left>" "Cursor back" cursor-backward)
+  (transient:staying-command "C-g" "Clear" clear))
+(transient:add! menu "Thresholds"
+  (transient:command "t" "Set one" set-threshold)
+  (transient:command "u" "Set what is suggested" use-suggestion)
+  (transient:command "T" "Remove one" remove-threshold))
+(transient:add! menu "More"
+  (transient:command "a" "Earlier weeks" show-more)
+  (transient:command "E" "Workouts without a load" toggle-asking)
+  (transient:command "i" "Import a file" activities:import-file)
+  (transient:command "I" "Import a folder" activities:import-folder)
+  (transient:command "g" "Work the page out again" refresh))
+
+(for-each (lambda (command) (tables:set! commands:command-modes command (list training/page:mode)))
+  (list next-row previous-row activate offer-effort give-effort clear cursor-forward cursor-backward next-range previous-range
+        show-more toggle-asking scroll-to-start scroll-to-end use-suggestion refresh show-menu))
+(tables:set! commands:command-modes open-row '())
+(tables:set! commands:command-modes press '())
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
   (list show set-threshold remove-threshold))

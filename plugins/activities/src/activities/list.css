@@ -7,8 +7,10 @@
     container: activities-list / inline-size;
   }
 
+  /* activities-sports is for another plugin's element that draws sports by data-sport. */
   .activities-list,
-  .activities-page {
+  .activities-page,
+  .activities-sports {
     --activities-run: var(--activities-run-color, light-dark(oklch(from var(--tuna-orange-9) 0.6 0.19 40), oklch(from var(--tuna-orange-9) 0.72 0.17 42)));
     --activities-ride: var(--activities-ride-color, light-dark(oklch(from var(--tuna-indigo-9) 0.55 0.19 h), oklch(from var(--tuna-indigo-9) 0.72 0.14 h)));
     --activities-row: var(--activities-row-color, light-dark(oklch(from var(--tuna-cyan-9) 0.57 0.1 h), oklch(from var(--tuna-cyan-9) 0.77 0.115 h)));

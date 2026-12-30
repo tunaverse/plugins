@@ -779,6 +779,21 @@
                     [else #t])))
       snapshot)))
 
+(define (first-date)
+  "Returns the date of the oldest workout, YYYY-MM-DD, or #f."
+  (let ([first (%snapshot-first (%current))]) (and first (day->date first))))
+
+(define (threshold-kinds)
+  "Returns, for each group of sports that has workouts or a set threshold, the kinds of threshold that can make a load of its workouts, as an association list from a group to a list of power, pace and heart-rate. A resting and a highest heart rate, and a heart rate for all sports, are of the group any, which is not listed."
+  (let ([snapshot (%current)])
+    (map (lambda (group)
+           (cons group
+             (append
+               (if (or (memq group '(cycling running rowing)) (%has-data? snapshot group 'power)) '(power) '())
+               (if (tables:ref pace-rules group) '(pace) '())
+               '(heart-rate))))
+      (%groups snapshot))))
+
 (define (%in-force snapshot group kind day)
   (%threshold (%snapshot-thresholds snapshot) (%snapshot-estimates snapshot) group kind day))
 
