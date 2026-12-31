@@ -1,0 +1,114 @@
+#!tuna
+(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (options) (brouter) (views)
+        (layout) (minibuffer) (command-picker) (map) (routes) (routes model) (routes page) (routes-test server))
+
+(define server (start-stand-in))
+(options:set! brouter:server-address (stand-in-url server))
+(options:set! routes/terrain:address (string-append (stand-in-url server) "/terrain/{z}/{x}/{y}.png"))
+(options:set! routes/search:address (string-append (stand-in-url server) "/"))
+
+(define (field key alist) (cdr (assq key alist)))
+(define (positions) (map (lambda (p) (field 'position p)) (routes/model:points)))
+
+;; The background map is stood in for, so no test uses the network.
+(define stand-in-ground
+  "{ const real = window.fetch;
+     window.fetch = (address, options) => {
+       if (!String(address?.url ?? address).startsWith('https://tiles.openfreemap.org/')) return real(address, options);
+       const style = { version: 8, sources: {}, layers: [], glyphs: 'https://tiles.openfreemap.org/{fontstack}/{range}.pbf' };
+       return Promise.resolve(new Response(JSON.stringify(style)));
+     }; }")
+
+;; No mouse event is sent to this page: Chromium answers no touch after
+;; a wheel made through the same session.
+(define page (test-browser:open (page-options [width 390] [height 844]) stand-in-ground))
+
+(define (cdp method parameters)
+  (test-browser:call (lambda () (cdp-call (page-session page) method parameters))))
+
+(define (result alist . path)
+  (fold-left (lambda (a name) (cond [(assoc name a) => cdr] [else #f])) alist path))
+
+(define (js expression)
+  (result (cdp "Runtime.evaluate" (list (cons "expression" expression) (cons "returnByValue" #t))) "result" "value"))
+
+(define (wait expression)
+  (test-runner:wait-until (lambda () (eq? #t (js expression)))))
+
+(define (applied!)
+  (test-user:settle)
+  (test-browser:wait-for-applied page))
+
+(define (centre expression)
+  (let ([at (js (format "(() => { const b = (~a).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()" expression))])
+    (values (vector-ref at 0) (vector-ref at 1))))
+
+(define (pin text)
+  (centre (format "[...document.querySelectorAll('.map-point')].find((e) => e.textContent === '~a')" text)))
+
+;; A pin is drawn before the camera has reached it.
+(define (pins-settled)
+  (let loop ([last (let-values ([(x y) (pin "1")]) (list x y))])
+    (cdp "Runtime.evaluate" (list (cons "expression" "new Promise((done) => setTimeout(() => done(true), 300))")
+                                  (cons "awaitPromise" #t)))
+    (let ([now (let-values ([(x y) (pin "1")]) (list x y))])
+      (unless (equal? last now) (loop now)))))
+
+(define (touch type . at)
+  (cdp "Input.dispatchTouchEvent"
+    (list (cons "type" type)
+          (cons "touchPoints" (if (null? at)
+                                  (vector)
+                                  (vector (list (cons "x" (inexact (car at))) (cons "y" (inexact (cadr at))) (cons "id" 1))))))))
+
+(define (tap! x y)
+  (touch "touchStart" x y)
+  (touch "touchEnd"))
+
+(define (drag! x y dx dy)
+  (touch "touchStart" x y)
+  (do ([i 1 (+ i 1)]) ((> i 8))
+    (touch "touchMove" (+ x (* dx (/ i 8))) (+ y (* dy (/ i 8)))))
+  (touch "touchEnd"))
+
+(define (drawn!)
+  (applied!)
+  (wait "Boolean(document.querySelector('tuna-map .maplibregl-canvas')) && document.querySelectorAll('.map-point').length >= 2")
+  (pins-settled))
+
+(define (tap-button! text)
+  (let ([expression (format "[...document.querySelectorAll('button')].find((e) => e.textContent.includes('~a') && e.getBoundingClientRect().height)" text)])
+    (wait (format "Boolean(~a)" expression))
+    (let-values ([(x y) (centre expression)])
+      (tap! x y))))
+
+(define a '(-105.28 . 40.015))
+(define b '(-105.29 . 40.03))
+
+(routes/model:plan! (list a b) 'hiking)
+(routes/model:wait)
+
+(test-browser:press! page "M-x")
+(test-browser:type! page "routes:plan")
+(test-browser:press! page "RET")
+(applied!)
+(cdp "Emulation.setTouchEmulationEnabled" (list (cons "enabled" #t) (cons "maxTouchPoints" 5)))
+
+(test "on a phone a tap on the ground adds a point, a finger drags it, and the menu has the gestures of the route"
+  (drawn!)
+  (let-values ([(x y) (pin "1")])
+    (tap! (+ x 80) y))
+  (test-runner:wait-until (lambda () (= 3 (length (positions)))))
+  (routes/model:wait)
+  (drawn!)
+  (let ([before (positions)])
+    (let-values ([(x y) (pin "3")])
+      (drag! x y 0 -60))
+    (test-runner:wait-until (lambda () (not (equal? before (positions)))))
+    (routes/model:wait)
+    (check (> (cdr (caddr (positions))) (cdr (caddr before)))))
+  (drawn!)
+  (let ([before (positions)])
+    (tap-button! "More")
+    (tap-button! "Reverse")
+    (test-runner:wait-until (lambda () (equal? (reverse before) (positions))))))
