@@ -2,7 +2,8 @@
   (export rules-version no-times
           derive-recordings
           derived? derived-place derived-sport derived-start derived-zone derived-name derived-device
-          derived-figures derived-laps derived-series)
+          derived-figures derived-laps derived-series
+          climbed climb-step)
   (import (chezscheme))
 
   (define rules-version 2)
