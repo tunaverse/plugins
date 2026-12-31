@@ -23,6 +23,9 @@
 (define %viewing #f)
 (define %selected #f)
 (define %out #f)
+(define %marked-points '())
+(define %line-hidden? #f)
+(define %warning -1)
 (define %choosing? #f)
 (define %finding? #f)
 (define %found #f)
@@ -232,13 +235,18 @@
 
 (define (%draw-point-row row i)
   (let-values ([(number name facts kind) (apply values row)])
-    (haml (:li ([aria-current (and (eqv? i %selected) "true")] [data-tuna-at (%mark (format "point:~a" i))])
+    (haml (:li ([aria-current (and (eqv? i %selected) "true")] [data-marked (and (memv i %marked-points) "true")]
+                [data-tuna-at (%mark (format "point:~a" i))])
             (:span.routes-num ([data-kind kind]) number)
             (:span.routes-name (if name name (haml (:span.routes-muted (format "Point ~a" number)))))
             (:span.routes-end ([class (if (equal? kind "lost") "routes-bad" "routes-muted")]) facts)
             (when (and (eqv? i %selected) (not %viewing))
               (:div.routes-row-acts
                 (%button "routes-quiet" (format "name:~a" i) "Name and note  n" "Name" (%key "n"))
+                (%toggle (format "mark:~a" i) "Mark, to delete several  m" (and (memv i %marked-points) #t) (%icon 'check "✓"))
+                (when (and (> i 0) (< i (- (length (%get %summary 'points)) 1))
+                           (routes/screen:loop? (%get %summary 'points)))
+                  (%button "routes-quiet" (format "start:~a" i) "Start the loop here  B" "Start here" (%key "B")))
                 (unless (= i (- (length (%get %summary 'points)) 1))
                   (%toggle (format "straight:~a" i) "Straight to the next point  s"
                     (and (< i (length %stretches)) (eq? (%get (list-ref %stretches i) 'kind) 'straight))
@@ -266,7 +274,7 @@
               (:div.routes-find
                 (:div.routes-find-line
                   (%draw-field view find-node)
-                  (%icon-button "locate-add" 'location "◎" "Add the place where this device is  g")
+                  (%icon-button "locate-add" 'location "◎" "Add the place where this device is  G")
                   (%icon-button "places" 'star-full "★" "Add a saved place  P"))
                 (:div ([contenteditable %not-text]) (%draw-results))))
             (if (null? rows)
@@ -518,10 +526,12 @@
 (define (%show-on-map! line points)
   (map:set-kinds! %map (routes/screen:hues (routes/screen:line-colour line)))
   (map:set-stretches! %map
-    (map (lambda (l)
-           (let-values ([(from to kind places samples) (apply values l)])
-             (map:stretch from to kind places)))
-      %lines))
+    (if %line-hidden?
+        '()
+        (map (lambda (l)
+               (let-values ([(from to kind places samples) (apply values l)])
+                 (map:stretch from to kind places)))
+          %lines)))
   (map:set-points! %map (%pins points))
   (map:bring-out! %map %out)
   (map:select-point! %map %selected)
@@ -590,6 +600,8 @@
         (when (or %refit? (and (pair? positions) (%elsewhere? positions)))
           (set! %refit? #f)
           (map:refit! %map))
+        ;; A mark is a point's index, which a change to the points moves.
+        (unless (equal? positions %positions) (set! %marked-points '()))
         (set! %positions positions)
         (%rename! (%get summary 'title))
         (%write!)))))
@@ -642,6 +654,9 @@
   (routes/model:heighten! id)
   (set! %selected #f)
   (set! %out #f)
+  (set! %marked-points '())
+  (set! %line-hidden? #f)
+  (set! %warning -1)
   (set! %choosing? #f)
   (set! %summary #f)
   (set! %positions '())
@@ -668,6 +683,42 @@
   "Colours the line, the profile and the lengths by BY: slope, surface, way or grade."
   (saved:set! chosen-colour by)
   (set! %out #f)
+  (redraw!))
+
+(define (next-colouring!)
+  "Colours by the next of the ways the sport's line can be coloured."
+  (let* ([ways (map car (routes/screen:colours-of (%get %summary 'sport)))]
+         [rest (memq (colour) ways)])
+    (set-colour! (if (and rest (pair? (cdr rest))) (cadr rest) (car ways)))))
+
+(define (next-kind!)
+  "Brings out the next kind in the lengths, and after the last none."
+  (let* ([names (map car (routes/screen:length-rows (colour) %summary))]
+         [rest (and %out (member %out names))])
+    (bring-out! (cond [(not %out) 0]
+                      [rest (- (length names) (length (cdr rest)))]
+                      [else (length names)]))))
+
+(define (next-warning!)
+  "Returns the places of the next warning, or #f with none."
+  (let ([warnings (filter (lambda (note) (eq? (car note) 'warning)) (routes/screen:notes %summary %stretches))])
+    (and (pair? warnings)
+         (begin
+           (set! %warning (mod (+ %warning 1) (length warnings)))
+           (let-values ([(tag text length at kind) (apply values (list-ref warnings %warning))])
+             (part-places at length))))))
+
+(define (marked-points)
+  "Returns the indices of the marked points."
+  %marked-points)
+
+(define (toggle-mark! i)
+  "Marks the point I, or unmarks it."
+  (set! %marked-points (if (memv i %marked-points) (remv i %marked-points) (cons i %marked-points))))
+
+(define (toggle-line!)
+  "Hides the line on the map, or shows it again."
+  (set! %line-hidden? (not %line-hidden?))
   (redraw!))
 
 (define (map-switched!)

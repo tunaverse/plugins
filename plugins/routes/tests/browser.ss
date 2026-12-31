@@ -180,6 +180,28 @@
     (test-browser:press! page "e")
     (test-runner:wait-until (lambda () (equal? saved (positions))))))
 
+(test "marked points are deleted together, and one undo brings them back"
+  (let ([before (positions)])
+    (test-browser:press! page "C-g")
+    (test-browser:press! page "<down>")
+    (test-browser:press! page "m")
+    (test-browser:press! page "m")
+    (test-browser:press! page "d")
+    (test-runner:wait-until (lambda () (equal? (cddr before) (positions))))
+    (test-browser:press! page "C-/")
+    (test-runner:wait-until (lambda () (equal? before (positions))))))
+
+(test "a loop starts at the point chosen"
+  (routes/model:close-loop!)
+  (applied!)
+  (let ([second (cadr (positions))])
+    (test-browser:press! page "C-g")
+    (test-browser:press! page "<down>")
+    (test-browser:press! page "<down>")
+    (test-browser:press! page "B")
+    (test-runner:wait-until (lambda () (equal? second (car (positions)))))
+    (check-equal? second (car (reverse (positions))))))
+
 (test "an emptied route offers no GPX to download"
   (wait "Boolean(document.querySelector('.routes-acts a[download]'))")
   (routes/model:clear!)

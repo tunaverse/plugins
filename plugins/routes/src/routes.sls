@@ -336,13 +336,78 @@
   (%move-point! (%selected 'routes:move-point-later) 1))
 
 (define (%delete! i)
-  (routes/model:delete-point! i)
-  (let ([n (- (length (%points)) 1)])
-    (routes/page:select! (and (routes/page:selected) (> n 0) (min i (- n 1))))))
+  (let ([marked (routes/page:marked-points)])
+    (if (pair? marked)
+        (begin
+          (routes/model:delete-points! marked)
+          (routes/page:select! #f))
+        (begin
+          (routes/model:delete-point! i)
+          (let ([n (- (length (%points)) 1)])
+            (routes/page:select! (and (routes/page:selected) (> n 0) (min i (- n 1)))))))))
 
 (commands:define-command (delete-point)
-  "Deletes the selected point; its neighbours are joined."
-  (%delete! (%selected 'routes:delete-point)))
+  "Deletes the marked points, or else the selected one; their neighbours are joined."
+  (%planning 'routes:delete-point)
+  (%delete! (if (pair? (routes/page:marked-points)) #f (%selected 'routes:delete-point))))
+
+(commands:define-command (mark-point)
+  "Marks the selected point, to delete several at once, and selects the next."
+  (routes/page:toggle-mark! (%selected 'routes:mark-point))
+  (%move-selection! 1))
+
+(define (%start-here! i)
+  (unless (routes/screen:loop? (%points)) (error 'routes:start-here "Only a loop can start elsewhere"))
+  (routes/model:set-start! i)
+  (routes/page:select! 0))
+
+(commands:define-command (start-here)
+  "Starts the loop at the selected point."
+  (%start-here! (%selected 'routes:start-here)))
+
+;; A point no way reaches is joined both ways, in one gesture.
+(define (%go-straight! i)
+  (let ([n (length (routes/page:stretches))])
+    (routes/model:set-straight! (filter (lambda (k) (< -1 k n)) (list (- i 1) i)) #t)))
+
+;; The selected point when it is far from every way, else the first that is.
+(define (%far-point who)
+  (%planning who)
+  (let ([points (%points)] [i (routes/page:selected)])
+    (cond
+      [(and i (%get (list-ref points i) 'far)) i]
+      [(exists (lambda (k) (and (%get (list-ref points k) 'far) k)) (iota (length points)))]
+      [else (error who "No point is far from a way")])))
+
+(commands:define-command (snap-point)
+  "Moves a point that no way reaches to the nearest way."
+  (routes/model:snap-point! (%far-point 'routes:snap-point)))
+
+(commands:define-command (go-straight)
+  "Joins a point that no way reaches with straight lines."
+  (%go-straight! (%far-point 'routes:go-straight)))
+
+(commands:define-command (next-colouring)
+  "Colours the line, the profile and the lengths the next way."
+  (%on-page 'routes:next-colouring)
+  (routes/page:next-colouring!))
+
+(commands:define-command (next-kind)
+  "Brings out the next kind in the lengths, and after the last none."
+  (%on-page 'routes:next-kind)
+  (routes/page:next-kind!))
+
+(commands:define-command (next-warning)
+  "Shows on the map what the next warning is about."
+  (%on-page 'routes:next-warning)
+  (let ([places (routes/page:next-warning!)])
+    (cond [(not places) (ask:message "Nothing to look out for")]
+          [(pair? places) (map:fit-places! (routes/page:the-map) places)])))
+
+(commands:define-command (toggle-line)
+  "Hides the line on the map, or shows it again."
+  (%on-page 'routes:toggle-line)
+  (routes/page:toggle-line!))
 
 (commands:define-command (retry)
   "Works out again every stretch that failed."
@@ -471,10 +536,9 @@
         [(string=? name "down") (%move-point! (number) 1)]
         [(string=? name "delete") (%delete! (number))]
         [(string=? name "snap") (routes/model:snap-point! (number))]
-        [(string=? name "straight-to")
-         ;; The point is joined both ways, in one gesture.
-         (let ([i (number)] [n (length (routes/page:stretches))])
-           (routes/model:set-straight! (filter (lambda (k) (< -1 k n)) (list (- i 1) i)) #t))]
+        [(string=? name "straight-to") (%go-straight! (number))]
+        [(string=? name "mark") (routes/page:toggle-mark! (number))]
+        [(string=? name "start") (%start-here! (number))]
         [(string=? name "retry") (commands:run retry)]
         [(string=? name "avoid") (%set-preference! 'avoid (cons (symbol) (remq (symbol) (%get (%preferences) 'avoid))))]
         [(string=? name "fit")
@@ -759,6 +823,8 @@
   (transient:command "l" "Close the loop" close-loop)
   (transient:command "b" "Out and back" out-and-back)
   (transient:command "k" "Clear" clear)
+  (transient:staying-command "L" "Hide the line" toggle-line)
+  (transient:command "T" "Try again" retry)
   (transient:staying-command "C-/" "Undo" undo)
   (transient:staying-command "C-?" "Redo" redo))
 (transient:add! menu "Point"
@@ -768,7 +834,15 @@
   (transient:command "s" "Straight to the next" toggle-straight)
   (transient:staying-command "M-<up>" "Earlier" move-point-earlier)
   (transient:staying-command "M-<down>" "Later" move-point-later)
-  (transient:command "d" "Delete" delete-point))
+  (transient:staying-command "m" "Mark" mark-point)
+  (transient:command "d" "Delete" delete-point)
+  (transient:command "B" "Start the loop here" start-here)
+  (transient:command "N" "Move to the way" snap-point)
+  (transient:command "a" "Go straight there" go-straight))
+(transient:add! menu "Look"
+  (transient:staying-command "C" "Next colouring" next-colouring)
+  (transient:staying-command "K" "Next kind" next-kind)
+  (transient:staying-command "W" "Next warning" next-warning))
 (transient:add! menu "Choices"
   (transient:command "o" "Show them" choices)
   (transient:command "O" "Sport" set-sport)
@@ -819,7 +893,9 @@
         (cons "S" save-place) (cons "X" delete-saved-place) (cons "r" reverse) (cons "l" close-loop) (cons "b" out-and-back) (cons "k" clear)
         (cons "C-/" undo) (cons "C-_" undo) (cons "C-?" redo) (cons "<down>" next-point) (cons "<up>" previous-point)
         (cons "n" name-point) (cons "s" toggle-straight) (cons "M-<up>" move-point-earlier)
-        (cons "M-<down>" move-point-later) (cons "d" delete-point) (cons "o" choices) (cons "?" show-menu)))
+        (cons "M-<down>" move-point-later) (cons "d" delete-point) (cons "o" choices) (cons "?" show-menu)
+        (cons "m" mark-point) (cons "B" start-here) (cons "N" snap-point) (cons "a" go-straight) (cons "T" retry)
+        (cons "C" next-colouring) (cons "K" next-kind) (cons "W" next-warning) (cons "L" toggle-line)))
 (for-each (lambda (pair) (keys:remap! routes/page:keymap (car pair) (cdr pair)))
   (list (cons keys:keyboard-quit quit-selection) (cons editing:next-line next-point) (cons editing:previous-line previous-point)
         (cons map:toggle-layer close-loop)))
@@ -861,7 +937,8 @@
   (list undo redo reverse close-loop out-and-back clear choices set-sport toggle-shortest set-surface set-trail-grade
         toggle-signed avoid-main-roads avoid-hills avoid-steps avoid-ferries faster slower download straight-only find
         find-cancel find-confirm find-add-on-way find-next find-previous add-here add-saved-place save-place next-point
-        previous-point name-point toggle-straight move-point-earlier move-point-later delete-point retry save save-as
+        previous-point name-point toggle-straight move-point-earlier move-point-later delete-point mark-point start-here snap-point go-straight
+        next-colouring next-kind next-warning toggle-line retry save save-as
         rename export-gpx change copy activate refresh quit-selection show-menu))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list routes/list:mode)))
   (list list-open list-rename list-copy list-mark list-delete list-take-back list-export list-filter list-filter-done
