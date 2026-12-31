@@ -112,6 +112,8 @@
                          [nearest (guard (c [(brouter:failed? c) #f]) (brouter:nearest end))])
                     (%failed 'far (if (eq? reason 'far-from) 'from 'to) (and nearest (brouter:distance end nearest)) nearest
                       "No way is near this point"))]
+                 ;; What is wanted can be more than the positions tell.
+                 [(missing) (%failed reason (brouter:failed-detail c) #f #f (condition-message c))]
                  [else (%failed reason #f #f #f (condition-message c))]))]
             [(and (not (cancelled? c)) (not (warning-only? c)))
              (%failed 'engine #f #f #f (%reason-of c))])
@@ -183,7 +185,16 @@
 (define (needs)
   "Returns what has to be downloaded before the route's ways can be worked out, as brouter:needs does."
   (%ensure!)
-  (brouter:needs (%routed-positions)))
+  (fold-left
+    (lambda (needs need)
+      (if (exists (lambda (n) (equal? (brouter:need-name n) (brouter:need-name need))) needs)
+          needs
+          (append needs (list need))))
+    (brouter:needs (%routed-positions))
+    (apply append
+      (map (lambda (result)
+             (if (and result (not (%done? result)) (eq? (vector-ref result 1) 'missing)) (vector-ref result 2) '()))
+        (%results-of %state)))))
 
 (define (neighbour-needs)
   "Returns a need for each map area beside the route that is not on disk: ways near its edge may be passed over without it."

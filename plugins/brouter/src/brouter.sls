@@ -167,6 +167,12 @@
                   needs)))))
     '() names))
 
+(define %fetched 0)
+
+(define (area-bytes-fetched)
+  "Returns how many bytes of the map area brouter:fetch! is downloading have arrived."
+  %fetched)
+
 (define (%download-area! name)
   (let ([url (string-append (tiles-address) name ".rd5")]
         [part (string-append (%area-file name) ".part")])
@@ -183,10 +189,12 @@
                      (call-with-port (open-file-output-port part (file-options no-fail))
                        (lambda (out)
                          (let ([buffer (make-bytevector 65536)])
-                           (let loop ()
+                           (set! %fetched 0)
+                          (let loop ()
                              (let ([n (get-bytevector-n! body buffer 0 65536)])
                                (unless (eof-object? n)
                                  (put-bytevector out buffer 0 n)
+                                 (set! %fetched (+ %fetched n))
                                  (loop)))))))
                      (unless (or (not length) (= (string->number length 10) (call-with-port (open-file-input-port part) port-length)))
                        (delete-file part)
@@ -470,7 +478,12 @@
     [(%holds? text "datafile")
      (let* ([name (let loop ([i 0]) (if (%holds? (substring text i (+ i 9)) "datafile ") (+ i 9) (loop (+ i 1))))]
             [name (substring text name (let loop ([i name]) (if (char=? (string-ref text i) #\.) i (loop (+ i 1)))))])
-       (%fail 'no-data name (format "There is no map data of ~a" name)))]
+       ;; A way near an area's edge can take the engine into the next one,
+       ;; which the straight line between its ends did not cross.
+       (let ([needed (if (server-address) '() (area-needs (list name)))])
+         (if (pair? needed)
+             (%fail 'missing needed "The way needs downloads")
+             (%fail 'no-data name (format "There is no map data of ~a" name)))))]
     [(%holds? text "timeout") (%fail 'timeout #f "Finding the way took too long")]
     [else (%fail 'engine #f (if (string=? text "") "BRouter failed" text))]))
 

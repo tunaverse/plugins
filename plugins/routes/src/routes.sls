@@ -1,6 +1,6 @@
 #!tuna
 (plugin routes)
-(import (routes model) (routes screen) (routes page) (routes list) (routes form) (brouter) (activities text) (map)
+(import (routes model) (routes screen) (routes page) (routes list) (routes form) (brouter) (timers) (activities text) (map)
         (buffers) (views) (layout) (editing) (commands) (keys) (modes) (ask) (files) (hooks) (options) (tables) (transient))
 
 (define %self (current-owner))
@@ -168,21 +168,33 @@
   (%planning 'routes:download)
   (unless (routes/page:ask-download?) (error 'routes:download "Nothing needs downloading"))
   (unless (routes/page:downloading?)
-    (routes/page:set-downloading! #t)
-    (call-as-owner %self
-      (lambda ()
-        (spawn-task
-          (lambda (restore)
-            (dynamic-wind
-              void
-              (lambda ()
-                (guard (c [(not (or (cancelled? c) (warning-only? c)))
-                           (ask:message (format "The download failed: ~a"
-                                          (if (message-condition? c) (condition-message c) c)))])
-                  (routes/model:fetch!)))
-              (lambda ()
-                (routes/page:set-downloading! #f)
-                (%redraw)))))))))
+    (let ([needs (routes/model:needs)])
+      (routes/page:set-downloading! 0)
+      (%redraw)
+      (call-as-owner %self
+        (lambda ()
+          ;; No dynamic-wind, whose exit a task's every pause would run.
+          (spawn-task
+            (lambda (restore)
+              (guard (c [(not (or (cancelled? c) (warning-only? c)))
+                         (ask:message (format "The download failed: ~a"
+                                        (if (message-condition? c) (condition-message c) c)))])
+                ;; One at a time, to show which is being downloaded.
+                (for-each (lambda (need i)
+                            (routes/page:set-downloading! i)
+                            (%redraw)
+                            (brouter:fetch! (list need)))
+                  needs (iota (length needs)))
+                (routes/model:retry!))
+              (routes/page:set-downloading! #f)
+              (%redraw)))
+          (spawn-task
+            (lambda (restore)
+              (let watch ()
+                (timers:sleep 0.5)
+                (when (routes/page:downloading?)
+                  (%redraw)
+                  (watch))))))))))
 
 (commands:define-command (straight-only)
   "Draws the route with straight lines instead of downloading what ways need."

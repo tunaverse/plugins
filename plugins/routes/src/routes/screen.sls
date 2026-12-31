@@ -353,6 +353,12 @@
             [else server])
       (cond [(%get need 'size) => (lambda (bytes) (format "~a MB" (%megabytes bytes)))] [else "size unknown"]))))
 
+(define (download-progress need bytes)
+  "Returns how far the download of NEED is, BYTES of a map area having arrived."
+  (if (and (eq? (%get need 'kind) 'area) (%get need 'size) (> bytes 0))
+      (format "~a of ~a MB" (%megabytes bytes) (%megabytes (%get need 'size)))
+      "Downloading…"))
+
 (define (download-question needs)
   "Returns the question that asks for NEEDS as three values: its title, a row for each need of what, from where and how large, and the button's text."
   (let ([count (length needs)]

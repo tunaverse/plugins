@@ -28,7 +28,7 @@
 (define %found #f)
 (define %found-text "")
 (define %chosen 0)
-(define %downloading? #f)
+(define %downloading #f) ; (needs . index of the one being downloaded)
 (define %locating? #f)
 
 ;; What the last working out came to, which the draws read.
@@ -60,7 +60,7 @@
 (define (choosing?) "Returns whether the choices are open." %choosing?)
 (define (finding?) "Returns whether the search field takes text." %finding?)
 (define (locating?) "Returns whether the device's place, once found, is added as a point." %locating?)
-(define (downloading?) "Returns whether what the route needs is being downloaded." %downloading?)
+(define (downloading?) "Returns whether what the route needs is being downloaded." (and %downloading #t))
 
 (define (ask-download?)
   "Returns whether the page asks to download what its route needs."
@@ -406,22 +406,29 @@
 (define (%draw-ask)
   (if (not (ask-download?))
       '()
-      (let-values ([(title rows button) (routes/screen:download-question (%get %summary 'needs))])
+      (let*-values ([(needs) (if %downloading (car %downloading) (%get %summary 'needs))]
+                    [(title rows button) (routes/screen:download-question needs)])
         (haml (:div.routes-ask ([contenteditable %not-text])
                 (:h2 title)
                 (:p "They stay on this computer. After that, routes in this area need no network.")
                 (:table
                   (:tbody
-                    (map (lambda (row)
+                    (map (lambda (row need i)
                            (let-values ([(what server size) (apply values row)])
-                             (haml (:tr (:td what (:br) (:span.routes-muted server)) (:td size)))))
-                      rows)))
+                             (haml (:tr (:td what (:br) (:span.routes-muted server))
+                                     (:td (%need-state need i size))))))
+                      rows needs (iota (length needs)))))
                 (:div.routes-acts
-                  (if %downloading?
+                  (if %downloading
                       (haml (:p.routes-muted ([role "status"]) "Downloading…"))
                       (list (%button "routes-button" "download" (string-append button "  RET") button (%key "RET"))
                             (%button "routes-button" "straight-only" "Draw this route with straight lines  s" "Only straight lines"
                               (%key "s"))))))))))
+
+(define (%need-state need i size)
+  (cond [(or (not %downloading) (> i (cdr %downloading))) size]
+        [(< i (cdr %downloading)) "Done"]
+        [else (routes/screen:download-progress need (brouter:area-bytes-fetched))]))
 
 (define (%tool part text title) (%button "routes-quiet" part title text))
 
@@ -665,8 +672,10 @@
     (saved:set! chosen-ground (map:ground %map))
     (saved:set! chosen-terrain (map:terrain %map))))
 
-(define (set-downloading! on?)
-  (set! %downloading? on?))
+(define (set-downloading! i)
+  "Shows the need I of those asked about as being downloaded, or with #f that none is."
+  ;; What was asked about is kept, since one downloaded is needed no longer.
+  (set! %downloading (and i (cons (if %downloading (car %downloading) (%get %summary 'needs)) i))))
 
 (define (set-locating! on?)
   (set! %locating? on?))
