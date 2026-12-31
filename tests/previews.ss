@@ -26,7 +26,7 @@
         (sensors)
         (server) (sexp) (sh-script) (shell-commands) (show-paren) (sidebar) (sql) (ssh-config) (stardust)
         (status-bar) (status-line) (strict-balance) (swift) (syntax) (syntax-highlighting) (syntax-tree) (syntax-tree-panel)
-        (system-processes) (tables) (templ) (terminal) (terminal-agents) (text) (timers) (timings) (title-bar) (toml) (top)
+        (system-processes) (tables) (templ) (terminal) (terminal-agents) (text) (timers) (timings) (title-bar) (toml) (top) (training)
         (transient) (treesit) (treesit-install) (typescript) (typst) (ui) (undo) (undo-log) (views) (voice)
         (voice-dictation) (web) (which-key) (with-editor) (xml) (xref) (xref-picker) (yaml) (zig))
 
@@ -88,12 +88,13 @@
      calendar:previous-day calendar:next-day calendar:previous-event calendar:next-event calendar:previous-in-day calendar:next-in-day)
     ("It changes the buffer or a row's mark."
      diff-gutter:revert-hunk editing:indent-rigidly-left editing:indent-rigidly-right
-     dired:unmark-backward proced:unmark-backward ui:tree-unmark-backward denote/list:unmark-backward calendar:delete)
+     dired:unmark-backward proced:unmark-backward ui:tree-unmark-backward denote/list:unmark-backward calendar:delete training:give-effort)
     ("It opens or closes a branch, whose rows only Tuna has, or selects a row of a list, which is no text to put a cursor in."
      ui:tree-expand ui:tree-collapse ui:next-row ui:previous-row top:next-process top:previous-process top:previous-page
-     calendar:%next-row calendar:%previous-row)
+     calendar:%next-row calendar:%previous-row training:next-row training:previous-row)
     ("It marks a place on a drawing, which has no text."
-     activities:cursor-forward activities:cursor-backward activities:next-lap activities:previous-lap)
+     activities:cursor-forward activities:cursor-backward activities:next-lap activities:previous-lap
+     training:cursor-forward training:cursor-backward)
     ("It goes to a cell, a field or a choice, whose extent only Tuna has."
      database/moving:next-cell database/moving:previous-cell database/moving:next-row database/moving:previous-row
      database/row:next-field database/row:previous-field database/row:act-on-rows database/arranging:next-choice database/arranging:previous-choice

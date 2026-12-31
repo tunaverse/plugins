@@ -2,7 +2,7 @@
 (plugin (activities page))
 (import (activities store) (activities text)
         (except (drop-prefix (activities reading) activities/reading:) %scope lap)
-        (activities on-thread) (only (activities graphs) graph-width graph-height)
+        (activities on-thread) (ui graph)
         (map) (buffers) (document) (views) (modes) (ui) (icons) (keys) (hooks) (commands) (options) (tables) (web) (haml))
 
 (define %self (current-owner))
@@ -184,8 +184,8 @@
          (let-values ([(long from to at) (apply values p)])
            (cond
              [(eq? axis 'time)
-              (haml (:rect.activities-break ([x (format "~,1f" (* 1.0 from graph-width))] [width (format "~,1f" (* 1.0 (- to from) graph-width))] [y "0"] [height graph-height])))]
-             [(>= long 60) (haml (:path.activities-pause ([d (format "M~,1f 0V~a" (* 1.0 at graph-width) graph-height)])))]
+              (haml (:rect.activities-break ([x (format "~,1f" (* 1.0 from ui/graph:graph-width))] [width (format "~,1f" (* 1.0 (- to from) ui/graph:graph-width))] [y "0"] [height ui/graph:graph-height])))]
+             [(>= long 60) (haml (:path.activities-pause ([d (format "M~,1f 0V~a" (* 1.0 at ui/graph:graph-width) ui/graph:graph-height)])))]
              [else '()])))
     pauses))
 
@@ -194,7 +194,7 @@
 (define (%draw-grid ticks)
   (map (lambda (marks class)
          (haml (:path ([class (string-append "activities-grid " class)]
-                       [d (apply string-append (map (lambda (tick) (format "M~a 0V~a" (exact (round (* graph-width (car tick)))) graph-height)) marks))]))))
+                       [d (apply string-append (map (lambda (tick) (format "M~a 0V~a" (exact (round (* ui/graph:graph-width (car tick)))) ui/graph:graph-height)) marks))]))))
     ticks '("activities-many" "activities-few")))
 
 (define (%draw-graph g reading axis tint name)
@@ -213,14 +213,14 @@
               (:p.activities-value (:b.activities-resting (graph-rest g)) (:b.activities-at-cursor) (:small (graph-unit g)))
               (when (graph-most g) (:p.activities-rest (graph-most g))))
             (:div.activities-plot
-              (:svg ([viewBox (format "0 0 ~a ~a" graph-width graph-height)] [preserveAspectRatio "none"] [aria-hidden "true"])
+              (:svg ([viewBox (format "0 0 ~a ~a" ui/graph:graph-width ui/graph:graph-height)] [preserveAspectRatio "none"] [aria-hidden "true"])
                 (:defs
-                  (:linearGradient ([id id] [x1 "0"] [x2 "0"] [y1 "0"] [y2 graph-height] [gradientUnits "userSpaceOnUse"])
+                  (:linearGradient ([id id] [x1 "0"] [x2 "0"] [y1 "0"] [y2 ui/graph:graph-height] [gradientUnits "userSpaceOnUse"])
                     (map (lambda (o) (haml (:stop ([offset (format "~a%" o)] [class (format "activities-stop-~a" o)])))) %stops)))
                 (%draw-breaks (reading-pauses reading) axis)
                 (%path "activities-area" paint #f (cdr paths))
                 (%draw-grid (cdr (assq axis (reading-ticks reading))))
-                (:path.activities-grid ([d (apply string-append (map (lambda (l) (format "M0 ~aH~a" (exact (round (* graph-height (car l)))) graph-width)) (graph-levels g)))]))
+                (:path.activities-grid ([d (apply string-append (map (lambda (l) (format "M0 ~aH~a" (exact (round (* ui/graph:graph-height (car l)))) ui/graph:graph-width)) (graph-levels g)))]))
                 (%path "activities-line" #f paint (car paths)))
               (:i.activities-dot))
             (:div.activities-levels
@@ -487,7 +487,7 @@
                   (buffers:set-read-only! b #t)
                   ;; A change of units while the first reading was worked
                   ;; out found no page to follow it.
-                  (unless (= units-changes %units-changes) (%changed))
+                  (unless (= units-changes %units-changes) (%follow-soon!))
                   b)))))))
 
 (define (%follow! b)
@@ -519,7 +519,7 @@
 
 ;; An import changes the activities many times a second, and a page
 ;; follows the last change.
-(define (%changed)
+(define (%follow-soon!)
   (set! %again? #t)
   (unless (or (null? (%all)) (and %follower (not (eq? (task-state %follower) 'done))))
     (set! %follower
@@ -533,7 +533,7 @@
 
 (define (%units-changed)
   (set! %units-changes (+ %units-changes 1))
-  (%changed))
+  (%follow-soon!))
 
 (define (%killed b)
   (let ([p (eq-hashtable-ref %pages b #f)])
@@ -636,7 +636,7 @@
 (hooks:add! mode-hook %set-local-options)
 (tables:set! web:stylesheets 'activities-page "page.css")
 (tables:set! web:scripts 'activities-page "page.js")
-(hooks:add! activities/store:changed %changed)
+(hooks:add! activities/store:changed (lambda (ids) (%follow-soon!)))
 (hooks:add! activities/text:units-changed %units-changed)
 (hooks:add! buffers:killed %killed)
 (for-each (lambda (key command) (keys:bind! keymap key command)) '("+" "=" "-" "0") (list map:zoom-in map:zoom-in map:zoom-out map:fit))
