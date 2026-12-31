@@ -19,7 +19,7 @@
 (activities-test/files:register! 1)
 
 (define run (activities-test/shown:import! "run.lst" (activities-test/shown:run (at 8) 4000)))
-(define twin (activities-test/shown:import! "twin.lst" `((name . "Twin") (sport . running) (start . ,(+ (at 8) 5)) (figures (elapsed-time . 4000) (distance . 12000)))))
+(define twin (activities-test/shown:import! "twin.lst" `((name . "Twin") (sport . running) (start . ,(at 10)) (figures (elapsed-time . 4000) (distance . 12000)))))
 (define ride
   (activities-test/shown:import! "ride.lst"
     (let ([times (iota 1801)])
@@ -112,13 +112,6 @@
   (check-equal? "398" (host "at"))
   (test-user:press! "C-g")
   (check-equal? #f (host "at")))
-
-(test "another file of the same workout is told, and a click on it shows it"
-  (check (starts? (test-user:element-text (activities-test/shown:element "activities-twice")) " Another file holds the same workout, and Tuna keeps both: "))
-  (test-user:click-element! (activities-test/shown:part (format "open:~a" (activities/store:activity-id twin))))
-  (shown! "Twin")
-  (test-user:press! "q")
-  (shown! "Morning run"))
 
 (test "r names the activity on its page, in the buffer's name and in the list"
   (test-user:press! "r")
@@ -301,7 +294,7 @@
   (test-user:press! "M-> C-p n RET")
   (shown! "Renamed meanwhile")
   (test-user:press! "?")
-  (check-equal? '("Show" "Map" "Activity" "Import") (texts "transient-heading"))
+  (check-equal? '("Show" "Map" "Activity" "Recordings" "Import") (texts "transient-heading"))
   (test-user:press! "t c n")
   (check-equal? '("time" "speed" "0") (map host '("axis" "tint" "lap")))
   (test-user:press! "ESC q"))
@@ -312,3 +305,77 @@
   (check (eq? (activities/list:buffer) (views:buffer (layout:selected-view))))
   (test-user:press! "o")
   (activities-test/shown:wait-for (lambda () (eq? (activities-test/shown:page) (views:buffer (layout:selected-view))))))
+
+(define (recordings-text) (figure-text "activities-recordings"))
+
+(define (recording-id name)
+  (activities/store:recording-id
+    (find (lambda (r) (string=? name (activities/store:recording-file r))) (activities/store:recordings (activities/page:activity (activities-test/shown:page))))))
+
+(define (click! part) (test-user:click-element! (activities-test/shown:part part)))
+
+(define (recordings-shown! n)
+  (activities-test/shown:wait-for (lambda () (= n (length (activities/store:activity-recording-ids (activities/page:activity (activities-test/shown:page))))))))
+
+(define computer
+  (activities-test/shown:import! "computer.lst"
+    `((sport . cycling) (start . ,(+ (at 8) (day 60))) (device . "Computer")
+      (series (time . ,(list->vector (iota 601))) (distance . ,(list->vector (map (lambda (t) (* 8 t)) (iota 601))))
+              (power . ,(make-vector 601 200))))))
+
+(define (import-watch!)
+  (activities-test/shown:import! "watch.lst"
+    `((sport . cycling) (start . ,(+ (at 8) (day 60) 2)) (device . "Watch") (name . "From the wrist")
+      (series (time . ,(list->vector (iota 601))) (heart-rate . ,(make-vector 601 140))))))
+
+(test "a workout of one recording is quiet; a second one shows both, with what each lends"
+  (test-user:press! "q C-x 1")
+  (activities-test/shown:wait-for (lambda () (exists (lambda (name) (string=? name "Morning ride")) (activities-test/shown:names))))
+  (test-user:press! "M-< RET")
+  (shown! "Morning ride")
+  (check-equal? #f (activities-test/shown:element "activities-recordings"))
+  (check-equal? #f (activities-test/shown:element "activities-made"))
+  (import-watch!)
+  (activities-test/shown:wait-for (lambda () (activities-test/shown:element "activities-recordings")))
+  (check (holds? (figure-text "activities-made") "From 2 recordings: heart rate from Watch."))
+  (for-each (lambda (part) (check (holds? (recordings-text) part)))
+    '("ComputerMain" "computer.lst" "watch.lst" "Lends heart rate" "Holds distance, speed and power" "140 bpm"))
+  (check (holds? (test-user:element-text (activities-test/shown:element "activities-graphs")) "from Watch")))
+
+(test "S puts the source chosen first, and No order clears it"
+  (click! "sources")
+  (test-user:type! "Watch")
+  (test-user:press! "RET")
+  (activities-test/shown:wait-for (lambda () (holds? (recordings-text) "WatchMain")))
+  (check-equal? '("Watch") (activities/store:source-order))
+  (test-user:press! "S")
+  (test-user:type! "No order")
+  (test-user:press! "RET")
+  (activities-test/shown:wait-for (lambda () (holds? (recordings-text) "ComputerMain")))
+  (check-equal? '() (activities/store:source-order)))
+
+(test "m, u and j choose the main recording, split one off and join it again, as the page's buttons do"
+  (click! (format "main:~a" (recording-id "watch.lst")))
+  (activities-test/shown:wait-for (lambda () (holds? (recordings-text) "WatchMain")))
+  (check (holds? (figure-text "activities-made") "distance and power from Computer"))
+  (test-user:press! "m RET")
+  (activities-test/shown:wait-for (lambda () (holds? (recordings-text) "ComputerMain")))
+  (click! (format "split:~a" (recording-id "watch.lst")))
+  (recordings-shown! 1)
+  (activities-test/shown:wait-for (lambda () (not (activities-test/shown:element "activities-recordings"))))
+  (test-user:press! "j RET")
+  (recordings-shown! 2)
+  (activities-test/shown:wait-for (lambda () (activities-test/shown:element "activities-recordings")))
+  (test-user:press! "u")
+  (test-user:type! "Watch")
+  (test-user:press! "RET")
+  (recordings-shown! 1)
+  (click! "join")
+  (test-user:press! "RET")
+  (recordings-shown! 2))
+
+(test "what a recording's source says of it is shown, said to be whose"
+  (activities/store:set-given! (recording-id "watch.lst") "Service" "Its title" "A long\ndescription" '(("Training effect" . "3.2")))
+  (activities-test/shown:wait-for (lambda () (activities-test/shown:element "activities-given")))
+  (check-equal? "From ServiceA long\ndescriptionTraining effect3.2" (figure-text "activities-given"))
+  (shown! "Its title"))

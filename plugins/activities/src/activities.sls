@@ -26,12 +26,11 @@
        (format "Already here: ~a" (if (pair? found) (activities/text:title (car found)) (path-last path))))]
     [(added)
      (let* ([found (activities/store:outcome-activities outcome)]
-            [overlaps (activities/store:outcome-overlaps outcome)]
             [subject (%added-or-known path outcome)]
             [distance (and (pair? found) (null? (cdr found)) (activities/store:figure (car found) 'distance))])
        (cond
-         [(pair? overlaps)
-          (format "Imported ~a, which overlaps ~a" subject (activities/text:title (car overlaps)))]
+         [(and (pair? found) (null? (cdr found)) (pair? (activities/results:joined outcome)))
+          (format "Imported another recording of ~a" subject)]
          [distance (format "Imported ~a, ~a" subject (activities/text:distance distance))]
          [else (format "Imported ~a" subject)]))]))
 
@@ -319,11 +318,116 @@
   (activities/page:cancel-notes! (%page 'activities:cancel-notes)))
 
 (commands:define-command (delete [activity (%activity 'activities:delete)])
-  "Deletes ACTIVITY, the one shown or at point, once the user agrees. Its file is kept, and importing it by name brings the activity back."
+  "Deletes ACTIVITY, the one shown or at point, with all its recordings, once the user agrees. Their files are kept, and importing one by name brings it back."
   (%check-activity 'activities:delete activity)
-  (when (ask:y-or-n? (format "Delete ~a? " (%called activity)))
+  (when (ask:y-or-n? (let ([n (%recording-count activity)])
+                       (if (= n 1)
+                           (format "Delete ~a? " (%called activity))
+                           (format "Delete ~a and its ~a recordings? " (%called activity) n))))
     (activities/store:delete! activity)
     (ask:message (format "Deleted ~a" (%called activity)))))
+
+;; ---- the recordings of an activity
+
+(define (%recording-count a) (length (activities/store:activity-recording-ids a)))
+
+(define (%check-several who a)
+  (when (= 1 (%recording-count a)) (error who "This activity has one recording")))
+
+(define (%recording-choices offered recordings)
+  (map (lambda (r)
+         (vector (activities/page:recording-label r recordings) r
+           (format "~a, ~a long" (string-upcase (activities/store:recording-format r))
+             (activities/text:clock (or (activities/store:recording-figure r 'elapsed-time) 0)))))
+    offered))
+
+(define (%read-main who)
+  (let ([a (%activity who)])
+    (%check-several who a)
+    (let ([recordings (activities/store:recordings a)])
+      (values a (activities/store:recording-id
+                  (ask:choice (format "Judge ~a by: " (%called a))
+                    (%recording-choices (remp activities/store:recording-main? recordings) recordings)))))))
+
+(commands:define-command (choose-main [(activity recording) (%read-main 'activities:choose-main)])
+  "Has ACTIVITY, the one shown or at point, judged by RECORDING, the id of one of its recordings, which lends it what it has."
+  (%check-activity 'activities:choose-main activity)
+  (activities/store:choose-main! activity recording))
+
+(define (%read-split who)
+  (let ([a (%activity who)])
+    (%check-several who a)
+    (values a (activities/store:recording-id
+                (let ([recordings (activities/store:recordings a)])
+                  (ask:choice (format "Split off from ~a: " (%called a)) (%recording-choices recordings recordings)))))))
+
+(commands:define-command (split [(activity recording) (%read-split 'activities:split)])
+  "Makes of RECORDING, the id of one of ACTIVITY's recordings, an activity of its own, for good."
+  (%check-activity 'activities:split activity)
+  (activities/store:split! activity recording)
+  (ask:message (format "Split off from ~a, as a workout of its own" (%called activity))))
+
+;; As many as a list to type in can hold.
+(define %most-offered 100)
+
+(define (%unique choices)
+  (let ([seen (make-hashtable string-hash string=?)])
+    (map (lambda (c)
+           (let* ([label (vector-ref c 0)] [n (+ 1 (hashtable-ref seen label 0))])
+             (hashtable-set! seen label n)
+             (if (= n 1) c (vector (format "~a (~a)" label n) (vector-ref c 1) (vector-ref c 2)))))
+      choices)))
+
+(define (%activity-choice a)
+  (let ([distance (activities/store:figure a 'distance)] [elapsed (activities/store:figure a 'elapsed-time)]
+        [start (activities/store:activity-local-start a)])
+    (vector (format "~a, ~a" (activities/text:title a) (activities/text:date-and-time start)) a
+      (format "~a~a" (if distance (string-append (activities/text:distance distance) ", ") "")
+        (activities/text:clock (or elapsed 0))))))
+
+(define (%read-join who)
+  (let* ([a (%activity who)] [near (activities/store:nearest a %most-offered)])
+    (when (null? near) (error who "No other activity to join"))
+    (values a (ask:choice (format "Join to ~a: " (%called a)) (%unique (map %activity-choice near))))))
+
+(commands:define-command (join [(activity other) (%read-join 'activities:join)])
+  "Puts the recordings of OTHER, one of the activities nearest in time, in ACTIVITY, the one shown or at point, for good."
+  (%check-activity 'activities:join activity)
+  (%check-activity 'activities:join other)
+  (activities/store:join! activity other)
+  (ask:message (format "Joined to ~a" (%called activity))))
+
+(define (%ordinal n) (case n [(1) "1st"] [(2) "2nd"] [(3) "3rd"] [else (format "~ath" n)]))
+
+(define (%read-source)
+  (let ([order (activities/store:source-order)] [sources (activities/store:sources)])
+    (when (null? sources) (error 'activities:order-sources "No recording says its source"))
+    (ask:choice
+      (if (null? order)
+          "Prefer the recordings of: "
+          (format "Prefer, before ~a: " (%joined order)))
+      (append
+        (map (lambda (source)
+               (let loop ([rest order] [n 1])
+                 (cond
+                   [(null? rest) (vector source source "")]
+                   [(string=? source (car rest)) (vector source source (%ordinal n))]
+                   [else (loop (cdr rest) (+ n 1))])))
+          sources)
+        (if (null? order) '() (list (vector "No order" #f "the order is cleared")))))))
+
+(define (%joined names)
+  (fold-left (lambda (all name) (string-append all ", " name)) (car names) (cdr names)))
+
+(commands:define-command (order-sources [source (%read-source)])
+  "Prefers the recordings of SOURCE, a device or program, before the others, or for #f clears the order. The order says which recording an activity is judged by where none was chosen."
+  (if source
+      (begin
+        (activities/store:prefer-source! source)
+        (ask:message (format "Preferred: ~a" (%joined (activities/store:source-order)))))
+      (begin
+        (activities/store:clear-source-order!)
+        (ask:message "The order of sources is cleared"))))
 
 (ui:define-action filter-action (title "Filter") (icon 'search "/") (command start-filter))
 (ui:define-action import-action (title "Import a file") (icon 'add "+") (command import-file))
@@ -386,7 +490,7 @@
     (and (>= (string-length text) n) (string=? prefix (substring text 0 n)) (substring text n (string-length text)))))
 
 (commands:define-command (press-page [event (keys:command-event)])
-  "Does what the part of the page clicked is for: marks a lap or clears its mark, colours the track, changes the axis, opens another activity or writes the notes."
+  "Does what the part of the page clicked is for: marks a lap or clears its mark, colours the track, changes the axis, writes the notes, or chooses, splits off, joins or orders recordings."
   (let* ([view (%clicked-view 'activities:press-page event)] [part (views:posn-part (keys:event-start event))])
     (when (and view part)
       (layout:select! view)
@@ -397,10 +501,12 @@
             [(%after part "tint:") =>
              (lambda (series) (let ([series (string->symbol series)]) (activities/page:set-tint! b (and (not (eq? series (activities/page:tint b))) series))))]
             [(%after part "along:") => (lambda (axis) (%set-axis! b (string->symbol axis)))]
-            [(%after part "open:") =>
-             (lambda (id)
-               (let ([a (activities/store:activity (string->number id))])
-                 (if a (open a) (ask:message "This activity is no longer here"))))]
+            [(%after part "main:") =>
+             (lambda (id) (choose-main (activities/page:activity b) (string->number id)))]
+            [(%after part "split:") =>
+             (lambda (id) (split (activities/page:activity b) (string->number id)))]
+            [(string=? part "join") (commands:run join)]
+            [(string=? part "sources") (commands:run order-sources)]
             [(string=? part "notes") (write-notes)]))))))
 
 (define (%read-value question choices) (ask:choice question (map (lambda (c) (cons c c)) choices)))
@@ -412,6 +518,13 @@
 (define (%with-value name value) (format "~a (~a)" name value))
 
 (define (%importing?) (let-values ([(done total again?) (activities/importing:progress)]) (and done #t)))
+
+(define (%add-recordings-group! menu)
+  (transient:add! menu "Recordings"
+    (transient:shown-if %has-several? (transient:command "m" "Choose the main one" choose-main))
+    (transient:shown-if %has-several? (transient:command "u" "Split one off" split))
+    (transient:command "j" "Join another workout" join)
+    (transient:command "S" "Order sources" order-sources)))
 
 (define (%add-import-group! menu)
   (transient:add! menu "Import"
@@ -437,6 +550,13 @@
 (define (%has-axes?) (and (%in-page?) (activities/page:by-distance? (buffers:current))))
 
 (define (%has-laps?) (and (%in-page?) (> (activities/page:lap-count (buffers:current)) 0)))
+
+(define (%has-several?)
+  (let ([a (cond [(%in-page?) (activities/page:activity (buffers:current))]
+                 [(%in-list?) (activities/list:activity-at (views:current))]
+                 [else #f])])
+    (and a (> (%recording-count a) 1))))
+
 
 (define (%bind-click! keymap command)
   (for-each (lambda (key) (keys:bind! keymap key command)) '("<mouse-1>" "<double-mouse-1>"))
@@ -481,7 +601,8 @@
 (for-each
   (lambda (keymap)
     (for-each (lambda (key command) (keys:bind! keymap key command))
-      '("r" "N" "d" "i" "I" "?") (list rename write-notes delete import-file import-folder show-menu)))
+      '("r" "N" "d" "i" "I" "?" "m" "u" "j" "S")
+      (list rename write-notes delete import-file import-folder show-menu choose-main split join order-sources)))
   (list activities/list:keymap activities/page:keymap))
 (for-each (lambda (key command) (keys:bind! activities/page:notes-keymap key command))
   '("<printing-char>" "SPC" "DEL" "RET" "<left>" "<right>" "<home>" "<end>" "C-c C-c" "C-c C-k")
@@ -508,6 +629,7 @@
   (transient:command "r" "Rename" rename)
   (transient:command "N" "Write notes" write-notes)
   (transient:command "d" "Delete" delete))
+(%add-recordings-group! list-menu)
 (%add-import-group! list-menu)
 
 (transient:add! page-menu "Show"
@@ -530,6 +652,7 @@
   (transient:command "N" "Write notes" write-notes)
   (transient:command "d" "Delete" delete)
   (transient:command "q" "Close" quit))
+(%add-recordings-group! page-menu)
 (%add-import-group! page-menu)
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list activities/list:mode)))
@@ -539,10 +662,10 @@
   (list next-activity previous-activity quit toggle-axis color-track next-lap previous-lap cursor-forward cursor-backward clear-marks
         scroll-forward scroll-backward scroll-to-start scroll-to-end keep-notes cancel-notes))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list activities/list:mode activities/page:mode)))
-  (list rename write-notes delete refresh show-menu))
+  (list rename write-notes delete refresh show-menu choose-main split join))
 ;; Their keys are in the list and the page, but they work anywhere.
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
-  (list import-file import-folder show stop-import))
+  (list import-file import-folder show stop-import order-sources))
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
   (list sort-by-clicked finish-filter cancel-filter press-filter press-button press-page))
 (tables:set! status-line:segments buttons (status-line:right 20))

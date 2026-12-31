@@ -22,7 +22,8 @@
 (define morning (activities-test/shown:import! "a.lst" (run (at 8) 1200)))
 (define long (activities-test/shown:import! "b.lst" (named "Long & <b>slow</b>" '(sport . cycling) (cons 'start (+ (at 12) (day 1))) '(figures (elapsed-time . 7200) (distance . 40000)))))
 (define december (activities-test/shown:import! "c.lst" (named "Weights" '(sport . strength) (cons 'start (+ (at 18) (day 30))) '(figures (elapsed-time . 2700) (average-heart-rate . 104)))))
-(define twin (activities-test/shown:import! "d.lst" (named "The same run" '(sport . running) (cons 'start (+ (at 8) 5)) '(figures (elapsed-time . 1500) (distance . 3500)))))
+(define later (activities-test/shown:import! "d.lst" (named "The same run" '(sport . running) (cons 'start (at 10)) '(figures (elapsed-time . 1500) (distance . 3500)))))
+(define long-again (activities-test/shown:import! "e.lst" (named "Long again" '(sport . cycling) (cons 'start (+ (at 12) (day 1) 5)) '(figures (elapsed-time . 7200)))))
 
 (define (row name)
   (let ([r (find (lambda (r) (equal? name (activities-test/shown:text (car (test-user:elements r "activities-title"))))) (activities-test/shown:row-elements))])
@@ -30,16 +31,16 @@
       '("activities-date" "activities-sport" "activities-distance" "activities-time" "activities-pace" "activities-climb" "activities-heart"))))
 
 (test "activities show newest first under their months, each with its figures"
-  (activities-test/shown:wait-for (lambda () (= 4 (length (names)))))
+  (activities-test/shown:wait-for (lambda () (and (= 4 (length (names))) (pair? (texts "activities-tag")))))
   (check-equal? '("Weights" "Long & <b>slow</b>" "The same run" "Morning run") (names))
   (check-equal? '("December 2023" "November 2023") (texts "ui-list-heading"))
   (check-equal? '("Thu 16" "Ride" "40.00 km" "2:00:00" "20.0 km/h" "" "") (row "Long & <b>slow</b>"))
   (check-equal? '("Fri 15" "Strength" "" "45:00" "" "" "104") (row "Weights"))
   (check-equal? '("Wed 15" "Run" "3.60 km" "19:50" "5:33 /km" "67" "150") (row "Morning run")))
 
-(test "a name nobody gave is marked, and so are the files of one workout"
+(test "a name nobody gave is marked, and so is a workout of several recordings"
   (check-equal? '(#f #f #f "true") (map (lambda (r) (test-user:element-attribute (car (test-user:elements r "activities-name")) "data-made")) (activities-test/shown:row-elements)))
-  (check-equal? '("2 files" "2 files") (texts "activities-tag")))
+  (check-equal? '("2 recordings") (texts "activities-tag")))
 
 (test "a route is drawn where there is one"
   (activities-test/shown:wait-for

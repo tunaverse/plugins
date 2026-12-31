@@ -19,7 +19,7 @@
 
 (define-record-type %page
   (sealed #t)
-  (fields (mutable activity) (mutable overlaps) (mutable reading) (mutable map) (mutable source)
+  (fields (mutable activity) (mutable recordings) (mutable preferred) (mutable reading) (mutable map) (mutable source)
           (mutable units-changes) (mutable axis) (mutable tint) (mutable lap) (mutable at) (mutable writing?)))
 
 (define %pages (make-weak-eq-hashtable))
@@ -120,29 +120,66 @@
 (define (%draw-figure f)
   (haml (:div (:dt (%number-name f)) (:dd (%number-text f) (%unit (%number-unit f))))))
 
-(define (%draw-overlaps overlaps)
-  (let ([one? (null? (cdr overlaps))])
-    (haml (:p.activities-twice
-            (icons:icon 'files "") " "
-            (if one? "Another file holds" (format "~a other files hold" (length overlaps)))
-            " the same workout, and Tuna keeps " (if one? "both" "all") ": "
-            (let loop ([rest overlaps])
-              (if (null? rest)
-                  '()
-                  (cons* (haml (:a.ui-link ([role "link"] [title (activities/text:title (car rest))]
-                                            [data-tuna-at (%mark (format "open:~a" (activities/store:activity-id (car rest))))])
-                                 (%short-hash (car rest) 8)))
-                         (if (null? (cdr rest)) "" ", ")
-                         (loop (cdr rest)))))))))
+;; In the order a recording's series are told in, those of no order after.
+(define %told-series '(latitude altitude heart-rate distance speed cadence power))
 
-(define (%short-hash a n) (substring (activities/store:activity-hash a) 0 n))
+(define (%series-words series)
+  (let ([named (filter (lambda (name) (not (memq name '(time longitude stretch)))) series)])
+    (map (lambda (name) (if (eq? name 'latitude) "position" (%spaced (symbol->string name))))
+      (append (filter (lambda (name) (memq name named)) %told-series)
+        (remp (lambda (name) (memq name %told-series)) named)))))
 
-(define (%draw-head a overlaps)
+;; A borrowed speed goes with its distance.
+(define (%lent-words r)
+  (let ([lent (activities/store:recording-lent r)])
+    (%series-words (if (memq 'distance lent) (remq 'speed lent) lent))))
+
+(define (%listed words)
+  (cond
+    [(null? words) ""]
+    [(null? (cdr words)) (car words)]
+    [(null? (cddr words)) (string-append (car words) " and " (cadr words))]
+    [else (string-append (car words) ", " (%listed (cdr words)))]))
+
+(define (%source-of r)
+  (or (activities/store:recording-device r) (activities/store:recording-file r)))
+
+(define (recording-label r recordings)
+  "Returns what recording R is told by among RECORDINGS: its source, with its file where another has the same."
+  (let ([source (%source-of r)])
+    (if (and (activities/store:recording-device r)
+             (< 1 (length (filter (lambda (other) (string=? source (%source-of other))) recordings))))
+        (format "~a (~a)" source (activities/store:recording-file r))
+        source)))
+
+(define (%labels lenders recordings)
+  (%listed (map (lambda (r) (recording-label r recordings)) lenders)))
+
+;; What is borrowed, those lending the same series told together.
+(define (%borrowings recordings)
+  (let loop ([rest (filter (lambda (r) (pair? (%lent-words r))) recordings)])
+    (if (null? rest)
+        '()
+        (let ([words (%lent-words (car rest))])
+          (let-values ([(same others) (partition (lambda (r) (equal? words (%lent-words r))) rest)])
+            (cons (format "~a from ~a" (%listed words) (%labels same recordings))
+              (loop others)))))))
+
+(define (%draw-made recordings)
+  (let ([borrowed (%borrowings recordings)])
+    (haml (:p.activities-made
+            (icons:icon 'files "") " " (format "From ~a recordings" (length recordings))
+            (if (null? borrowed)
+                ""
+                (fold-left (lambda (all one) (string-append all "; " one)) (string-append ": " (car borrowed)) (cdr borrowed)))
+            "."))))
+
+(define (%draw-head a recordings)
   (haml (:header.activities-head ([contenteditable %not-text])
           (:h1 (activities/text:title a))
           (:p (:span.activities-kind (activities/text:sport-name (activities/store:activity-sport a)))
               (:span (activities/text:date-and-time (activities/store:activity-local-start a))))
-          (when (pair? overlaps) (%draw-overlaps overlaps)))))
+          (when (pair? (cdr recordings)) (%draw-made recordings)))))
 
 (define (%laps-name reading)
   (cond
@@ -197,7 +234,16 @@
                        [d (apply string-append (map (lambda (tick) (format "M~a 0V~a" (exact (round (* ui/graph:graph-width (car tick)))) ui/graph:graph-height)) marks))]))))
     ticks '("activities-many" "activities-few")))
 
-(define (%draw-graph g reading axis tint name)
+(define (%lenders series recordings)
+  (filter (lambda (r) (memq series (activities/store:recording-lent r))) recordings))
+
+(define (%sources lenders)
+  (%listed (fold-left (lambda (out r)
+                        (let ([source (%source-of r)])
+                          (if (member source out) out (append out (list source)))))
+             '() lenders)))
+
+(define (%draw-graph g reading recordings axis tint name)
   (let* ([series (symbol->string (graph-series g))] [tinted? (eq? tint (graph-series g))] [id (string-append name "-" series)]
          [paint (string-append "url(#" id ")")] [paths (cdr (assq axis (graph-paths g)))])
     (haml (:section.activities-graph ([data-series series] [data-tinted tinted?] [class (and (< (graph-size g) 0.8) "activities-low")]
@@ -211,7 +257,11 @@
                                                [data-tuna-at (%mark (string-append "tint:" series))])
                        (icons:icon 'map "◫"))))
               (:p.activities-value (:b.activities-resting (graph-rest g)) (:b.activities-at-cursor) (:small (graph-unit g)))
-              (when (graph-most g) (:p.activities-rest (graph-most g))))
+              (when (graph-most g) (:p.activities-rest (graph-most g)))
+              (let ([lenders (%lenders (graph-series g) recordings)])
+                (when (pair? lenders)
+                  (haml (:p.activities-lent ([title (string-append "The main recording has none: from " (%labels lenders recordings))])
+                          "from " (%sources lenders))))))
             (:div.activities-plot
               (:svg ([viewBox (format "0 0 ~a ~a" ui/graph:graph-width ui/graph:graph-height)] [preserveAspectRatio "none"] [aria-hidden "true"])
                 (:defs
@@ -246,12 +296,12 @@
             (:span.activities-axis-unit
               (cond [(eq? axis 'time) ""] [(activities/text:in-metres? sport) "m"] [else (activities/text:length-unit)]))))))
 
-(define (%draw-graphs a reading axis tint name)
+(define (%draw-graphs a reading recordings axis tint name)
   (haml (:div.activities-graphs ([contenteditable %not-text])
           (when (and (pair? (reading-laps reading)) (%along-axis (car (reading-laps reading)) axis))
               (%draw-strip reading axis))
           (:div.activities-stack
-            (map (lambda (g) (%draw-graph g reading axis tint name)) (reading-graphs reading))
+            (map (lambda (g) (%draw-graph g reading recordings axis tint name)) (reading-graphs reading))
             (when (eq? axis 'time)
                 (map (lambda (p)
                        (let-values ([(long from to at) (apply values p)])
@@ -315,11 +365,7 @@
   (cond [(< n 1000) (format "~a bytes" n)] [(< n 1000000) (format "~a kB" (exact (round (/ n 1000))))] [else (format "~,1f MB" (/ n 1000000.0))]))
 
 (define (%held-text reading)
-  (let* ([series (reading-series reading)] [step (reading-step reading)]
-         [names (filter values
-                  (map (lambda (name) (and (memq name series) (if (eq? name 'latitude) "position" (%spaced (symbol->string name)))))
-                    (append '(latitude altitude heart-rate distance speed cadence power)
-                      (remp (lambda (name) (memq name '(time longitude stretch latitude altitude heart-rate distance speed cadence power))) series))))])
+  (let ([step (reading-step reading)] [names (%series-words (reading-series reading))])
     (format "~a ~a~a: ~a" (activities/text:count (reading-count reading)) (if (= 1 (reading-count reading)) "sample" "samples")
       (cond [(not step) ""] [(<= step 1.5) ", one a second"] [else (format ", one every ~a s" (exact (round step)))])
       (if (null? names) "times alone" (fold-left (lambda (all name) (string-append all ", " name)) (car names) (cdr names))))))
@@ -336,20 +382,93 @@
       [(>= share 99/100) "throughout"]
       [else (format "for ~a% of the samples" (exact (round (* 100 share))))])))
 
+(define (%line name . content) (haml (:div (:dt name) (:dd content))))
+
+;; What holds of the activity as a whole, as its page shows it.
+(define (%draw-facts a reading)
+  (list
+    (%line "Position" (%position-text a reading))
+    (if (activities/store:figure a 'climb)
+        (%line "Climb" (if (reading-climb-computed? reading) "worked out from the elevation, since the file tells none" "as the file tells it"))
+        '())
+    (%line "Zone" (if (activities/store:activity-zone a) "from the file" "not in the file, so this computer’s"))))
+
+(define (%button part title key . label)
+  (haml (:button.activities-button ([type "button"] [tabindex "-1"] [title (string-append title "  " key)] [data-tuna-at (%mark part)])
+          label " " (:kbd key))))
+
 (define (%draw-source a reading)
-  (let ([line (lambda (name . content) (haml (:div (:dt name) (:dd content))))] [format-name (activities/store:activity-format a)]
-        [size (reading-size reading)])
+  (let ([format-name (activities/store:activity-format a)] [size (reading-size reading)])
     (haml (:section.activities-source ([contenteditable %not-text])
             (:h2 "Source")
             (:dl
-              (line "File" (haml (:span.activities-file ([title (activities/store:activity-file a)]) (string-append (%short-hash a 12) "….") format-name))
+              (%line "File" (haml (:span.activities-file ([title (activities/store:activity-file a)]) (string-append (%short-hash a 12) "….") format-name))
                 " " (string-upcase format-name) ", " (if size (string-append (%size-text size) ", kept as it came") "whose kept copy is gone"))
-              (line "Written by" (or (activities/store:activity-device a) "not told by the file"))
-              (if (> (reading-count reading) 0) (line "Holds" (%held-text reading)) (line "Holds" "no samples"))
-              (line "Position" (%position-text a reading))
-              (when (activities/store:figure a 'climb)
-                  (line "Climb" (if (reading-climb-computed? reading) "worked out from the elevation, since the file tells none" "as the file tells it")))
-              (line "Zone" (if (activities/store:activity-zone a) "from the file" "not in the file, so this computer’s")))))))
+              (%line "Written by" (or (activities/store:activity-device a) "not told by the file"))
+              (if (> (reading-count reading) 0) (%line "Holds" (%held-text reading)) (%line "Holds" "no samples"))
+              (%draw-facts a reading))
+            (:p.activities-buttons-row (%button "join" "Join a workout to this one" "j" "Join a workout…"))))))
+
+(define (%short-hash a n) (substring (activities/store:activity-hash a) 0 n))
+
+(define (%recording-figures a r)
+  (let* ([sport (activities/store:activity-sport a)] [figure (lambda (name) (positive (activities/store:recording-figure r name)))]
+         [with (lambda (name text) (let ([v (figure name)]) (if v (text v) #f)))])
+    (filter values
+      (list
+        (with 'distance (lambda (d) (if (activities/text:in-metres? sport)
+                                        (string-append (activities/text:count d) " m")
+                                        (activities/text:distance d))))
+        (with 'moving-time (lambda (v) (string-append (activities/text:clock v) " moving")))
+        (with 'average-heart-rate (lambda (v) (string-append (activities/text:count v) " bpm")))
+        (with 'average-power (lambda (v) (string-append (activities/text:count v) " W")))
+        (with 'climb (lambda (v) (string-append (activities/text:height-text v) " " (activities/text:height-unit) " climbed")))))))
+
+(define (%dotted texts)
+  (if (null? texts)
+      ""
+      (fold-left (lambda (all one) (string-append all " · " one)) (car texts) (cdr texts))))
+
+(define (%draw-recording a r recordings)
+  (let ([id (activities/store:recording-id r)] [main? (activities/store:recording-main? r)]
+        [series (activities/store:recording-series r)] [lent (%lent-words r)] [start (activities/store:recording-local-start r)]
+        [elapsed (or (activities/store:recording-figure r 'elapsed-time) 0)])
+    (haml (:li ([data-main (and main? "true")])
+            (:p.activities-recording-head (:b (recording-label r recordings)) (when main? (haml (:span.activities-main-tag "Main"))))
+            (:p (:span.activities-file (activities/store:recording-file r)) ", " (string-upcase (activities/store:recording-format r)))
+            (:p (format "~a, ~a long" (activities/text:date-and-time start) (activities/text:clock elapsed)))
+            (let ([figures (%recording-figures a r)]) (when (pair? figures) (haml (:p (%dotted figures)))))
+            (:p (if (null? series) "A summary, with no samples" (string-append "Holds " (%listed (%series-words series)))))
+            (when (pair? lent) (haml (:p "Lends " (%listed lent))))
+            (:p.activities-buttons-row
+              (when (not main?) (%button (format "main:~a" id) "Judge the workout by this recording" "m" "Make main"))
+              (%button (format "split:~a" id) "Make this recording a workout of its own" "u" "Split off"))))))
+
+(define (%draw-recordings a reading recordings preferred)
+  (haml (:section.activities-recordings ([contenteditable %not-text])
+          (:h2 "Recordings")
+          (:ol (map (lambda (r) (%draw-recording a r recordings)) recordings))
+          (when (pair? preferred) (haml (:p.activities-preferred "Preferred sources: " (%listed preferred) ".")))
+          (:p.activities-buttons-row
+            (%button "join" "Join a workout to this one" "j" "Join a workout…")
+            (%button "sources" "Choose which source is preferred" "S" "Order sources…"))
+          (:dl (%draw-facts a reading)))))
+
+;; What a recording's source says of it, such as a service's own figures.
+(define (%draw-given recordings)
+  (let ([said (filter (lambda (r)
+                        (let ([given (activities/store:recording-given r)])
+                          (and given (or (cdr (assq 'description given)) (pair? (cdr (assq 'figures given)))))))
+                recordings)])
+    (map (lambda (r)
+           (let* ([given (activities/store:recording-given r)] [description (cdr (assq 'description given))]
+                  [figures (cdr (assq 'figures given))])
+             (haml (:section.activities-given ([contenteditable %not-text])
+                     (:h2 "From " (cdr (assq 'giver given))
+                       (when (pair? (cdr said)) (haml (:small " · " (recording-label r recordings)))))
+                     (when description (haml (:p.activities-given-text description)))
+                     (when (pair? figures) (haml (:dl (map (lambda (f) (%line (car f) (cdr f))) figures))))))))
+      said)))
 
 (define (%draw-notes node view)
   (let* ([p (%page-of 'activities/page (views:buffer view))] [writing? (%page-writing? p)])
@@ -372,20 +491,22 @@
 
 (define (%draw-body node view)
   (let* ([b (views:buffer view)] [p (%page-of 'activities/page b)] [a (%page-activity p)] [reading (%page-reading p)] [axis (%page-axis p)] [m (%page-map p)]
+         [recordings (%page-recordings p)] [one? (null? (cdr recordings))]
          [name (string-append "activity-" (number->string (views:id view)))] [laps (reading-laps reading)])
     (let-values ([(first rest) (%chosen-figures a reading)] [(notes place) (%parts b)])
       (let ([about (list (if (pair? laps) (%draw-laps a reading (%page-lap p)) '())
+                         (%draw-given recordings)
                          (views:draw-children view notes)
-                         (%draw-source a reading))])
+                         (if one? (%draw-source a reading) (%draw-recordings a reading recordings (%page-preferred p))))])
         (haml (:tuna-activity ([id name] ["src" (%page-source p)] ["axis" (symbol->string axis)] ["lap" (%page-lap p)] ["at" (%page-at p)]
                                ["tint" (let ([tint (%page-tint p)]) (and tint (symbol->string tint)))] ["map" (and m (map:element-id m view))])
                 (:article.activities-page ([data-sport (symbol->string (activities/store:activity-sport a))] [data-mapped (and m "true")]
                                            [data-powered (and (reading-judged-by-power? reading) "true")])
                   (:div.activities-main
-                    (%draw-head a (%page-overlaps p))
+                    (%draw-head a recordings)
                     (:dl.activities-figures ([contenteditable %not-text]) (map %draw-figure first))
                     (when (pair? rest) (haml (:dl.activities-facts ([contenteditable %not-text]) (map %draw-figure rest))))
-                    (when (pair? (reading-graphs reading)) (%draw-graphs a reading axis (%page-tint p) name))
+                    (when (pair? (reading-graphs reading)) (%draw-graphs a reading recordings axis (%page-tint p) name))
                     (when m about))
                   (if m
                       (haml (:div.activities-map ([contenteditable %not-text]) (views:draw-children view place) (:div.activities-map-controls (ui:draw-actions view map-actions))))
@@ -465,21 +586,25 @@
     ;; The buttons that end the writing stand under the notes.
     views:scroll-margin 4))
 
+(define (%read-recordings a)
+  (values (activities/store:recordings a) (activities/store:source-order)))
+
 (define (open! a)
   "Returns the buffer that shows A, made if there is none, once its samples are read. Pauses, and what the user types meanwhile waits."
   (unless (activities/store:activity? a) (assertion-violation 'activities/page:open! "not an activity" a))
   (or (buffer (activities/store:activity-id a))
-      (let-values ([(reading tracks units-changes overlaps)
+      (let-values ([(reading tracks units-changes recordings preferred)
                     (web:holding-input 'activities
                       (lambda ()
-                        (let-values ([(reading tracks units-changes) (%read-activity a)])
-                          (values reading tracks units-changes (activities/store:overlapping a)))))])
+                        (let*-values ([(reading tracks units-changes) (%read-activity a)]
+                                      [(recordings preferred) (%read-recordings a)])
+                          (values reading tracks units-changes recordings preferred))))])
         (or (buffer (activities/store:activity-id a))
             (call-as-owner %self
               (lambda ()
                 (let ([b (buffers:make (buffers:free-name (%buffer-name a))
                            (%root '() (%body '() (%notes-place '() (%notes '() (or (activities/store:activity-notes a) "") "\n")) (%place '()))))]
-                      [p (make-%page a overlaps reading #f #f #f 'distance #f #f #f #f)])
+                      [p (make-%page a recordings preferred reading #f #f #f 'distance #f #f #f #f)])
                   (eq-hashtable-set! %pages b p)
                   (buffers:set-silent! b #t)
                   (modes:set-major-mode mode b)
@@ -496,11 +621,13 @@
       [(not (buffers:live? b)) (void)]
       [(not a) (buffers:kill! b)]
       [else
-       (let ([overlaps (activities/store:overlapping a)] [same? (and (eqv? (%page-units-changes p) %units-changes) (%same-figures? before a))])
-         (let-values ([(reading tracks units-changes) (if same? (values #f #f #f) (%read-activity a))])
+       (let ([same? (and (eqv? (%page-units-changes p) %units-changes) (%same-figures? before a))])
+         (let*-values ([(recordings preferred) (%read-recordings a)]
+                       [(reading tracks units-changes) (if same? (values #f #f #f) (%read-activity a))])
            (when (buffers:live? b)
              (%page-activity-set! p a)
-             (%page-overlaps-set! p overlaps)
+             (%page-recordings-set! p recordings)
+             (%page-preferred-set! p preferred)
              (when reading (%use-reading! b p reading tracks units-changes))
              (unless (%page-writing? p) (%write-notes! b (or (activities/store:activity-notes a) "")))
              (unless (string=? (%buffer-name before) (%buffer-name a)) (buffers:rename! b (buffers:free-name (%buffer-name a)))))))])))
@@ -512,6 +639,7 @@
 
 (define (%same-figures? a b)
   (and (eq? (activities/store:activity-sport a) (activities/store:activity-sport b))
+       (string=? (activities/store:activity-samples-key a) (activities/store:activity-samples-key b))
        (for-all (lambda (name) (eqv? (activities/store:figure a name) (activities/store:figure b name))) (map car (tables:entries activities/store:figure-kinds)))))
 
 (define %follower #f)

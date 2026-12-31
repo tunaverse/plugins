@@ -14,7 +14,10 @@
 
 (define (run m) `(session (start-time . ,(at m)) (sport . 1)))
 
+;; The files share their times, so what an earlier one left would be joined
+;; with this one.
 (define (import! name messages)
+  (for-each activities/store:delete! (activities/store:activities))
   (activities/store:import-file! (write! (path name) messages)))
 
 (define (activities-of o)

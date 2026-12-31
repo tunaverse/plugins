@@ -1,0 +1,56 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .activities-garmin-page {
+    padding-block: var(--tuna-space-3);
+    padding-inline: var(--tuna-space-4);
+    max-inline-size: 42rem;
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    line-height: var(--tuna-line-height-code);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .activities-garmin-close > .line { display: flex; justify-content: flex-end; }
+
+  .activities-garmin-title > .line {
+    font-size: calc(var(--tuna-font-size-ui) * 1.3);
+    font-weight: var(--tuna-font-weight-semibold);
+    padding-block: var(--tuna-space-2) var(--tuna-space-1);
+  }
+
+  .activities-garmin-about, .activities-garmin-step { padding-block: var(--tuna-space-1); }
+  .activities-garmin-muted { color: var(--tuna-text-muted); }
+
+  .activities-garmin-state > .line { display: flex; gap: var(--tuna-space-2); align-items: baseline; }
+  .activities-garmin-icon { flex: none; align-self: flex-start; display: flex; align-items: center; block-size: 1lh; }
+
+  .activities-garmin-section {
+    font-weight: var(--tuna-font-weight-semibold);
+    padding-block-start: var(--tuna-space-3);
+    margin-block-start: var(--tuna-space-2);
+    border-block-start: var(--tuna-border-width) solid var(--tuna-border);
+  }
+
+  .activities-garmin-bar {
+    display: block;
+    inline-size: 100%;
+    block-size: 0.5rem;
+    margin-block: var(--tuna-space-1);
+    accent-color: var(--tuna-accent);
+  }
+
+  .activities-garmin-row { padding-block-start: var(--tuna-space-1); }
+
+  .activities-garmin-buttons { padding-block: var(--tuna-space-2); }
+  .activities-garmin-buttons > .line { display: flex; flex-wrap: wrap; gap: var(--tuna-space-2); }
+  /* The space between two buttons, for what lists lines as text, takes no
+     room. */
+  .activities-garmin-buttons > .line > span:not(.node) { inline-size: 0; margin-inline-end: calc(-1 * var(--tuna-space-2)); }
+
+  .activities-garmin-page button {
+    min-block-size: var(--tuna-target-size, 0rem);
+    white-space: pre;
+  }
+}

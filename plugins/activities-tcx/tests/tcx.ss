@@ -27,6 +27,10 @@
 
 (define (import! name text) (activities/store:import-file! (write! name text)))
 
+;; The files share their times, so what one test left would be joined with
+;; the next one's.
+(define (forget!) (for-each activities/store:delete! (activities/store:activities)))
+
 (define (the o)
   (check-equal? 'added (activities/store:outcome-status o))
   (car (activities/store:outcome-activities o)))
@@ -49,6 +53,7 @@
     (check-equal? '(0. 60.) (map (lambda (l) (cdr (assq 'start l))) (activities/store:laps a)))))
 
 (test "with no trackpoints the laps say how long, and white space may stand before the declaration"
+  (forget!)
   (let ([a (the (import! "gym.tcx" (string-append "\n  " (tcx (activity "Other" (lap 0 60 0) (lap 2 30 0))))))])
     (check-equal? '(other 150. 90. 83680.)
       (list (activities/store:activity-sport a) (activities/store:figure a 'elapsed-time) (activities/store:figure a 'timer-time)
@@ -69,6 +74,7 @@
     (check-equal? 'unread (activities/store:outcome-status (activities/store:import-file! (path "cut.tcx.gz"))))))
 
 (test "an activity starts at its first lap or its first point, whichever is earlier"
+  (forget!)
   (let ([late (the (import! "late.tcx" (tcx (activity "Running" (lap 1 60 180 (track (point 0 30 0) (point 1 30 180)))))))]
         [early (the (import! "early.tcx" (tcx (activity "Running" (lap 2 60 180 (track (point 2 30 0) (point 3 30 180)))))))])
     (check-equal? '(0. 60.) (values-of late 'time))

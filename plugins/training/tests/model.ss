@@ -100,23 +100,58 @@
   (check-near (* 100 (expt (/ 200. 150) 2)) (of ride 'load))
   (training/model:remove-threshold! 'cycling 'power (date 20)))
 
-(test "two recordings of one workout count once, the one with more"
-  (let ([fewer (record! 'running 5 10 1800 '(distance . 3))]
-        [more (record! 'running 5 10 1790 '(distance . 3) '(heart-rate . 150))])
+(define (activity id) (activities/store:activity id))
+
+(define (other-recording id)
+  (find (lambda (r) (not (= r id))) (activities/store:activity-recording-ids (activity id))))
+
+(define (on-day ago) (cdr (assq 'load (car (training/model:days (date ago) (date ago))))))
+
+(test "a workout of several recordings counts once, by its main one, and by another once that is chosen"
+  (let ([first (record! 'running 5 10 1800 '(distance . 3))])
+    (check-equal? first (record! 'running 5 10 1790 '(distance . 3) '(heart-rate . 150)))
     (read-all!)
-    (check-equal? more (of fewer 'replaced-by))
-    (check-equal? #f (of more 'replaced-by))
-    (let ([day (car (training/model:days (date 5) (date 5)))])
-      (check-near (of more 'load) (cdr (assq 'load day))))
-    (activities/store:delete! (activities/store:activity more))
+    (check-equal? 'heart-rate (of first 'method))
+    (check-near (of first 'load) (on-day 5))
+    (let ([before (of first 'load)])
+      (let ([key (activities/store:activity-samples-key (activity first))])
+        (activities/store:choose-main! (activity first) first)
+        (check (not (string=? key (activities/store:activity-samples-key (activity first))))))
+      (read-all!)
+      (check-equal? 'heart-rate (of first 'method))
+      (check-near before (of first 'load)))
+    (activities/store:delete! (activity first))
     ;; The reading just done may still be about to tell of itself, so a
     ;; change is not yet a sign of the deletion.
-    (test-runner:wait-until (lambda () (not (of fewer 'replaced-by))))
-    (check-equal? #f (training/model:workout more))))
+    (test-runner:wait-until (lambda () (not (training/model:workout first))))
+    (check-equal? 0. (on-day 5))))
+
+(test "an effort is of the workout, through a split and a join of its recordings"
+  (let ([first (record! 'strength 6 10 1800)])
+    (record! 'strength 6 10 1800)
+    (read-all!)
+    (after-change (lambda () (training/model:set-effort! first 6)))
+    (let ([new #f])
+      (set! new (activities/store:split! (activity first) (other-recording first)))
+      (test-runner:wait-until (lambda () (training/model:workout new)))
+      (read-all!)
+      (check-equal? '(6 #f) (list (of first 'effort) (of new 'effort)))
+      (after-change (lambda () (training/model:set-effort! first #f)))
+      (after-change (lambda () (training/model:set-effort! new 3)))
+      (activities/store:join! (activity first) (activity new))
+      (test-runner:wait-until (lambda () (not (training/model:workout new))))
+      (check-equal? 3 (of first 'effort))
+      (let ([again #f])
+        (set! again (activities/store:split! (activity first) (other-recording first)))
+        (test-runner:wait-until (lambda () (training/model:workout again)))
+        (read-all!)
+        (check-equal? '(3 #f) (list (of first 'effort) (of again 'effort)))
+        (after-change (lambda () (activities/store:delete! (activity again))))))
+    (after-change (lambda () (activities/store:delete! (activity first))))))
 
 (test "a week's totals are the sum of its workouts"
   (let* ([weeks (training/model:weeks 10)]
-         [counted (remp (lambda (w) (cdr (assq 'replaced-by w))) (training/model:workouts))]
+         [counted (training/model:workouts)]
          [sum (lambda (key items) (fold-left (lambda (n x) (+ n (or (cdr (assq key x)) 0))) 0 items))]
          [totals (map (lambda (w) (cdr (assq 'total w))) weeks)])
     (check-equal? (length counted) (sum 'count totals))
@@ -184,7 +219,7 @@
          [days (training/model:loads from to 'day)]
          [weeks (training/model:loads from to 'week)]
          [sum (lambda (periods) (fold-left (lambda (n p) (+ n (cdr (assq 'load p)))) 0 periods))]
-         [counted (remp (lambda (w) (cdr (assq 'replaced-by w))) (training/model:workouts from to))])
+         [counted (training/model:workouts from to)])
     (check-equal? 41 (length days))
     (check-near (fold-left (lambda (n w) (+ n (or (cdr (assq 'load w)) 0))) 0 counted) (sum days))
     (check-near (sum days) (sum weeks))
@@ -192,7 +227,7 @@
       weeks)))
 
 (test "the workouts of a year are counted by the method of their load"
-  (let ([its (remp (lambda (w) (cdr (assq 'replaced-by w))) (training/model:workouts (date 364) (date 0)))]
+  (let ([its (training/model:workouts (date 364) (date 0))]
         [used (training/model:methods-used)])
     (check-equal? '(power heart-rate pace effort none) (map car used))
     (for-each (lambda (entry)
@@ -229,22 +264,15 @@
           (sqlite-row db "select original, place, effort from effort where effort = 4"))
         (sqlite-close db)))))
 
-(test "an effort is of every recording of its workout"
+(test "an effort stays when another recording joins its workout"
   (let ([first (record! 'strength 11 10 1800)])
     (read-all!)
     (after-change (lambda () (training/model:set-effort! first 7)))
-    (let* ([second (record! 'strength 11 10 1790 '(distance . 1))]
-           [efforts (lambda () (list (of first 'effort) (of second 'effort)))])
-      (read-all!)
-      (check-equal? second (of first 'replaced-by))
-      (check-equal? '(7 7) (efforts))
-      (after-change (lambda () (training/model:set-effort! second #f)))
-      (check-equal? '(#f #f) (efforts))
-      (after-change (lambda () (training/model:set-effort! first 3)))
-      (check-equal? '(3 3) (efforts))
-      (let ([db (sqlite-open (string-append (plugins:data-folder) "/training/training.sqlite") (sqlite-open-options read-only))])
-        (check-equal? (vector 2) (sqlite-row db "select count(*) from effort where effort = 3"))
-        (sqlite-close db)))))
+    (check-equal? first (record! 'strength 11 10 1790 '(distance . 1)))
+    (read-all!)
+    (check-equal? 7 (of first 'effort))
+    (after-change (lambda () (training/model:set-effort! first #f)))
+    (check-equal? #f (of first 'effort))))
 
 (define (reaches-at-3 seconds fast?)
   (let ([time (make-flvector (+ seconds 1) 0.0)] [distance (make-flvector (+ seconds 1) 0.0)])

@@ -240,10 +240,10 @@
           (list (haml (:td))))))))
 
 (define (%draw-workout node view)
-  (let* ([row (%row node)] [id (%value row 'id)] [how (%value row 'how)] [replaced? (%value row 'replaced)]
+  (let* ([row (%row node)] [id (%value row 'id)] [how (%value row 'how)]
          [asking? (eqv? id (%page-effort (%page-of 'training/page (views:buffer view))))])
     (views:draw-element view node "tr"
-      (list (cons "class" (string-append "training-workout" (if replaced? " training-replaced" "") (if (or asking? (not how)) " training-asks" "") (if asking? " training-asking" "")))
+      (list (cons "class" (string-append "training-workout" (if (or asking? (not how)) " training-asks" "") (if asking? " training-asking" "")))
             (cons "title" (%with-key "Open the workout" "RET")))
       (lambda ()
         (list

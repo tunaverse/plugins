@@ -38,10 +38,10 @@
 (test "one new activity is named by its hour and sport, and its distance told"
   (check-equal? "Imported Morning run, 1.8 km" (import-file! (file "a.lst" (recording (at 8) 600)))))
 
-(test "a file already here, one that overlaps and one of several activities are said"
+(test "a file already here, another recording of a workout and a file of several are said"
   (check-equal? "Already here: Morning run" (import-file! (path "a.lst")))
-  (check-equal? "Imported Morning ride, which overlaps Morning run"
-    (import-file! (file "b.lst" (recording (+ (at 8) 10) 600 'cycling 1))))
+  (check-equal? "Imported another recording of Morning run"
+    (import-file! (file "b.lst" (recording (+ (at 8) 10) 600 'running 1))))
   (check-equal? "Imported 3 activities from tri.lst"
     (import-file! (file "tri.lst" (recording (at 12) 100 'open-water-swimming 1) (recording (+ (at 12) 200) 100 'cycling 2)
                         (recording (+ (at 12) 400) 100 'running 3)))))
@@ -95,8 +95,8 @@
     (check (pair? (views:showing (buffers:find "*activities import*"))))
     (wait!)
     (wait-until-shown!)
-    (check-equal? "Imported 2; 1 here already, 1 overlap, 1 unread" (car said))
-    (check-equal? (format "Imported 2; 1 here already, 1 overlap, 1 unread\n~a/bad.lst cannot be read: cannot make this out\n~a/over.lst overlaps Morning run\n"
+    (check-equal? "Imported 2; 1 here already, 1 joined another, 1 unread" (car said))
+    (check-equal? (format "Imported 2; 1 here already, 1 joined another, 1 unread\n~a/bad.lst cannot be read: cannot make this out\n~a/over.lst is another recording of Morning run\n"
                     folder folder)
       (shown))))
 

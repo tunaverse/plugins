@@ -23,18 +23,26 @@
 (define (%status? . statuses)
   (lambda (outcome) (and (memq (activities/store:outcome-status outcome) statuses) #t)))
 
-(define (%overlapping? outcome) (pair? (activities/store:outcome-overlaps outcome)))
+(define (joined outcome)
+  "Returns the activities of an added file's OUTCOME that also hold another file's recording."
+  (let ([its (activities/store:outcome-recordings outcome)])
+    (filter (lambda (a) (exists (lambda (id) (not (memv id its))) (activities/store:activity-recording-ids a)))
+      (activities/store:outcome-activities outcome))))
+
+(define (%joined-another? outcome) (and ((%status? 'added) outcome) (pair? (joined outcome))))
 
 (define (%joined strings)
   (fold-left (lambda (all s) (string-append all ", " s)) (car strings) (cdr strings)))
 
 (define (%counts outcomes)
-  (let* ([here (%count (%status? 'known 'deleted) outcomes)]
-         [overlap (%count %overlapping? outcomes)]
+  (let* ([here (%count (%status? 'known) outcomes)]
+         [deleted (%count (%status? 'deleted) outcomes)]
+         [another (%count %joined-another? outcomes)]
          [unread (%count (%status? 'unread) outcomes)]
          [parts (filter values
                   (list (and (> here 0) (format "~a here already" here))
-                        (and (> overlap 0) (format "~a overlap" overlap))
+                        (and (> deleted 0) (format "~a deleted before" deleted))
+                        (and (> another 0) (format "~a joined another" another))
                         (and (> unread 0) (format "~a unread" unread))))])
     (if (null? parts) "" (string-append "; " (%joined parts)))))
 
@@ -71,9 +79,8 @@
   (let ([path (car result)] [outcome (cdr result)])
     (cond
       [((%status? 'unread) outcome) (list (refusal path (activities/store:outcome-reason outcome)))]
-      [(%overlapping? outcome)
-       (list (format "~a overlaps ~a" path
-               (%joined (map activities/text:title (activities/store:outcome-overlaps outcome)))))]
+      [(%joined-another? outcome)
+       (list (format "~a is another recording of ~a" path (%joined (map activities/text:title (joined outcome)))))]
       [else '()])))
 
 (define (%text)
