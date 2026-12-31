@@ -43,9 +43,15 @@
           [lon (%number (xml-attribute-ref element "lon"))])
       (and lat lon (<= -90 lat 90) (<= -180 lon 180) (cons lon lat))))
 
+  ;; A recorder that lost its height writes such as -9999, which is worse
+  ;; than none.
+  (define (%height element)
+    (let ([height (%number (%child-text element "ele"))])
+      (if (and height (<= -500 height 9000)) height +nan.0)))
+
   (define (%point element)
     (let ([at (%position element)])
-      (and at (vector (car at) (cdr at) (or (%number (%child-text element "ele")) +nan.0)))))
+      (and at (vector (car at) (cdr at) (%height element)))))
 
   (define (%waypoint element)
     (let ([at (%position element)])

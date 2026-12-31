@@ -138,24 +138,26 @@
   ;; Tobler's function on foot; by bike, the power that holds the flat speed
   ;; against air and rolling, at the mass and drag BRouter's profiles use.
   (define (%speed sport flat slope)
-    (case sport
-      [(hiking running hand)
-       (/ (* flat (exp (* -3.5 (abs (+ slope 0.05))))) (exp (* -3.5 0.05)))]
-      [else
-       (let*-values ([(drag rolling) (case sport
-                                       [(gravel) (values 0.3 0.005)]
-                                       [(mtb) (values 0.3 0.015)]
-                                       [else (values 0.225 0.01)])]
-                     [(weight) (values (* 90 9.81))])
-         (let ([power (+ (* drag flat flat flat) (* weight rolling flat))]
-               [most (max flat (/ 45.0 3.6))])
-           (let halve ([lo 0.0] [hi most] [k 0])
-             (if (= k 40)
-                 lo
-                 (let ([v (/ (+ lo hi) 2)])
-                   (if (> (+ (* drag v v v) (* weight (+ rolling slope) v)) power)
-                       (halve lo v (+ k 1))
-                       (halve v hi (+ k 1))))))))]))
+    ;; A bad height gives a slope of hundreds, which on foot takes for ever.
+    (let ([slope (max -1.0 (min 1.0 slope))])
+      (case sport
+        [(hiking running hand)
+         (/ (* flat (exp (* -3.5 (abs (+ slope 0.05))))) (exp (* -3.5 0.05)))]
+        [else
+         (let*-values ([(drag rolling) (case sport
+                                         [(gravel) (values 0.3 0.005)]
+                                         [(mtb) (values 0.3 0.015)]
+                                         [else (values 0.225 0.01)])]
+                       [(weight) (values (* 90 9.81))])
+           (let ([power (+ (* drag flat flat flat) (* weight rolling flat))]
+                 [most (max flat (/ 45.0 3.6))])
+             (let halve ([lo 0.0] [hi most] [k 0])
+               (if (= k 40)
+                   lo
+                   (let ([v (/ (+ lo hi) 2)])
+                     (if (> (+ (* drag v v v) (* weight (+ rolling slope) v)) power)
+                         (halve lo v (+ k 1))
+                         (halve v hi (+ k 1))))))))])))
 
   (define (%column profile name) (cdr (assq name profile)))
 
