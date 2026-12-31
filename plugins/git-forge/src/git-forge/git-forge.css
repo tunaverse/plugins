@@ -1,0 +1,89 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .git-forge-row-state {
+    display: inline-block;
+    min-inline-size: 18ch;
+    margin-inline-end: 1ch;
+  }
+
+  /* A login is up to 39 characters; a column as wide as each would not be
+     one. */
+  .git-forge-row-author {
+    display: inline-block;
+    inline-size: 20ch;
+    margin-inline-end: 1ch;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
+  }
+
+  .git-forge-row-margin .git-mode-margin-date {
+    display: inline-block;
+    min-inline-size: 4ch;
+    text-align: end;
+  }
+
+  /* The header line keeps white space and does not wrap; a message's state
+     can be a forge's whole sentence. */
+  .git-forge-message-line {
+    flex: 1 1 0;
+    min-inline-size: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 1ch;
+    white-space: normal;
+  }
+
+  .git-forge-message-state {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .git-forge-message-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1ch;
+  }
+
+  .git-forge-message-button.ui-button {
+    margin-block: 0;
+    white-space: nowrap;
+  }
+
+  /* The line of the branch's pull request, the one outside a list, wraps
+     under its value wherever it does not fit. */
+  .ui-section[data-type="forge-topic"]:not([data-type="forge-list"] *) .ui-section-heading > .line {
+    white-space: pre-wrap;
+    padding-inline-start: 10ch;
+    text-indent: -10ch;
+  }
+
+  /* A view as narrow as a half of a window or a phone has room for a row's
+     state and age beside its title, not its author. */
+  @container (max-width: 56rem) {
+    .git-forge-row-state {
+      min-inline-size: 0;
+    }
+
+    .git-forge-row-author {
+      display: none;
+    }
+  }
+
+  /* On a phone the state and author leave a title no room beside them. */
+  @container (max-width: 40rem) {
+    .ui-section[data-type="forge-list"] .ui-section[data-type="forge-topic"] .ui-section-heading > .line {
+      white-space: pre-wrap;
+      padding-inline-start: 2ch;
+      text-indent: -2ch;
+    }
+
+    .git-forge-row-margin {
+      text-indent: 0;
+    }
+  }
+}

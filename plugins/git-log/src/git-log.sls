@@ -57,6 +57,9 @@
 
 (hooks:define-hook mode-hook "Called in each log buffer as its mode is set.")
 
+(hooks:define-hook hidden-refs
+  "Procedures of a repository, each returning a list of patterns of full ref names, as git's --exclude reads them, that a log of every ref leaves out.")
+
 (hooks:define-hook reflog-mode-hook "Called in each reflog buffer as its mode is set.")
 
 (hooks:define-hook cherry-mode-hook "Called in each cherry buffer as its mode is set.")
@@ -326,6 +329,13 @@
                 acc))
           '() parents)))))
 
+(define (%without-hidden repository revisions)
+  (let ([exclusions (apply append (map (lambda (entry) (map (lambda (p) (string-append "--exclude=" p)) (entry repository)))
+                                       (hooks:entries hidden-refs)))])
+    ;; git applies an --exclude only to the --all that follows it.
+    (fold-right (lambda (r rest) (if (string=? r "--all") (append exclusions (cons r rest)) (cons r rest)))
+      '() revisions)))
+
 (define (%uncommitted-node head) (commit-graph:node "uncommitted" (list (commit-graph:edge head (commit-graph:edge-kind direct))) (commit-graph:mark uncommitted)))
 
 (ui:define-section-kind uncommitted-section)
@@ -347,7 +357,8 @@
 
 (define (%rows repository revisions arguments files uncommitted head)
   (let-values ([(git-arguments graph? color? decorate?) (%git-arguments arguments files)])
-    (let* ([entries (git:log repository revisions git-arguments files)]
+    (let* ([revisions (%without-hidden repository revisions)]
+           [entries (git:log repository revisions git-arguments files)]
            [draw-row (if color? commit-graph:row commit-graph:plain-row)]
            [draw-through (if color? commit-graph:through commit-graph:plain-through)]
            [facts (and decorate? (git-mode:buffer-ref-facts (buffers:current)))]

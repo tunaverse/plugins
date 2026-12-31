@@ -92,7 +92,8 @@
 
 (define (%push-branch repository status)
   (let* ([branch (git:status-branch status)] [remote (and branch (git:push-remote repository branch))])
-    (and remote (string-append remote "/" branch))))
+    ;; An address, or a name no remote has, gives no ref of a push branch.
+    (and remote (member remote (git:remotes repository)) (string-append remote "/" branch))))
 
 (define (%push-header repository status)
   (let ([push (%push-branch repository status)])

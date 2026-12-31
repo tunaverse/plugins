@@ -23,6 +23,16 @@
   (check-equal? '("git.example.org" "proj") (parsed "git://git.example.org/proj.git"))
   (check-equal? '("github.com" "ada/proj") (parsed "git+ssh://git@GitHub.com/ada/proj.git")))
 
+(test "a host that is not letters, digits, dots and hyphens is on no forge"
+  (check-equal? '(#f #f #f #f #f #f #f)
+    (map parsed (list "https://evil.example?x.github.com/octo/widget" "https://evil.example#x.github.com/octo/widget"
+                      "git@evil.example?x.github.com:octo/widget" "https://evil.example\\x.github.com/octo/widget"
+                      "https://github.com%2eevil.example/octo/widget" "https://g\x456;thub.com/octo/widget"
+                      "https://\x212A;.example/octo/widget")))
+  (check-equal? '(("github.com" "o/w") ("evil.example" "o/w") ("github.com" "o/w") ("github.com." "o/w"))
+    (map parsed '("https://user@github.com/o/w" "https://github.com@evil.example/o/w"
+                  "ssh://git@github.com:22/o/w" "https://github.com./o/w"))))
+
 (test "a local path or a file URL is no remote"
   (check-equal? '(#f #f #f) (map parsed '("/srv/git/proj.git" "../origin.git" "file:///srv/git/proj.git"))))
 
