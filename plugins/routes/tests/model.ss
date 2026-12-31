@@ -165,3 +165,20 @@
   (routes:plan! (list a b) 'running)
   (check (memq 'route told))
   (check (memq 'stretches told)))
+
+(test "a route exported as GPX and imported again has the same line and named points"
+  (define path (string-append (getenv "TMPDIR") "/loop.gpx"))
+  (define (line)
+    (let ([profile (routes:profile)])
+      (list (field 'longitude profile) (field 'latitude profile) (field 'height profile))))
+  (routes:plan! (list a b c) 'gravel)
+  (routes:name-point! 1 "Ford")
+  (let ([before (line)]
+        [name-at-b (cons (cadr (names)) (cadr (positions)))])
+    (routes:export-gpx! path)
+    (routes:clear!)
+    (routes:import-gpx! path)
+    (check-equal? before (line))
+    (check (member name-at-b (map cons (names) (positions))))
+    (check (routes:undo!))
+    (check-equal? '() (positions))))
