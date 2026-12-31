@@ -264,22 +264,15 @@
           (sqlite-row db "select original, place, effort from effort where effort = 4"))
         (sqlite-close db)))))
 
-(test "an effort is of every recording of its workout"
+(test "an effort stays when another recording joins its workout"
   (let ([first (record! 'strength 11 10 1800)])
     (read-all!)
     (after-change (lambda () (training/model:set-effort! first 7)))
-    (let* ([second (record! 'strength 11 10 1790 '(distance . 1))]
-           [efforts (lambda () (list (of first 'effort) (of second 'effort)))])
-      (read-all!)
-      (check-equal? second (of first 'replaced-by))
-      (check-equal? '(7 7) (efforts))
-      (after-change (lambda () (training/model:set-effort! second #f)))
-      (check-equal? '(#f #f) (efforts))
-      (after-change (lambda () (training/model:set-effort! first 3)))
-      (check-equal? '(3 3) (efforts))
-      (let ([db (sqlite-open (string-append (plugins:data-folder) "/training/training.sqlite") (sqlite-open-options read-only))])
-        (check-equal? (vector 2) (sqlite-row db "select count(*) from effort where effort = 3"))
-        (sqlite-close db)))))
+    (check-equal? first (record! 'strength 11 10 1790 '(distance . 1)))
+    (read-all!)
+    (check-equal? 7 (of first 'effort))
+    (after-change (lambda () (training/model:set-effort! first #f)))
+    (check-equal? #f (of first 'effort))))
 
 (define (reaches-at-3 seconds fast?)
   (let ([time (make-flvector (+ seconds 1) 0.0)] [distance (make-flvector (+ seconds 1) 0.0)])
