@@ -334,12 +334,12 @@
 (define (%check-several who a)
   (when (= 1 (%recording-count a)) (error who "This activity has one recording")))
 
-(define (%recording-choices recordings)
+(define (%recording-choices offered recordings)
   (map (lambda (r)
          (vector (activities/page:recording-label r recordings) r
            (format "~a, ~a long" (string-upcase (activities/store:recording-format r))
              (activities/text:clock (or (activities/store:recording-figure r 'elapsed-time) 0)))))
-    recordings))
+    offered))
 
 (define (%read-main who)
   (let ([a (%activity who)])
@@ -347,7 +347,7 @@
     (let ([recordings (activities/store:recordings a)])
       (values a (activities/store:recording-id
                   (ask:choice (format "Judge ~a by: " (%called a))
-                    (%recording-choices (remp activities/store:recording-main? recordings))))))))
+                    (%recording-choices (remp activities/store:recording-main? recordings) recordings)))))))
 
 (commands:define-command (choose-main [(activity recording) (%read-main 'activities:choose-main)])
   "Has ACTIVITY, the one shown or at point, judged by RECORDING, the id of one of its recordings, which lends it what it has."
@@ -358,7 +358,8 @@
   (let ([a (%activity who)])
     (%check-several who a)
     (values a (activities/store:recording-id
-                (ask:choice (format "Split off from ~a: " (%called a)) (%recording-choices (activities/store:recordings a)))))))
+                (let ([recordings (activities/store:recordings a)])
+                  (ask:choice (format "Split off from ~a: " (%called a)) (%recording-choices recordings recordings)))))))
 
 (commands:define-command (split [(activity recording) (%read-split 'activities:split)])
   "Makes of RECORDING, the id of one of ACTIVITY's recordings, an activity of its own, for good."
