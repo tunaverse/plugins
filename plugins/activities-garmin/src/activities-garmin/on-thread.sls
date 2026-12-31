@@ -1,9 +1,8 @@
 #!tuna
 (plugin (activities-garmin on-thread))
 
-;; For what waits on the disk or takes long, which must not hold the main
-;; thread. A task's raise is reported where it ends and again by whoever
-;; handles it, so it is carried back to the caller as a value.
+;; A task's raise is reported where it ends and again by whoever handles it,
+;; so it is carried back to the caller as a value.
 (define (call thunk)
   "Calls THUNK on a thread of its own, pausing the calling task, and returns its values or raises what it raised."
   (unless (procedure? thunk) (assertion-violation 'activities-garmin/on-thread:call "not a procedure" thunk))

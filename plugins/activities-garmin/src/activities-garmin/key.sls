@@ -2,8 +2,6 @@
 (plugin (activities-garmin key))
 (import (plugins))
 
-;; The key lives in this file and nowhere else.
-
 (define (%folder) (string-append (plugins:data-folder) "/activities-garmin"))
 
 (define (path) "Returns the path of the file the key is kept in." (string-append (%folder) "/key"))
