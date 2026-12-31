@@ -64,7 +64,7 @@
       [else #f])))
 
 (define (%collect bytes)
-  (let ([sessions '()] [records '()] [laps '()] [restarts '()] [stopped? #f] [offset #f] [device #f])
+  (let ([sessions '()] [records '()] [laps '()] [restarts '()] [stopped? #f] [timed? #f] [offset #f] [device #f])
     (fit-fold
       (lambda (none m)
         (case (fit-message-name m)
@@ -73,6 +73,7 @@
           [(lap) (set! laps (cons m laps))]
           [(event)
            (when (eq? (fit-ref m 'event) 'timer)
+             (set! timed? #t)
              (case (fit-ref m 'event-type)
                [(stop stop-all) (set! stopped? #t)]
                [(start)
@@ -86,7 +87,7 @@
            (set! device (%device m))])
         none)
       #f bytes)
-    (values (reverse! sessions) (reverse! records) (reverse! laps) (list-sort < restarts) offset device)))
+    (values (reverse! sessions) (reverse! records) (reverse! laps) (list-sort < restarts) timed? offset device)))
 
 ;; Only an offset in whole quarters of an hour within 14 hours, and not 0,
 ;; is taken for a zone: devices that do not know theirs write others.
@@ -138,9 +139,10 @@
                   (and end elapsed (- end elapsed))))])
     (and at (cons (cons 'start (- at start)) (%figures m)))))
 
-(define (%recording sport start place zone device figures records laps base restarts)
+(define (%recording sport start place zone device figures records laps base restarts timed?)
   (append
     `((sport . ,sport) (start . ,start) (place . ,place) (figures . ,figures))
+    (if timed? '((timed . #t)) '())
     (if zone `((zone . ,zone)) '())
     (if device `((device . ,device)) '())
     (if (null? records) '() `((series . ,(%samples records start base restarts))))
@@ -148,18 +150,18 @@
 
 (define (%no-times) (error 'activities-fit activities/store:no-times))
 
-(define (%without-sessions records laps restarts zone device)
+(define (%without-sessions records laps restarts timed? zone device)
   (let ([first (find %record-time records)])
     (unless first (%no-times))
-    (list (%recording 'other (%record-time first) 1 zone device '() records laps 0 restarts))))
+    (list (%recording 'other (%record-time first) 1 zone device '() records laps 0 restarts timed?))))
 
 ;; A file's distance counts from its start, so each session's series starts
 ;; where the session does.
 (define (%read bytes)
-  (let-values ([(sessions records laps restarts offset device) (%collect bytes)])
+  (let-values ([(sessions records laps restarts timed? offset device) (%collect bytes)])
     (let ([zone (%zone offset)])
       (if (null? sessions)
-          (%without-sessions records laps restarts zone device)
+          (%without-sessions records laps restarts timed? zone device)
           (let* ([starts (map (lambda (session place)
                                 (let ([start (%session-start session records)])
                                   (unless start (%no-times))
@@ -175,7 +177,7 @@
                               (cdr p) (car p) zone device (%figures session) records
                               (mine laps (car p) (lambda (m) (%real m 'start-time)))
                               (cond [(exists (lambda (m) (%real m 'distance)) records)] [else 0])
-                              restarts))))
+                              restarts timed?))))
                 sessions starts)))))))
 
-(tables:set! activities/store:formats "fit" (activities/store:file-format %read 1))
+(tables:set! activities/store:formats "fit" (activities/store:file-format %read 2))

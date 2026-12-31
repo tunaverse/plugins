@@ -264,6 +264,7 @@
 (use-plugin activities-fit)
 (use-plugin activities-gpx)
 (use-plugin activities-tcx)
+(use-plugin training)
 ;; Homes for sale in Spokane, with what you decide about them: M-x houses.
 (use-plugin houses)
 

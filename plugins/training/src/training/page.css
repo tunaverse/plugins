@@ -1,0 +1,162 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .view:has(> .view-lines > .node > tuna-training) {
+    container: training-page / inline-size;
+    --views-scroll-bar-gutter: auto;
+  }
+
+  .layout-view:not(.locked):has(> .view tuna-training) {
+    padding-block-start: 0;
+    --views-padding-inline: 0px;
+  }
+
+  .training-page {
+    --training-rem: calc(1rem * var(--tuna-text-scale, 1));
+    --training-fitness: var(--training-fitness-color, light-dark(oklch(from var(--tuna-blue-9) 0.55 0.18 h), oklch(from var(--tuna-blue-9) 0.72 0.14 h)));
+    --training-fatigue: var(--training-fatigue-color, light-dark(oklch(from var(--tuna-purple-9) 0.54 0.19 h), oklch(from var(--tuna-purple-9) 0.74 0.15 h)));
+    --training-form: var(--training-form-color, light-dark(oklch(from var(--tuna-teal-9) 0.53 0.095 h), oklch(from var(--tuna-teal-9) 0.75 0.11 h)));
+    --training-left: calc(7.25 * var(--training-rem));
+    --training-right: calc(2.25 * var(--training-rem));
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    background-color: var(--tuna-surface);
+    color: var(--tuna-text);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    font-variant-numeric: tabular-nums;
+    line-height: calc(1.25 * var(--training-rem));
+    white-space: normal;
+    overflow-wrap: normal;
+    cursor: default;
+  }
+
+  .training-page :where(h1, h2, p, dl, dd) { margin: 0; }
+  .training-page h2 { font-size: inherit; line-height: inherit; font-weight: var(--tuna-font-weight-semibold); }
+  .training-page button { margin: 0; padding: 0; border: 0; border-radius: var(--tuna-control-radius); font: inherit; color: inherit; background-color: transparent; }
+  .training-page kbd { margin-inline-start: 0.35em; font-size: var(--tuna-font-size-ui-tiny); color: var(--tuna-text-muted); }
+  .training-muted { color: var(--tuna-text-muted); }
+
+  .training-main, .training-side { min-inline-size: 0; padding-inline: 1rem; padding-block: 0.875rem 1.5rem; display: flex; flex-direction: column; gap: 1.25rem; }
+
+  .training-empty p + p { margin-block-start: var(--tuna-space-3); }
+  .training-head h1 { font-size: var(--tuna-font-size-6); line-height: 1.2; letter-spacing: var(--tuna-letter-spacing-tight); }
+  .training-head p { margin-block-start: var(--tuna-space-1); color: var(--tuna-text-muted); }
+  .training-page .training-link { text-decoration: underline; }
+  .training-pending { color: var(--tuna-text-muted); }
+
+  .training-page .training-choice-button { padding-inline: var(--tuna-space-2); border: var(--tuna-border-width) solid var(--tuna-border-strong); background-color: var(--tuna-control); white-space: nowrap; }
+  .training-page .training-choice-button[aria-pressed="true"] { border-color: var(--tuna-text); font-weight: var(--tuna-font-weight-semibold); }
+
+  .training-figures { display: flex; flex-wrap: wrap; gap: var(--tuna-space-4) calc(2.25 * var(--training-rem)); }
+  .training-figures > div { display: flex; flex-direction: column; }
+  .training-figures dt { color: var(--tuna-text-muted); font-weight: var(--tuna-font-weight-medium); }
+  .training-figures .training-figure { order: -1; font-size: var(--tuna-font-size-7); line-height: 1.15; letter-spacing: var(--tuna-letter-spacing-tight); white-space: nowrap; }
+  .training-figure small { margin-inline-start: 0.25em; font-size: var(--tuna-font-size-ui); letter-spacing: 0; color: var(--tuna-text-muted); }
+  .training-note { font-size: var(--tuna-font-size-ui-tiny); line-height: 1.4; color: var(--tuna-text-muted); }
+
+  .training-bar-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--tuna-space-2); margin-block-end: var(--tuna-space-2); }
+  .training-page .training-choice button { padding-inline: var(--tuna-space-2); }
+  .training-page .training-choice [aria-pressed="true"] { background-color: var(--tuna-control); }
+
+  .training-graphs { touch-action: pan-y; }
+  :is(.training-graph, .training-axis) { display: grid; grid-template-columns: var(--training-left) minmax(0, 1fr) var(--training-right); }
+  .training-graph { border-block-start: var(--tuna-border-width) solid var(--tuna-border); block-size: calc(5 * var(--training-rem)); }
+  .training-fitness { block-size: calc(11 * var(--training-rem)); }
+  .training-margin { padding-block-start: var(--tuna-space-1); color: var(--tuna-text-muted); white-space: nowrap; }
+  .training-graph h2 { font-weight: var(--tuna-font-weight-medium); }
+  .training-fitness-name { color: var(--training-fitness); }
+  .training-fatigue-name { color: var(--training-fatigue); margin-block-start: var(--tuna-space-3); }
+  .training-form-name { color: var(--training-form); }
+  .training-value { font-size: var(--tuna-font-size-5); line-height: 1.2; color: var(--tuna-text); }
+  .training-value b { font-weight: inherit; }
+  .training-resting { display: var(--training-resting, inline); }
+  .training-pointed { display: var(--training-pointing, none); }
+  .training-pointed[data-value="fit"]::before { content: var(--training-text-fit, ""); }
+  .training-pointed[data-value="fat"]::before { content: var(--training-text-fat, ""); }
+  .training-pointed[data-value="frm"]::before { content: var(--training-text-frm, ""); }
+  .training-pointed[data-value="load"]::before { content: var(--training-text-load, ""); }
+
+  .training-plot { position: relative; min-inline-size: 0; }
+  .training-plot svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; display: block; }
+  .training-plot path { vector-effect: non-scaling-stroke; }
+  .training-grid { fill: none; stroke: color-mix(in oklab, var(--tuna-text) 9%, transparent); }
+  .training-zero { fill: none; stroke: var(--tuna-text-faint); }
+  .training-fitness-area { fill: color-mix(in oklab, var(--training-fitness) 16%, transparent); }
+  .training-fitness-line { fill: none; stroke: var(--training-fitness); stroke-width: 2px; }
+  .training-fatigue-line { fill: none; stroke: color-mix(in oklab, var(--training-fatigue) 75%, transparent); stroke-width: 1.1px; }
+  .training-form-area { fill: color-mix(in oklab, var(--training-form) 22%, transparent); }
+  .training-form-line { fill: none; stroke: var(--training-form); stroke-width: 1.3px; }
+  .training-load { fill: color-mix(in oklab, var(--activities-sport, var(--tuna-gray-10)) 75%, var(--tuna-surface)); }
+  .training-cursor { display: var(--training-pointing, none); position: absolute; inset-block: 0; inset-inline-start: calc(100% * var(--training-cursor, 0)); border-inline-start: var(--tuna-border-width) solid var(--tuna-text); pointer-events: none; }
+  .training-levels { position: relative; font-size: var(--tuna-font-size-ui-tiny); color: var(--tuna-text-muted); }
+  .training-levels > span { position: absolute; inset-inline-end: 0; inset-block-start: var(--training-at, 0%); transform: translateY(-50%); line-height: 1; }
+  .training-axis { block-size: calc(1.75 * var(--training-rem)); border-block-start: var(--tuna-border-width) solid var(--tuna-border-strong); font-size: var(--tuna-font-size-ui-tiny); color: var(--tuna-text-muted); }
+  .training-axis .training-plot > span { position: absolute; inset-block-start: var(--tuna-space-2); inset-inline-start: var(--training-at, 0%); line-height: 1; white-space: nowrap; }
+  .training-axis .training-year { font-weight: var(--tuna-font-weight-semibold); }
+  .training-place { display: var(--training-pointing, none); position: absolute; z-index: 2; inset-block-start: var(--tuna-space-1); inset-inline-start: calc(100% * var(--training-cursor, 0)); transform: translateX(calc(-100% * var(--training-cursor, 0))); padding: 0.0625rem var(--tuna-space-2); border-radius: var(--tuna-control-radius); font-weight: inherit; line-height: var(--training-rem); white-space: pre; color: var(--tuna-surface); background-color: var(--tuna-text); }
+  .training-place::before { content: var(--training-text-date, ""); }
+
+  .training-table { inline-size: 100%; border-collapse: collapse; margin-block-start: var(--tuna-space-2); }
+  .training-page :is(th, td) { padding: 0.0625rem 0 0.0625rem var(--tuna-space-5); border: 0; text-align: end; font-weight: inherit; white-space: nowrap; vertical-align: middle; }
+  .training-page th { color: var(--tuna-text-muted); font-size: var(--tuna-font-size-ui-small); }
+  .training-page :is(th, td):first-child { text-align: start; padding-inline-start: var(--tuna-space-2); }
+  .training-page tbody tr { border-block-start: var(--tuna-border-width) solid var(--tuna-border); }
+  .training-page :is(.training-week, .training-workout) { background-color: transparent; }
+  .training-page .training-open { background-color: var(--tuna-surface-subtle); }
+  .training-now td { font-weight: var(--tuna-font-weight-semibold); }
+  .training-now .training-muted { font-weight: var(--tuna-font-weight-regular); }
+  .training-page :is(.training-said, .training-sport-row) { border-block-start-color: transparent; }
+  .training-said td { white-space: normal; }
+  .training-said td, .training-said td:first-child { color: var(--tuna-text-muted); text-align: start; }
+  .training-sport-row td:first-child, .training-workout td:first-child { padding-inline-start: calc(1.5 * var(--training-rem)); }
+  .training-replaced { color: var(--tuna-text-muted); }
+  .training-page .training-how { text-align: start; color: var(--tuna-text-muted); white-space: normal; }
+  .training-page .training-bar { inline-size: 34%; }
+  .training-bar > div { position: relative; display: flex; block-size: calc(0.75 * var(--training-rem)); }
+  .training-bar i { display: block; inline-size: var(--training-share, 0%); background-color: color-mix(in oklab, var(--activities-sport, var(--tuna-gray-10)) 62%, var(--tuna-surface)); }
+  .training-bar i:last-of-type { border-start-end-radius: var(--tuna-radius-1); border-end-end-radius: var(--tuna-radius-1); }
+  .training-bar u { position: absolute; inset-block: -3px; inset-inline-start: var(--training-share, 0%); border-inline-start: 2px solid var(--tuna-text); }
+  .training-sport { color: color-mix(in oklab, var(--activities-sport, var(--tuna-gray-10)) 82%, var(--tuna-text)); }
+  .training-sport::before { content: ""; display: inline-block; inline-size: 0.5rem; block-size: 0.5rem; border-radius: var(--tuna-radius-1); background-color: var(--activities-sport, var(--tuna-gray-10)); margin-inline-end: var(--tuna-space-2); }
+  .training-day { display: inline-block; inline-size: calc(3.9 * var(--training-rem)); color: var(--tuna-text-muted); }
+  .training-name { display: inline-block; max-inline-size: 24ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+  .training-group th { padding-block-start: var(--tuna-space-3); }
+  .training-limits td:first-child { white-space: normal; }
+  .training-more { margin-block-start: var(--tuna-space-3); }
+  .training-suggestion { display: flex; flex-wrap: wrap; gap: var(--tuna-space-1) var(--tuna-space-3); align-items: center; padding: var(--tuna-space-2) var(--tuna-space-3); margin-block-start: var(--tuna-space-3); border-radius: var(--tuna-control-radius); background-color: var(--tuna-surface-subtle); }
+  .training-effort { display: inline-flex; flex-wrap: wrap; gap: var(--tuna-space-1); align-items: center; }
+  .training-page .training-effort .training-choice-button { min-inline-size: calc(1.625 * var(--training-rem)); padding-inline: 0; text-align: center; }
+  .training-page .training-asks .training-how { padding-inline-start: var(--tuna-space-2); }
+
+  @container training-page (min-width: 83em) {
+    .training-page { grid-template-columns: minmax(0, 66fr) minmax(0, 34fr); }
+    .training-side { border-inline-start: var(--tuna-border-width) solid var(--tuna-border); }
+  }
+  @container training-page (max-width: 49em) {
+    .training-page { --training-left: calc(5 * var(--training-rem)); --training-right: calc(1.6 * var(--training-rem)); }
+    .training-main, .training-side { padding-inline: 0.75rem; }
+    .training-figures { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: var(--tuna-space-3); }
+    .training-figures .training-figure { font-size: var(--tuna-font-size-6); }
+    .training-value { font-size: var(--tuna-font-size-4); }
+    .training-page .training-narrow { display: none; }
+    .training-page :is(th, td) { padding-inline-start: var(--tuna-space-3); }
+    .training-page .training-bar { inline-size: 20%; }
+    .training-page .training-sport-row td:first-child, .training-page .training-workout td:first-child { padding-inline-start: var(--tuna-space-4); }
+    .training-name { max-inline-size: 9ch; }
+    .training-page .training-workout:not(.training-asks) .training-how { display: none; }
+    /* Ten buttons do not fit in a column of a table this narrow, so they
+       lie under the row's figures. */
+    .training-page .training-asking { position: relative; }
+    .training-page .training-asking td { padding-block-end: calc(3.25 * var(--training-rem)); vertical-align: top; }
+    .training-page .training-asking td.training-how { position: absolute; inset-inline: var(--tuna-space-4) 0; inset-block-end: 0; padding: 0; }
+  }
+}
+
+@layer preferences {
+  @media (forced-colors: active) {
+    .training-bar i, .training-sport::before { background-color: CanvasText; forced-color-adjust: none; }
+    .training-load { fill: CanvasText; }
+  }
+}

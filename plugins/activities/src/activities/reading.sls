@@ -1,6 +1,6 @@
 #!tuna
 (plugin (activities reading))
-(import (activities store) (activities text) (activities graphs) (only (activities figures) derive-recordings derived-figures derived-laps) (tables) (json))
+(import (activities store) (activities text) (activities graphs) (ui graph) (only (activities figures) derive-recordings derived-figures derived-laps) (tables) (json))
 
 (define-record-type graph
   (sealed #t)
@@ -114,13 +114,13 @@
     (let-values ([(low high)
                   (value-range (%told name values)
                     (%look-low-share look) (%look-high-share look) (%look-least look) (%look-from-zero? look))])
-      (let ([paths-along (lambda (along stretch) (let-values ([(line area) (paths along column low high stretch)]) (cons line area)))])
+      (let ([paths-along (lambda (along stretch) (let-values ([(line area) (ui/graph:paths along column low high stretch)]) (cons line area)))])
         (cons
           (make-graph name (%look-name look) (%look-unit look) (text (%look-rest look)) (%look-most look) (%look-size look)
             (map (lambda (v) (cons (%share-below v low high) (%level-text look sport name v)))
               (if (and (eq? name 'speed) (activities/text:pace? sport))
-                  (pace-levels low high (activities/text:pace-metres sport))
-                  (levels low high (%look-per look))))
+                  (ui/graph:pace-levels low high (activities/text:pace-metres sport))
+                  (ui/graph:levels low high (%look-per look))))
             (list (cons 'time (paths-along (thinned-time samples) (thinned-stretch samples)))
                   (cons 'distance (and (thinned-distance samples) (paths-along (thinned-distance samples) #f)))))
           (cons (symbol->string name)
@@ -259,7 +259,7 @@
 ;; A wide view has room for nine marks along an axis and a narrow one for
 ;; five, and one screen is drawn for both.
 (define (%ticks-along span steps text most)
-  (map (lambda (most) (map (lambda (tick) (cons (car tick) (text (cdr tick)))) (ticks span steps most))) most))
+  (map (lambda (most) (map (lambda (tick) (cons (car tick) (text (cdr tick)))) (ui/graph:ticks span steps most))) most))
 
 (define %most-ticks '(9 5))
 
