@@ -163,12 +163,18 @@
 
 ;;; Downloads
 
+(define (%asked-needs)
+  (if (routes/page:ask-download?)
+      (routes/model:needs)
+      (let ([names (routes/page:nearby-names)])
+        (filter (lambda (need) (member (brouter:need-name need) names)) (routes/model:neighbour-needs)))))
+
 (commands:define-command (download)
   "Downloads what the route needs, once, after the question on the page."
   (%planning 'routes:download)
-  (unless (routes/page:ask-download?) (error 'routes:download "Nothing needs downloading"))
+  (unless (or (routes/page:ask-download?) (routes/page:ask-nearby?)) (error 'routes:download "Nothing needs downloading"))
   (unless (routes/page:downloading?)
-    (let ([needs (routes/model:needs)])
+    (let ([needs (%asked-needs)])
       (routes/page:set-downloading! 0)
       (%redraw)
       (call-as-owner %self
@@ -185,7 +191,7 @@
                             (%redraw)
                             (brouter:fetch! (list need)))
                   needs (iota (length needs)))
-                (routes/model:retry!))
+                (routes/model:downloaded! needs))
               (routes/page:set-downloading! #f)
               (%redraw)))
           (spawn-task
@@ -195,6 +201,12 @@
                 (when (routes/page:downloading?)
                   (%redraw)
                   (watch))))))))))
+
+(commands:define-command (not-now)
+  "Stops asking for the map areas beside the route until Tuna restarts."
+  (%planning 'routes:not-now)
+  (routes/page:decline-nearby!)
+  (%redraw))
 
 (commands:define-command (straight-only)
   "Draws the route with straight lines instead of downloading what ways need."
@@ -336,20 +348,19 @@
   (%move-point! (%selected 'routes:move-point-later) 1))
 
 (define (%delete! i)
+  (routes/model:delete-point! i)
+  (let ([n (- (length (%points)) 1)])
+    (routes/page:select! (and (routes/page:selected) (> n 0) (min i (- n 1))))))
+
+(commands:define-command (delete-point)
+  "Deletes the marked points, or else the selected one; their neighbours are joined."
+  (%planning 'routes:delete-point)
   (let ([marked (routes/page:marked-points)])
     (if (pair? marked)
         (begin
           (routes/model:delete-points! marked)
           (routes/page:select! #f))
-        (begin
-          (routes/model:delete-point! i)
-          (let ([n (- (length (%points)) 1)])
-            (routes/page:select! (and (routes/page:selected) (> n 0) (min i (- n 1)))))))))
-
-(commands:define-command (delete-point)
-  "Deletes the marked points, or else the selected one; their neighbours are joined."
-  (%planning 'routes:delete-point)
-  (%delete! (if (pair? (routes/page:marked-points)) #f (%selected 'routes:delete-point))))
+        (%delete! (%selected 'routes:delete-point)))))
 
 (commands:define-command (mark-point)
   "Marks the selected point, to delete several at once, and selects the next."
@@ -370,7 +381,6 @@
   (let ([n (length (routes/page:stretches))])
     (routes/model:set-straight! (filter (lambda (k) (< -1 k n)) (list (- i 1) i)) #t)))
 
-;; The selected point when it is far from every way, else the first that is.
 (define (%far-point who)
   (%planning who)
   (let ([points (%points)] [i (routes/page:selected)])
@@ -448,8 +458,12 @@
 
 (define (%export! id title)
   (let ([path (%gpx-path title)])
-    (routes/model:export-gpx! path id)
-    (ask:message (format "Wrote ~a" path))))
+    (if (and (not (commands:prefix-argument)) (files:kind path)
+             (not (ask:y-or-n? (format "File ~a exists; overwrite? " (files:abbreviated-path path)))))
+        (ask:message "Not exported")
+        (begin
+          (routes/model:export-gpx! path id)
+          (ask:message (format "Wrote ~a" path))))))
 
 (commands:define-command (export-gpx)
   "Writes the route on the page to a GPX file."
@@ -486,7 +500,7 @@
   "Downloads what the page asks to, or fits the map to the selected point."
   (%on-page 'routes:activate)
   (cond
-    [(routes/page:ask-download?) (commands:run download)]
+    [(or (routes/page:ask-download?) (routes/page:ask-nearby?)) (commands:run download)]
     [(routes/page:selected)
      => (lambda (i) (map:fit-places! (routes/page:the-map) (list (%get (list-ref (%points) i) 'position))))]))
 
@@ -561,6 +575,7 @@
         [(string=? name "copy") (commands:run copy)]
         [(string=? name "download") (commands:run download)]
         [(string=? name "straight-only") (commands:run straight-only)]
+        [(string=? name "not-now") (commands:run not-now)]
         [(string=? name "undo") (commands:run undo)]
         [(string=? name "redo") (commands:run redo)]
         [(string=? name "reverse") (commands:run reverse)]
@@ -596,7 +611,6 @@
     (unless (fixnum? id) (error who "This is the route being planned"))
     id))
 
-;; The marked routes, or else the one at point.
 (define (%chosen-ids who)
   (%on-list who)
   (if (pair? (routes/list:marked)) (routes/list:marked) (list (%saved-entry who))))
@@ -775,9 +789,10 @@
     (routes/model:insert-point! place #f from)))
 
 (define (%located m place accuracy)
-  (when (and (%pressed m) (routes/page:locating?))
+  (when (and (eq? m (routes/page:the-map)) (routes/page:locating?))
     (routes/page:set-locating! #f)
-    (routes/model:add-point! place)))
+    (when (and place (%pressed m))
+      (routes/model:add-point! place))))
 
 (define (%switched m)
   (when (eq? m (routes/page:the-map)) (routes/page:map-switched!)))
@@ -935,7 +950,7 @@
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list routes/page:mode)))
   (list undo redo reverse close-loop out-and-back clear choices set-sport toggle-shortest set-surface set-trail-grade
-        toggle-signed avoid-main-roads avoid-hills avoid-steps avoid-ferries faster slower download straight-only find
+        toggle-signed avoid-main-roads avoid-hills avoid-steps avoid-ferries faster slower download not-now straight-only find
         find-cancel find-confirm find-add-on-way find-next find-previous add-here add-saved-place save-place next-point
         previous-point name-point toggle-straight move-point-earlier move-point-later delete-point mark-point start-here snap-point go-straight
         next-colouring next-kind next-warning toggle-line retry save save-as

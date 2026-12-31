@@ -2,9 +2,6 @@
 (plugin (routes screen))
 (import (brouter) (activities text) (only (routes figures) slope-band))
 
-;; What the pages show, worked out from the model's data: the texts, the
-;; profile's paths, the lines of the map and the rows of the lists.
-
 (define (%get alist key) (cdr (assq key alist)))
 
 ;;; Texts

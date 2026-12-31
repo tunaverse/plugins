@@ -33,6 +33,7 @@
 (define %chosen 0)
 (define %downloading #f) ; (needs . index of the one being downloaded)
 (define %locating? #f)
+(define %declined '())
 
 ;; What the last working out came to, which the draws read.
 (define %summary #f)
@@ -67,9 +68,27 @@
 (define (downloading?) "Returns whether what the route needs is being downloaded." (and %downloading #t))
 
 (define (ask-download?)
-  "Returns whether the page asks to download what its route needs."
+  "Returns whether the page asks to download what its route cannot be worked out without."
   (and (not %viewing) %summary (exists (lambda (s) (eq? (%get s 'reason) 'missing)) %stretches)
        (pair? (%get %summary 'needs))))
+
+(define (%offered)
+  (remp (lambda (need) (member (%get need 'name) %declined)) (%get %summary 'nearby)))
+
+(define (ask-nearby?)
+  "Returns whether the page offers the map areas beside its route, which is drawn without them."
+  (and (not %viewing) %summary (not (ask-download?)) (or (and %downloading #t) (pair? (%offered)))))
+
+(define (%asked)
+  (if (ask-download?) (%get %summary 'needs) (%offered)))
+
+(define (nearby-names)
+  "Returns the names of the map areas beside the route that the page offers."
+  (map (lambda (need) (%get need 'name)) (%offered)))
+
+(define (decline-nearby!)
+  "Stops offering the map areas beside the route that the page offers now, until Tuna restarts."
+  (set! %declined (append (nearby-names) %declined)))
 
 (define (colour) "Returns what the line is coloured by: slope, surface, way or grade."
   (if (and %summary (not (assq (chosen-colour) (routes/screen:colours-of (%get %summary 'sport))))) 'slope (chosen-colour)))
@@ -418,13 +437,17 @@
                   (:span.routes-unit (activities/text:length-unit))))))))
 
 (define (%draw-ask)
-  (if (not (ask-download?))
+  (if (not (or (ask-download?) (ask-nearby?)))
       '()
-      (let*-values ([(needs) (if %downloading (car %downloading) (%get %summary 'needs))]
+      (let*-values ([(needs) (if %downloading (car %downloading) (%asked))]
                     [(title rows button) (routes/screen:download-question needs)])
         (haml (:div.routes-ask ([contenteditable %not-text])
-                (:h2 title)
-                (:p "They stay on this computer. After that, routes in this area need no network.")
+                (:h2 (cond [(ask-download?) title]
+                           [(null? (cdr needs)) "A map area next to the route"]
+                           [else "Map areas next to the route"]))
+                (:p (if (ask-download?)
+                        "They stay on this computer. After that, routes in this area need no network."
+                        "The route is drawn, but ways just over the edge of its map area may be missed without the area next to it."))
                 (:table
                   (:tbody
                     (map (lambda (row need i)
@@ -436,8 +459,10 @@
                   (if %downloading
                       (haml (:p.routes-muted ([role "status"]) "Downloading…"))
                       (list (%button "routes-button" "download" (string-append button "  RET") button (%key "RET"))
-                            (%button "routes-button" "straight-only" "Draw this route with straight lines  s" "Only straight lines"
-                              (%key "s"))))))))))
+                            (if (ask-download?)
+                                (%button "routes-button" "straight-only" "Draw this route with straight lines  s" "Only straight lines"
+                                  (%key "s"))
+                                (%button "routes-button" "not-now" "Ask again after a restart" "Not now"))))))))))
 
 (define (%need-state need i size)
   (cond [(or (not %downloading) (> i (cdr %downloading))) size]
@@ -544,8 +569,7 @@
 ;; A route whose points are all new ones, such as an opened, imported or
 ;; planned one, may lie outside the view, which a change by hand never does.
 (define (%elsewhere? positions)
-  (and (pair? (cdr (append positions '(#f))))
-       (>= (length positions) 2)
+  (and (>= (length positions) 2)
        (not (exists (lambda (p) (member p %positions)) positions))))
 
 (define (%datums)
@@ -735,7 +759,7 @@
 (define (set-downloading! i)
   "Shows the need I of those asked about as being downloaded, or with #f that none is."
   ;; What was asked about is kept, since one downloaded is needed no longer.
-  (set! %downloading (and i (cons (if %downloading (car %downloading) (%get %summary 'needs)) i))))
+  (set! %downloading (and i (cons (if %downloading (car %downloading) (%asked)) i))))
 
 (define (set-locating! on?)
   (set! %locating? on?))

@@ -1,5 +1,6 @@
 (library (routes state)
   (export sports empty-state state-sport state-preferences state-name state-notes state-id state-points state-legs
+          state-lineage
           with-state position point point-position point-name point-note point-with
           given? given-id stretch-keys stretch-ends
           append-point insert-point move-point delete-points reorder-point reverse-route close-loop out-and-back
@@ -9,11 +10,13 @@
   ;; A route is plain data, so it is written as it stands: its sport,
   ;; preferences, name, notes, the id it was saved under, its points, each
   ;; #(longitude latitude name note), and the stretches between them, each
-  ;; routed, straight or (given . ID), a line kept as it came.
+  ;; routed, straight or (given . ID), a line kept as it came. A route not
+  ;; saved yet has no id, so its lineage is what tells it from another.
 
   (define sports '(hiking running cycling road gravel mtb hand))
 
-  (define (empty-state sport preferences) (vector sport preferences #f #f #f '() '()))
+  (define (empty-state sport preferences)
+    (vector sport preferences #f #f #f '() '() (gensym->unique-string (gensym))))
 
   (define (state-sport s) (vector-ref s 0))
   (define (state-preferences s) (vector-ref s 1))
@@ -22,6 +25,7 @@
   (define (state-id s) (vector-ref s 4))
   (define (state-points s) (vector-ref s 5))
   (define (state-legs s) (vector-ref s 6))
+  (define (state-lineage s) (vector-ref s 7))
 
   (define (with-state s . changes)
     "Returns S with the named fields of CHANGES, keys and values in turn."
@@ -30,7 +34,7 @@
         (unless (null? changes)
           (vector-set! v
             (case (car changes)
-              [(sport) 0] [(preferences) 1] [(name) 2] [(notes) 3] [(id) 4] [(points) 5] [(legs) 6])
+              [(sport) 0] [(preferences) 1] [(name) 2] [(notes) 3] [(id) 4] [(points) 5] [(legs) 6] [(lineage) 7])
             (cadr changes))
           (loop (cddr changes))))
       v))
@@ -88,11 +92,14 @@
               'legs (append (list-head legs (- index 1)) (list leg leg) (list-tail legs index)))))))
 
   (define (move-point s i at)
-    (let* ([points (state-points s)] [legs (state-legs s)] [p (list-ref points i)]
-           [moved (point at (point-name p) (point-note p))])
+    (let* ([points (state-points s)] [legs (state-legs s)] [last (- (length points) 1)]
+           ;; A loop's start is its end too, or a drag of it would open the loop.
+           [moved (if (and (> last 1) (%loop? s) (or (= i 0) (= i last))) (list 0 last) (list i))])
       (with-state s
-        'points (%replace points i moved)
-        'legs (map (lambda (leg k) (if (or (= k i) (= k (- i 1))) (%without-given leg) leg)) legs (iota (length legs))))))
+        'points (map (lambda (p k) (if (memv k moved) (point at (point-name p) (point-note p)) p))
+                  points (iota (length points)))
+        'legs (map (lambda (leg k) (if (or (memv k moved) (memv (+ k 1) moved)) (%without-given leg) leg))
+                legs (iota (length legs))))))
 
   ;; A stretch between two points still beside each other stays as it was.
   (define (%relink s points)

@@ -25,7 +25,7 @@
           (sqlite-set-busy-timeout! db 5000)
           (sqlite-execute db "pragma journal_mode = wal")
           (sqlite-execute-script db
-            "create table if not exists draft (id integer primary key check (id = 1), state text not null) strict;
+            "create table if not exists draft (id integer primary key check (id = 1), state text not null, undo text not null) strict;
              create table if not exists stretch (key text primary key, result text not null) strict;
              create table if not exists route (
                id integer primary key autoincrement, name text not null, sport text not null,
@@ -48,8 +48,14 @@
   (let ([row (sqlite-row (%open) "select state from draft where id = 1")])
     (and row (%read (vector-ref row 0)))))
 
-(define (write-draft! state)
-  (sqlite-execute (%open) "insert into draft values (1, ?) on conflict (id) do update set state = excluded.state" (%write state)))
+(define (draft-undo)
+  (let ([row (sqlite-row (%open) "select undo from draft where id = 1")])
+    (if row (%read (vector-ref row 0)) '())))
+
+(define (write-draft! state undo)
+  (sqlite-execute (%open)
+    "insert into draft values (1, ?, ?) on conflict (id) do update set state = excluded.state, undo = excluded.undo"
+    (%write state) (%write undo)))
 
 (define (stretches)
   (map (lambda (row) (cons (vector-ref row 0) (%read (vector-ref row 1))))

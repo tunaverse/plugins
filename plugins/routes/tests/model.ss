@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (options) (hooks) (brouter) (routes model) (routes store) (routes-test server))
+(import (tuna) (test) (test-runner) (options) (hooks) (timers) (brouter) (routes model) (routes store) (routes-test server))
 
 (define server (start-stand-in))
 (options:set! brouter:server-address (stand-in-url server))
@@ -219,3 +219,90 @@
   (routes/model:set-sport! 'gravel)
   (routes/model:wait)
   (check-equal? '() (kinds-warned)))
+
+(test "a route saved while a stretch is being worked out is the one on screen then, whatever is done meanwhile"
+  (define moved '(-105.2912 . 40.031))
+  (routes/model:plan! (list a b c) 'hiking)
+  (let ([id (routes/model:save-as! "Precious")])
+    (asked)
+    (stand-in-hold! server)
+    (routes/model:move-point! 1 moved)
+    (test-runner:wait-until (lambda () (pair? (asked))))
+    (let ([saving (spawn-task (lambda (restore) (routes/model:save!)))])
+      (test-runner:wait-until (lambda () (eq? (task-state saving) 'paused)))
+      (routes/model:clear!)
+      (stand-in-release! server)
+      (join-task saving))
+    (check-equal? (list a moved c) (map (lambda (p) (field 'position p)) (routes/model:points id)))
+    (check-equal? "Precious" (field 'name (routes/model:summary id)))
+    (check-equal? '() (positions))
+    (routes/model:delete! id)))
+
+(test "an unsaved draft that undo brings back after another route's first save is saved as a new one"
+  (routes/model:clear!)
+  (routes/model:plan! (list a b) 'hiking)
+  (routes/model:clear!)
+  (routes/model:plan! (list c d) 'hiking)
+  (let ([id (routes/model:save-as! "Theirs")])
+    (routes/model:undo!)
+    (routes/model:undo!)
+    (check-equal? (list a b) (positions))
+    (let ([mine (routes/model:save!)])
+      (check (not (= id mine)))
+      (check-equal? (list c d) (map (lambda (p) (field 'position p)) (routes/model:points id)))
+      (routes/model:delete! id)
+      (routes/model:delete! mine))))
+
+(test "no more than three requests are with the engine at once"
+  (define many (map (lambda (i) (cons (- -105.2 (* i 0.01)) 40.1)) (iota 9)))
+  (routes/model:clear!)
+  (asked)
+  (stand-in-hold! server)
+  (let ([planning (spawn-task (lambda (restore) (routes/model:plan! many 'hiking)))]
+        [seen 0])
+    (define (count!) (set! seen (+ seen (length (asked)))) seen)
+    (test-runner:wait-until (lambda () (>= (count!) 3)))
+    (timers:sleep 0.5)
+    (check-equal? 3 (count!))
+    (stand-in-release! server)
+    (join-task planning)
+    (check-equal? (make-list 8 'done) (states))
+    (check-equal? 8 (count!))))
+
+(test "a drag of a loop's start moves its end too"
+  (define start '(-105.282 . 40.017))
+  (routes/model:plan! (list a b c) 'hiking)
+  (routes/model:close-loop!)
+  (routes/model:move-point! 0 start)
+  (routes/model:wait)
+  (check-equal? (list start b c start) (positions))
+  (check-equal? start (car (reverse (field 'line (car (reverse (routes/model:stretches))))))))
+
+(test "a renamed route counts as changed since it was saved"
+  (routes/model:plan! (list a b) 'hiking)
+  (let ([id (routes/model:save-as! "Before")])
+    (check (not (routes/model:draft-changed?)))
+    (routes/model:set-name! "After")
+    (check (routes/model:draft-changed?))
+    (routes/model:delete! id)))
+
+(test "bad heights in an imported line neither take for ever nor stop the figures"
+  (define path (string-append (getenv "TMPDIR") "/heights.gpx"))
+  (call-with-output-file path
+    (lambda (p)
+      (put-string p "<gpx version=\"1.1\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><trkseg>")
+      (do ([i 0 (+ i 1)]) ((= i 200))
+        (format p "<trkpt lat=\"~,6f\" lon=\"-105.28\"><ele>~a</ele></trkpt>" (+ 40.0 (* i 0.0001))
+          (case i [(50) 0] [(150) -9999] [else 1700])))
+      (put-string p "</trkseg></trk></gpx>"))
+    'replace)
+  (routes/model:import-gpx! path)
+  (check (< (field 'time (routes/model:summary)) 20000)))
+
+(test "the undo history outlives a restart, with the lines of an imported route"
+  (routes/model:import-gpx! (string-append (getenv "TMPDIR") "/beside.gpx"))
+  (routes/model:clear!)
+  (routes/model:plan! (list a b) 'hiking)
+  (let-values ([(status errors) (test-runner:run-file "restart/undo.ss" (getenv "HOME"))])
+    (check-equal? "" errors)
+    (check-equal? 0 status)))

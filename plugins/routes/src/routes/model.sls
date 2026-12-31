@@ -27,6 +27,8 @@
 (define %state #f)
 (define %undo '())
 (define %redo '())
+;; The history is written with the draft at every gesture.
+(define %undo-limit 50)
 
 ;; What each stretch key came to: #(done longitude latitude height tags
 ;; neighbours), or #(failed reason end metres nearest message).
@@ -39,9 +41,11 @@
   (unless %state
     (let ([state (or (routes/store:draft)
                      (empty-state 'hiking (brouter:normalize-preferences '())))]
+          [undo (routes/store:draft-undo)]
           [kept (routes/store:stretches)])
       (set! %state state)
-      (let ([keys (stretch-keys state)])
+      (set! %undo undo)
+      (let ([keys (apply append (map stretch-keys (cons state undo)))])
         (for-each (lambda (entry)
                     (if (member (car entry) keys) (hashtable-set! %results (car entry) (cdr entry))))
           kept)
@@ -49,14 +53,15 @@
       (%schedule!))))
 
 (define (%change! state)
-  (unless (equal? state %state)
-    (set! %undo (cons %state %undo))
+  ;; Emptying an empty route is no gesture, though it starts a new lineage.
+  (unless (equal? (with-state state 'lineage #f) (with-state %state 'lineage #f))
+    (set! %undo (cons %state (if (< (length %undo) %undo-limit) %undo (list-head %undo (- %undo-limit 1)))))
     (set! %redo '())
     (%show! state)))
 
 (define (%show! state)
   (set! %state state)
-  (routes/store:write-draft! state)
+  (routes/store:write-draft! state %undo)
   (%schedule!)
   (changed 'route))
 
@@ -160,14 +165,25 @@
             (%start! key (list-ref (state-legs %state) i) from to (state-sport %state) (state-preferences %state)))))
       (loop (cdr keys) (+ i 1)))))
 
-(define (wait)
-  "Pauses the task until every stretch of the route is worked out or has failed."
-  (%ensure!)
+(define (%await state-of)
   (let loop ()
-    (let ([task (exists (lambda (key) (hashtable-ref %working key #f)) (stretch-keys %state))])
+    (let ([task (exists (lambda (key) (hashtable-ref %working key #f)) (stretch-keys (state-of)))])
       (when task
         (join-task task)
         (loop)))))
+
+;; A line already had is the one the user saw when he asked, whatever
+;; replaces it during the wait.
+(define (%settled state)
+  (let ([had (map (lambda (key) (and (not (hashtable-ref %working key #f)) (hashtable-ref %results key #f)))
+               (stretch-keys state))])
+    (%await (lambda () state))
+    (map (lambda (had key) (if (%done? had) had (hashtable-ref %results key #f))) had (stretch-keys state))))
+
+(define (wait)
+  "Pauses the task until every stretch of the route is worked out or has failed."
+  (%ensure!)
+  (%await (lambda () %state)))
 
 (define (retry!)
   "Works out again every stretch that failed."
@@ -182,35 +198,64 @@
       '()
       (map point-position (state-points %state))))
 
-(define (needs)
-  "Returns what has to be downloaded before the route's ways can be worked out, as brouter:needs does."
-  (%ensure!)
+(define (%union-needs needs more)
   (fold-left
     (lambda (needs need)
       (if (exists (lambda (n) (equal? (brouter:need-name n) (brouter:need-name need))) needs)
           needs
           (append needs (list need))))
+    needs more))
+
+(define (neighbour-needs)
+  "Returns a need for each map area beside the ways of the route that is not on disk: ways near its edge may be passed over without it."
+  (%ensure!)
+  (let ([table (make-hashtable string-hash string=?)])
+    (for-each (lambda (result)
+                (when (%done? result)
+                  (for-each (lambda (name) (hashtable-set! table name #t)) (vector-ref result 5))))
+      (%results-of %state))
+    (brouter:area-needs (list-sort string<? (vector->list (hashtable-keys table))))))
+
+(define (needs)
+  "Returns what there is to download for the route: what its ways cannot be worked out without, as brouter:needs does, and the map areas beside them."
+  (%ensure!)
+  (fold-left %union-needs
     (brouter:needs (%routed-positions))
-    (apply append
+    (cons (neighbour-needs)
       (map (lambda (result)
              (if (and result (not (%done? result)) (eq? (vector-ref result 1) 'missing)) (vector-ref result 2) '()))
         (%results-of %state)))))
 
-(define (neighbour-needs)
-  "Returns a need for each map area beside the route that is not on disk: ways near its edge may be passed over without it."
+;; Not in %working, so the old line shows until there is another.
+(define (%rework! key from to sport preferences)
+  (call-as-owner %self
+    (lambda ()
+      (spawn-task
+        (lambda (restore)
+          (let ([result (%work 'routed from to sport preferences)])
+            (when (%done? result)
+              (hashtable-set! %results key result)
+              (routes/store:write-stretch! key result)
+              (changed 'stretches))))))))
+
+(define (downloaded! needed)
+  "Works out again, after NEEDED was downloaded, what failed and the stretches of the route beside its map areas, each keeping its line until there is a new one."
   (%ensure!)
-  (let ([table (make-hashtable string-hash string=?)])
-    (for-each (lambda (key)
-                (let ([result (hashtable-ref %results key #f)])
-                  (when (%done? result)
-                    (for-each (lambda (name) (hashtable-set! table name #t)) (vector-ref result 5)))))
-      (stretch-keys %state))
-    (brouter:area-needs (list-sort string<? (vector->list (hashtable-keys table))))))
+  (let ([names (map brouter:need-name (filter (lambda (need) (eq? (brouter:need-kind need) 'area)) needed))])
+    (retry!)
+    (let loop ([keys (stretch-keys %state)] [i 0])
+      (unless (null? keys)
+        (let ([result (hashtable-ref %results (car keys) #f)])
+          (when (and (%done? result) (exists (lambda (name) (member name names)) (vector-ref result 5)))
+            (let-values ([(from to) (stretch-ends %state i)])
+              (%rework! (car keys) from to (state-sport %state) (state-preferences %state)))))
+        (loop (cdr keys) (+ i 1))))))
 
 (define (fetch! . needed)
-  "Downloads NEEDED, or what routes/model:needs returns, and works out what failed for want of it; call it once the user has agreed."
-  (brouter:fetch! (if (pair? needed) (car needed) (needs)))
-  (retry!))
+  "Downloads NEEDED, or what routes/model:needs returns, and works out what it was wanted for; call it once the user has agreed."
+  (let ([needed (if (pair? needed) (car needed) (needs))])
+    (brouter:fetch! needed)
+    (downloaded! needed)))
 
 ;;; Reading the route
 
@@ -229,7 +274,11 @@
         (unless route (assertion-violation who "not a saved route's id" id))
         (let ([state (with-state (car route) 'id id 'name (cdr (assq 'name (routes/store:summary id))))])
           (values state
-            (map (lambda (key) (cond [(assoc key (cdr route)) => cdr] [else #f])) (stretch-keys state)))))
+            (map (lambda (key)
+                   (cond [(assoc key (cdr route)) => cdr]
+                         ;; Else the page would say it is being worked out.
+                         [else (%failed 'unsaved #f #f #f "It had none when the route was saved")]))
+              (stretch-keys state)))))
       (values %state (%results-of %state))))
 
 (define (speed sport)
@@ -349,22 +398,27 @@
         [(< (length (state-points state)) 2) "New route"]
         [else (%default-name state results)]))
 
+(define (%need-alist need)
+  (list (cons 'kind (brouter:need-kind need)) (cons 'name (brouter:need-name need))
+        (cons 'title (brouter:need-title need)) (cons 'size (brouter:need-size need))
+        (cons 'server (brouter:need-server need))))
+
 (define (summary . id)
-  "Returns the route being planned, or the saved route ID, an association list of its title, name, sport, preferences, notes, saved id, points and figures, with what has to be downloaded."
+  "Returns the route being planned, or the saved route ID, an association list of its title, name, sport, preferences, notes, saved id, points and figures, with what there is to download, needs, and of that the map areas beside its ways, nearby."
   (let-values ([(state results) (%reading 'routes/model:summary (and (pair? id) (car id)))])
     (append
       (list (cons 'title (%title state results)) (cons 'name (state-name state)) (cons 'sport (state-sport state))
             (cons 'preferences (state-preferences state)) (cons 'notes (state-notes state))
             (cons 'id (state-id state)) (cons 'points (%points-of state results)))
       (%figures state results)
-      (list (cons 'needs
-              (if (and (pair? id) (car id))
-                  '()
-                  (map (lambda (need)
-                         (list (cons 'kind (brouter:need-kind need)) (cons 'name (brouter:need-name need))
-                               (cons 'title (brouter:need-title need)) (cons 'size (brouter:need-size need))
-                               (cons 'server (brouter:need-server need))))
-                    (needs))))))))
+      (let ([saved? (and (pair? id) (car id))])
+        (list (cons 'needs (if saved? '() (map %need-alist (needs))))
+              (cons 'nearby (if saved? '() (map %need-alist (neighbour-needs)))))))))
+
+(define (%same-line? a b)
+  (and (equal? (vector-ref a 1) (vector-ref b 1)) (equal? (vector-ref a 2) (vector-ref b 2))))
+
+(define (%shape state) (with-state state 'id #f 'name #f 'lineage #f))
 
 (define (draft-changed?)
   "Returns whether the route being planned has points and is not as saved."
@@ -372,7 +426,15 @@
   (and (pair? (state-points %state))
        (let ([route (and (state-id %state) (routes/store:load-route (state-id %state)))])
          (not (and route
-                   (equal? (with-state (car route) 'id #f 'name #f) (with-state %state 'id #f 'name #f)))))))
+                   (equal? (%shape (car route)) (%shape %state))
+                   ;; A rename leaves the name in the saved state as it was.
+                   (equal? (state-name %state) (cdr (assq 'name (routes/store:summary (state-id %state)))))
+                   ;; The same points can be drawn anew, as after a download beside the route.
+                   (for-all (lambda (key result)
+                              (or (not (%done? result))
+                                  (cond [(assoc key (cdr route)) => (lambda (kept) (%same-line? (cdr kept) result))]
+                                        [else #f])))
+                     (stretch-keys %state) (%results-of %state)))))))
 
 ;;; Gestures
 
@@ -586,41 +648,46 @@
              (format "~a of ~a" (cdr (assq (state-sport state) %sport-labels)) (activities/text:distance metres))))])))
 
 ;; Saving is no gesture: the draft, and every state undo can return to,
-;; learn the id it was saved under.
-(define (%saved-as! old id name)
-  (let ([rename (lambda (s) (if (equal? (state-id s) old) (with-state s 'id id) s))])
+;; learn the id it was saved under. WAS is the state as saved; a route that
+;; only shares its id, such as an unsaved one made since, keeps its own.
+(define (%saved-as! was id name)
+  (let* ([same? (lambda (s) (and (equal? (state-lineage s) (state-lineage was)) (equal? (state-id s) (state-id was))))]
+         [rename (lambda (s) (if (same? s) (with-state s 'id id) s))])
+    (when (same? %state)
+      (set! %state
+        (with-state %state 'id id
+          'name (if (equal? (state-name %state) (state-name was)) name (state-name %state)))))
     (set! %undo (map rename %undo))
     (set! %redo (map rename %redo))
-    (set! %state (with-state %state 'id id 'name name))
-    (routes/store:write-draft! %state)
+    (routes/store:write-draft! %state %undo)
     (changed 'route)))
 
-(define (%save! id name)
-  (wait)
-  (let ([name (or name (state-name %state) (%default-name %state (%results-of %state)))])
-    (let* ([figures (figures)]
-           [old (state-id %state)]
-           [kept (filter values
-                   (map (lambda (key)
-                          (let ([result (hashtable-ref %results key #f)])
-                            (and (%done? result) (cons key result))))
-                     (stretch-keys %state)))]
-           [saved (routes/store:save-route! id name (state-sport %state)
-                    (cdr (assq 'distance figures)) (cdr (assq 'climb figures))
-                    (with-state %state 'name name) kept)])
-      (%saved-as! old saved name)
-      saved)))
+;; STATE is what was asked to be saved: gestures made while its stretches are
+;; waited for stay in the draft.
+(define (%save! state id name)
+  (when (null? (state-points state))
+    (errorf 'routes/model:save! "there is nothing to save: the route has no points"))
+  (let* ([results (%settled state)]
+         [name (or name (state-name state) (%default-name state results))]
+         [figures (%figures state results)]
+         [kept (filter values
+                 (map (lambda (key result) (and (%done? result) (cons key result))) (stretch-keys state) results))]
+         [saved (routes/store:save-route! id name (state-sport state)
+                  (cdr (assq 'distance figures)) (cdr (assq 'climb figures))
+                  (with-state state 'name name) kept)])
+    (%saved-as! state saved name)
+    saved))
 
 (define (save!)
   "Saves the route over the one it was opened or saved as, or as a new one, and returns its id."
   (%ensure!)
-  (%save! (state-id %state) #f))
+  (%save! %state (state-id %state) #f))
 
 (define (save-as! name)
   "Saves the route as a new one named NAME, and returns its id."
   (%ensure!)
   (unless (string? name) (assertion-violation 'routes/model:save-as! "not a string" name))
-  (%save! #f name))
+  (%save! %state #f name))
 
 (define (saved)
   "Returns the saved routes, newest first, each an association list of id, name, sport, distance, climb, created and changed."
@@ -662,15 +729,23 @@
             (lambda ()
               (spawn-task
                 (lambda (restore)
-                  (for-each (lambda (entry)
-                              (let ([result (cdr entry)])
-                                (vector-set! result 3 (routes/terrain:heights (vector-ref result 1) (vector-ref result 2)))))
-                    missing)
-                  (routes/store:write-heights! id
-                    (cdr (assq 'climb (%figures state (map (lambda (key) (cond [(assoc key kept) => cdr] [else #f]))
-                                                        (stretch-keys state)))))
-                    kept)
-                  (changed 'stretches))))))))))
+                  (let* ([heights (map (lambda (entry)
+                                         (routes/terrain:heights (vector-ref (cdr entry) 1) (vector-ref (cdr entry) 2)))
+                                    missing)]
+                         ;; He may have saved over the route while the tiles were fetched.
+                         [route (routes/store:load-route id)])
+                    (when route
+                      (let ([state (car route)] [kept (cdr route)])
+                        (for-each (lambda (entry height)
+                                    (cond [(assoc (car entry) kept)
+                                           => (lambda (now)
+                                                (when (%same-line? (cdr now) (cdr entry)) (vector-set! (cdr now) 3 height)))]))
+                          missing heights)
+                        (routes/store:write-heights! id
+                          (cdr (assq 'climb (%figures state (map (lambda (key) (cond [(assoc key kept) => cdr] [else #f]))
+                                                              (stretch-keys state)))))
+                          kept)
+                        (changed 'stretches)))))))))))))
 
 (define (heighten! . id)
   "Fills in the heights that straight stretches of the route, or of the saved route ID, were made without; call it when the route is opened."
@@ -686,7 +761,7 @@
   (unless (string? name) (assertion-violation 'routes/model:rename! "not a string" name))
   (routes/store:rename-route! id name)
   (when (equal? (state-id %state) id)
-    (%saved-as! id id name)))
+    (%saved-as! %state id name)))
 
 (define (copy! id . name)
   "Copies the saved route ID as NAME and returns the copy's id."
@@ -883,24 +958,29 @@
                         (cons p out))))
                 (loop (cdr results) out)))))))
 
+(define (%gpx state results)
+  (and (for-all %done? results)
+       (gpx-text (%title state results) (state-notes state)
+         (symbol->string (state-sport state)) (%line results)
+         (filter values
+           (map (lambda (p)
+                  (and (or (point-name p) (point-note p))
+                       (let ([at (point-position p)]) (vector (car at) (cdr at) (point-name p) (point-note p)))))
+             (state-points state)))
+         (gpx-as))))
+
 (define (gpx . id)
   "Returns the route, or the saved route ID, as GPX text: its line with heights, as a track or, by routes/model:gpx-as, a route, and its named points; #f while a stretch has no way."
   (let-values ([(state results) (%reading 'routes/model:gpx (and (pair? id) (car id)))])
-    (and (for-all %done? results)
-         (gpx-text (%title state results) (state-notes state)
-           (symbol->string (state-sport state)) (%line results)
-           (filter values
-             (map (lambda (p)
-                    (and (or (point-name p) (point-note p))
-                         (let ([at (point-position p)]) (vector (car at) (cdr at) (point-name p) (point-note p)))))
-               (state-points state)))
-           (gpx-as)))))
+    (%gpx state results)))
 
 (define (export-gpx! path . id)
   "Writes the route, or the saved route ID, to PATH as GPX, as routes/model:gpx returns it."
   (%ensure!)
-  (unless (and (pair? id) (car id)) (wait))
-  (let ([text (apply gpx id)]
+  (let ([text (if (and (pair? id) (car id))
+                  (apply gpx id)
+                  ;; What was asked for, not what the draft is after the wait.
+                  (let ([state %state]) (%gpx state (%settled state))))]
         [temporary (string-append path ".new")])
     (unless text (errorf 'routes/model:export-gpx! "some stretches have no way, so the line is not whole"))
     (call-with-port (open-file-output-port temporary (file-options no-fail) (buffer-mode block) (make-transcoder (utf-8-codec)))

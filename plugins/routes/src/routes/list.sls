@@ -25,8 +25,6 @@
 ;; changed, since both read its whole line.
 (define %drawn (make-hashtable equal-hash equal?))
 
-;; Each entry is an alist of id, or draft, with name, sport, distance, climb,
-;; time, changed, sketch and draft?.
 (define %entries '())
 (define %shown '())
 
@@ -343,8 +341,6 @@
   (let ([b (buffer)]) (when b (%write! b))))
 
 (define (clear-marks!) "Unmarks every route." (set! %marked '()))
-
-(define (deleted-ids) "Returns the ids deleted here, the last first." %deleted)
 
 (define (note-deleted! ids)
   "Keeps IDS, deleted at once, to be taken back together."
