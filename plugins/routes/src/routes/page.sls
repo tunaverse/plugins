@@ -40,6 +40,7 @@
 (define %lines '())
 (define %picture #f)
 (define %changed-at #f)
+(define %unsaved? #t)
 (define %data #f)
 (define %data-source #f)
 (define %gpx #f)
@@ -157,7 +158,9 @@
           (:h1 (%get %summary 'title))
           (:p.routes-muted
             (cond [(and %viewing %changed-at) (string-append "Saved on " (%date-text %changed-at))]
-                  [else "Draft, kept as you go"]))
+                  [(not (%get %summary 'id)) "Draft, kept as you go"]
+                  [%unsaved? "Changed since you saved it"]
+                  [else "Saved"]))
           (:div.routes-acts ([data-viewing (and %viewing "true")])
             (if %viewing
                 (list (%button "routes-button" "change" "Change it  e" "Change it" (%key "e"))
@@ -579,7 +582,8 @@
          [profile (routes/model:profile id)]
          [gpx (routes/model:gpx id)]
          [changed-at (and id (let ([entry (find (lambda (e) (eqv? (%get e 'id) id)) (routes/model:saved))])
-                               (and entry (%get entry 'changed))))])
+                               (and entry (%get entry 'changed))))]
+         [unsaved? (and (not id) (routes/model:draft-changed?))])
     ;; Reading the route can pause, and what was read before a change does
     ;; not go with what was read after it.
     (when (and (buffer) (eqv? id %viewing) (not %stale?))
@@ -591,6 +595,7 @@
         (set! %summary summary)
         (set! %stretches stretches)
         (set! %changed-at changed-at)
+        (set! %unsaved? unsaved?)
         (set! %lines lines)
         (set! %picture (routes/screen:profile-picture line points))
         (when (and %selected (>= %selected (length points))) (set! %selected #f))

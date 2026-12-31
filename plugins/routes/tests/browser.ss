@@ -163,6 +163,7 @@
   (let ([saved (positions)])
     (test-browser:press! page "C-x C-s")
     (test-runner:wait-until (lambda () (= 1 (length (routes/model:saved)))))
+    (wait "document.querySelector('.routes-head p')?.textContent == 'Saved'")
     (routes/model:clear!)
     (test-browser:press! page "M-x")
     (test-browser:type! page "routes:show")
