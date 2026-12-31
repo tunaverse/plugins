@@ -209,7 +209,10 @@
                 [y (lambda (h) (- 100 (* 100 (/ (- (or h lo) lo) (- hi lo)))))]
                 [point (lambda (i) (cons (%x line (vector-ref kept i)) (y (vector-ref heights i))))]
                 [run-of (lambda (i) (%sample line (vector-ref kept i) 'run))]
-                [kind-of (lambda (i) (vector-ref (line-kinds line) (vector-ref kept i)))])
+                ;; A sample's kind is that of the segment ending at it.
+                [kind-of (lambda (i)
+                           (let ([after (if (and (< (+ i 1) count) (= (run-of (+ i 1)) (run-of i))) (+ i 1) i)])
+                             (vector-ref (line-kinds line) (vector-ref kept after))))])
            (let loop ([i 0] [areas '()] [ridge '()])
              (if (< i count)
                  (let* ([end (let find ([j i])

@@ -578,8 +578,11 @@
       [(and first last (not (string=? first last))) (string-append first " to " last)]
       [(or first last (exists point-name points))
        => (lambda (name) (format "~a by ~a" (cdr (assq (state-sport state) %sport-labels)) name))]
-      [else (format "~a of ~a" (cdr (assq (state-sport state) %sport-labels))
-              (activities/text:distance (fold-left (lambda (sum r) (+ sum (%length-of r))) 0.0 results)))])))
+      [else
+       (let ([metres (fold-left (lambda (sum r) (+ sum (%length-of r))) 0.0 results)])
+         (if (zero? metres)
+             "New route"
+             (format "~a of ~a" (cdr (assq (state-sport state) %sport-labels)) (activities/text:distance metres))))])))
 
 ;; Saving is no gesture: the draft, and every state undo can return to,
 ;; learn the id it was saved under.
