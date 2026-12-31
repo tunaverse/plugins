@@ -34,7 +34,7 @@ A point without a key and without room for its label is a dot. An element of the
 | `map:line-pressed` | map, from, to, place, modifiers |
 | `map:point-dragged` | map, key, place |
 | `map:line-dragged` | map, from, to, place |
-| `map:located` | map, place, accuracy in metres |
+| `map:located` | map, place, accuracy in metres; `#f` and `#f` when the place could not be had |
 | `map:switched` | map, after a button or key changed its ground, terrain or layers |
 
 A dragged point goes back to where the map has it unless the hook's plugin sets the points and lines again.

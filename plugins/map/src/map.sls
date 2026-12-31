@@ -67,7 +67,7 @@
   "Called with a map, the from and to of a stretch and the (longitude . latitude) a new point was pulled out of it to.")
 
 (hooks:define-hook located
-  "Called with a map, the (longitude . latitude) of the device and its accuracy in metres, after map:locate!.")
+  "Called with a map, the (longitude . latitude) of the device and its accuracy in metres, after map:locate!; with #f for both when the device's place could not be had.")
 
 (hooks:define-hook switched
   "Called with a map after its buttons changed its ground, its terrain or the layers it shows.")
@@ -680,7 +680,9 @@
   (let ([m (%item-map item)]
         [refused (%item-field item "error")])
     (if refused
-        (ask:message (format "No position of this device: ~a" (%location-refusal refused)))
+        (begin
+          (ask:message (format "No position of this device: ~a" (%location-refusal refused)))
+          (when m (located m #f #f)))
         (let ([place (%item-place item)]
               [accuracy (%item-field item "accuracy")])
           (unless (and place (real? accuracy))

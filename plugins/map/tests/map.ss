@@ -252,7 +252,7 @@
     (hearing (lambda () (post! "map-located" '("place" . #(10.5 50.5)) '("accuracy" . 20)))))
   (check-equal? '#(10.5 50.5) (json-of (car (hosts)) "here"))
   (check-equal? '#(10.5 50.5) (field (camera) "center"))
-  (check-equal? '() (hearing (lambda () (post! "map-located" '("error" . "denied")))))
+  (check-equal? '((located #f #f)) (hearing (lambda () (post! "map-located" '("error" . "denied")))))
   (check-equal? "No position of this device: the browser refused it" (car said))
   (check-raises error? (map:locate! m)))
 
