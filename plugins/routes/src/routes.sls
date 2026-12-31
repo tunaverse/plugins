@@ -357,13 +357,17 @@
   (routes/model:save!)
   (ask:message "Saved"))
 
-(commands:define-command (save-as [name (ask:line "Save as: ")])
+(define (%read-name question)
+  (let ([title (%get (routes/model:summary) 'title)])
+    (ask:line (format "~a (default ~a): " question title) title)))
+
+(commands:define-command (save-as [name (%read-name "Save as")])
   "Saves the route as a new one."
   (%planning 'routes:save-as)
   (routes/model:save-as! name)
   (ask:message (format "Saved ~a" name)))
 
-(commands:define-command (rename [name (ask:line "Name the route: ")])
+(commands:define-command (rename [name (%read-name "Name the route")])
   "Names the route."
   (%planning 'routes:rename)
   (routes/model:set-name! name))
