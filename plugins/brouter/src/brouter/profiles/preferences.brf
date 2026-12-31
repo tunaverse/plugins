@@ -1,0 +1,51 @@
+
+# What Tuna adds to every profile, at the end of its way context. The
+# variables whose names start with tuna_ are set in the profile's global
+# context when the profile is written for one set of preferences. What is
+# avoided costs much, short of the 10000 that forbids, so that a way is
+# still found where there is no other.
+
+assign tuna_paved_surface surface=asphalt|concrete|paved|paving_stones|sett|cobblestone|metal
+assign tuna_loose_surface surface=unpaved|compacted|fine_gravel|gravel|pebblestone|ground|dirt|earth|grass|sand|mud|clay|laterite|rock|stone|wood
+
+# A way with no surface tag counts as what its kind of way usually is.
+assign tuna_likely_paved
+    if tuna_paved_surface then true
+    else if tuna_loose_surface then false
+    else if highway=trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link then true
+    else if highway=unclassified|residential|living_street|service|cycleway|pedestrian then true
+    else tracktype=grade1
+
+assign tuna_main_penalty
+    if not tuna_avoid_main then 0
+    else if highway=trunk|trunk_link|primary|primary_link|secondary|secondary_link then 5
+    else if highway=tertiary|tertiary_link then 1
+    else 0
+
+assign tuna_surface_penalty
+    if route=ferry then 0
+    else if and tuna_paved not tuna_likely_paved then 10
+    else if and tuna_unpaved tuna_likely_paved then 2
+    else 0
+
+assign tuna_cycle_route
+    or route_bicycle_icn=yes or route_bicycle_ncn=yes or route_bicycle_rcn=yes route_bicycle_lcn=yes
+
+assign tuna_signed_penalty
+    if or tuna_cycle_route route=ferry then 0 else tuna_signed_cost
+
+assign tuna_refused_penalty
+    add if and tuna_avoid_steps highway=steps then 300 else 0
+    if and tuna_avoid_ferries route=ferry then 100 else 0
+
+assign tuna_penalty add tuna_main_penalty add tuna_surface_penalty add tuna_signed_penalty tuna_refused_penalty
+
+assign costfactor
+    if greater costfactor 9999 then costfactor
+    else if tuna_shortest then add 1 tuna_penalty
+    else add costfactor tuna_penalty
+
+assign turncost if tuna_shortest then 0 else turncost
+assign initialcost
+    if tuna_shortest then ( if route=ferry then 10000 else 0 )
+    else initialcost

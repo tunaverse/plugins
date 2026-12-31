@@ -1,0 +1,13 @@
+
+# For a profile that prices climbing and falling ways by factors of their
+# own, which would otherwise pass over what preferences.brf adds.
+
+assign uphillcostfactor
+    if greater uphillcostfactor 9999 then uphillcostfactor
+    else if tuna_shortest then costfactor
+    else add uphillcostfactor tuna_penalty
+
+assign downhillcostfactor
+    if greater downhillcostfactor 9999 then downhillcostfactor
+    else if tuna_shortest then costfactor
+    else add downhillcostfactor tuna_penalty

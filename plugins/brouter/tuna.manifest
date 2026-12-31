@@ -1,0 +1,27 @@
+;; (libcurl layout) does not exist until the build generates it in
+;; build/gen, so that folder is a root beside src.
+(library chez-libcurl
+  (git "https://github.com/jaybonthius/chez-libcurl.git")
+  (commit "6d4c59722df30e6e5e1c26bb954857ed6dd8a38a")
+  (library-directories ("src" . "build/obj/src") ("build/gen" . "build/obj/gen"))
+  (build "make" "-s" "curl"))
+(library chez-json
+  (git "https://github.com/jaybonthius/chez-json.git")
+  (commit "64e81386f3ad2e7495c74c803278334550d904de")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+(library chez-net
+  (git "https://github.com/jaybonthius/chez-net.git")
+  (commit "c72ab5df0f71de8a6f8c0be08e9fcfe96ac7cb81")
+  (library-directories ("src" . "build/obj/src"))
+  (build "make" "-s" "layout" "LAYOUT=src/net/build/net/layout.ss"))
+(library chez-host
+  (git "https://github.com/jaybonthius/chez-host.git")
+  (commit "ead147b259339a2652c8be69e8106c33d3f6b0e9")
+  (library-directories ("src" . "build/obj/src"))
+  (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))
+(library chez-digest
+  (git "https://github.com/jaybonthius/chez-digest.git")
+  (commit "dc98451cd22fc2fb494e13a976736bc984f28a11")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
