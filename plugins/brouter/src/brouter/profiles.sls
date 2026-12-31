@@ -72,7 +72,10 @@
         ("tuna_avoid_steps" . ,(flag (avoid? 'steps)))
         ("tuna_avoid_ferries" . ,(flag (avoid? 'ferries)))
         ("tuna_shortest" . ,(flag shortest?))
-        ("tuna_signed_cost" . ,(if (and (value 'signed) (not (%on-foot? sport))) 0.7 0)))
+        ("tuna_signed_cost" . ,(if (and (value 'signed) (not (%on-foot? sport))) 0.7 0))
+        ;; Without it a way cuts through somebody's driveway where that is
+        ;; a few metres shorter.
+        ("tuna_driveway_cost" . ,(if (eq? sport 'hiking) 0 2)))
       (if (%on-foot? sport)
           `(("SAC_scale_limit" . ,(value 'trail))
             ,@(if (value 'signed) '(("hiking_routes_preference" . 1.0)) '()))

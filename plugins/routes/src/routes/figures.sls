@@ -4,7 +4,7 @@
   (import (chezscheme) (routes geometry) (only (activities figures) derive-recordings derived-figures))
 
   (define default-speeds
-    '((hiking . 5.0) (running . 10.0) (cycling . 18.0) (road . 25.0) (gravel . 20.0) (mtb . 14.0) (hand . 5.0)))
+    '((hiking . 5.0) (running . 10.0) (cycling . 20.0) (road . 28.0) (gravel . 24.0) (mtb . 16.0) (hand . 5.0)))
 
   (define slope-bands '("Under 3%" "3 to 6%" "6 to 10%" "10 to 15%" "15 to 25%" "Over 25%" "Unknown"))
 
