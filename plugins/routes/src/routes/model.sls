@@ -732,7 +732,12 @@
   "Returns the places TEXT names, each an association list of name, detail, kind and position: the coordinates it writes, or else saved places holding it and what the search service finds, asked only here."
   (unless (string? text) (assertion-violation 'routes/model:search "not a string" text))
   (cond
-    [(parse-coordinates text) => (lambda (at) (list (%found text "" "coordinates" at)))]
+    [(parse-coordinates text)
+     => (lambda (at)
+          ;; Says what was understood, since the order and signs are easy to mistake.
+          (list (%found text (format "~,3f° ~a, ~,3f° ~a" (abs (cdr at)) (if (< (cdr at) 0) "S" "N")
+                                (abs (car at)) (if (< (car at) 0) "W" "E"))
+                  "coordinates" at)))]
     [else
      (append
        (map (lambda (p) (%found (car p) "" "saved" (cdr p)))

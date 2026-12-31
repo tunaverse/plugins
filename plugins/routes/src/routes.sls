@@ -223,7 +223,8 @@
 (define (%add-chosen! insert?)
   (let ([found (routes/page:chosen)])
     (unless found (error 'routes:find "Search first"))
-    (%add! "" (%get found 'position) (%get found 'name) insert?)))
+    ;; Coordinates name nothing, as routes/model:plan! has them.
+    (%add! "" (%get found 'position) (and (not (equal? (%get found 'kind) "coordinates")) (%get found 'name)) insert?)))
 
 (commands:define-command (find-confirm)
   "Searches for what the field holds, or adds the place chosen among those found at the end."

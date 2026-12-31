@@ -1169,7 +1169,8 @@ rocket("tuna-map", {
 
     const fit = (duration) => {
       const box = props.bounds;
-      if (!box.length) return void map.easeTo({ center: [0, 0], zoom: 0, duration: 0 }, notByHand);
+      // Once something has been shown, a map emptied of it stays where it is.
+      if (!box.length) return void (fitted || map.easeTo({ center: [0, 0], zoom: 0, duration: 0 }, notByHand));
       if (fitBox(box, duration)) fitted = true;
     };
 

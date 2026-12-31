@@ -1,6 +1,6 @@
 #!tuna
 (plugin (routes page))
-(import (routes model) (routes screen) (activities text) (buffers) (document) (views) (modes) (tables) (hooks) (options)
+(import (routes model) (routes screen) (routes coordinates) (activities text) (buffers) (document) (views) (modes) (tables) (hooks) (options)
         (saved) (web) (haml) (json) (icons) (map) (brouter))
 
 (tables:define-table keymap "Keys on the page of a route.")
@@ -93,7 +93,10 @@
 
 (define (found)
   "Returns the places the search found for the field's text, searching while it asks, or #f."
-  (and %found (string=? %found-text (field-text)) %found))
+  (cond [(and %found (string=? %found-text (field-text))) %found]
+        ;; Coordinates need no search, and are shown as they are typed.
+        [(parse-coordinates (field-text)) (routes/model:search (field-text))]
+        [else #f]))
 
 (define (chosen)
   "Returns the place chosen among those found, or #f."
@@ -568,7 +571,9 @@
          [gpx (routes/model:gpx id)]
          [changed-at (and id (let ([entry (find (lambda (e) (eqv? (%get e 'id) id)) (routes/model:saved))])
                                (and entry (%get entry 'changed))))])
-    (when (and (buffer) (eqv? id %viewing))
+    ;; Reading the route can pause, and what was read before a change does
+    ;; not go with what was read after it.
+    (when (and (buffer) (eqv? id %viewing) (not %stale?))
       (let* ([points (%get summary 'points)]
              [positions (map (lambda (p) (%get p 'position)) points)]
              [by (if (assq (chosen-colour) (routes/screen:colours-of (%get summary 'sport))) (chosen-colour) 'slope)]
