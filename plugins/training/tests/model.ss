@@ -297,6 +297,10 @@
       (check-near 176. (of long 'threshold))
       (after-change (lambda () (training/model:set-threshold! 'any 'highest-heart-rate 140 (date 3))))
       (check-near 140. (of run-with-heart 'threshold))
+      (after-change (lambda () (training/model:set-threshold! 'any 'heart-rate 120 (date 3))))
+      (let ([s (find (lambda (s) (eq? 'heart-rate (cdr (assq 'kind s)))) (training/model:suggestions))])
+        (check-near 140. (cdr (assq 'estimate s))))
+      (after-change (lambda () (training/model:remove-threshold! 'any 'heart-rate (date 3))))
       (after-change (lambda () (training/model:remove-threshold! 'any 'highest-heart-rate (date 3)))))))
 
 (test "what cannot be set is refused"
