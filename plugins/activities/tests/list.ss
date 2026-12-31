@@ -31,7 +31,7 @@
       '("activities-date" "activities-sport" "activities-distance" "activities-time" "activities-pace" "activities-climb" "activities-heart"))))
 
 (test "activities show newest first under their months, each with its figures"
-  (activities-test/shown:wait-for (lambda () (= 4 (length (names)))))
+  (activities-test/shown:wait-for (lambda () (and (= 4 (length (names))) (pair? (texts "activities-tag")))))
   (check-equal? '("Weights" "Long & <b>slow</b>" "The same run" "Morning run") (names))
   (check-equal? '("December 2023" "November 2023") (texts "ui-list-heading"))
   (check-equal? '("Thu 16" "Ride" "40.00 km" "2:00:00" "20.0 km/h" "" "") (row "Long & <b>slow</b>"))
