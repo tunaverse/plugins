@@ -216,7 +216,6 @@
 
 (define (%how workout)
   (cond
-    [(%get workout 'replaced-by) "second recording, not counted"]
     [(%get workout 'pending) "not worked out yet"]
     [(not (%get workout 'load)) #f]
     [else (let ([method (%get workout 'method)] [effort (%get workout 'effort)])
@@ -228,8 +227,7 @@
               (if (and effort (not (eq? method 'effort))) (format "; effort ~a" effort) "")))]))
 
 (define (%workout-row workout)
-  (let ([date (%get workout 'date)] [load (%get workout 'load)] [a (%get workout 'activity)]
-        [replaced? (and (%get workout 'replaced-by) #t)])
+  (let ([date (%get workout 'date)] [load (%get workout 'load)] [a (%get workout 'activity)])
     `(workout
        (key . (workout . ,(%get workout 'id)))
        (id . ,(%get workout 'id))
@@ -239,10 +237,9 @@
        (time . ,(hours (%get workout 'time)))
        (distance . ,(%distance (%get workout 'distance)))
        (climb . ,(%climb (%get workout 'climb)))
-       (load . ,(cond [replaced? ""] [load (format "~a" (%round load))] [else "–"]))
+       (load . ,(if load (format "~a" (%round load)) "–"))
        (how . ,(%how workout))
-       (effort . ,(%get workout 'effort))
-       (replaced . ,replaced?))))
+       (effort . ,(%get workout 'effort)))))
 
 (define (%week-rows week index open? today-date usual most)
   (let* ([start (%get week 'start)] [total (%get week 'total)]
@@ -379,7 +376,7 @@
              [used (training/model:methods-used)]
              [without (if empty?
                           '()
-                          (filter (lambda (w) (not (or (%get w 'load) (%get w 'replaced-by) (%get w 'pending))))
+                          (filter (lambda (w) (not (or (%get w 'load) (%get w 'pending))))
                             (training/model:workouts year-ago today-date)))]
              [week (and (pair? weeks) (car weeks))])
         (make-screen

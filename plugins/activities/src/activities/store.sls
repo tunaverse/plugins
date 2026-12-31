@@ -498,8 +498,19 @@
              (and row (vector-ref row 0))))
       ids)))
 
+(define (%id-set ids)
+  (let ([out (make-eqv-hashtable)])
+    (for-each (lambda (id) (hashtable-set! out id #t)) ids)
+    out))
+
 (define (%union ids others)
-  (fold-left (lambda (out id) (if (memv id out) out (cons id out))) ids others))
+  (let ([seen (%id-set ids)])
+    (fold-left
+      (lambda (out id)
+        (if (hashtable-contains? seen id)
+            out
+            (begin (hashtable-set! seen id #t) (cons id out))))
+      ids others)))
 
 ;; The activities whose signature differs between BEFORE and AFTER.
 (define (%differing before after)
@@ -518,7 +529,7 @@
            [ids (%component db known)])
       ;; An activity that a new recording takes in is found only now, and is
       ;; still as it was.
-      (%sign! db (remp (lambda (id) (memv id known)) ids) before)
+      (%sign! db (let ([known (%id-set known)]) (remp (lambda (id) (hashtable-contains? known id)) ids)) before)
       (%regroup! db ids)
       (%union (%union (%union '() touched-before) (%workouts-of db touched))
         (%differing before (%signatures db ids))))))
@@ -1273,10 +1284,12 @@
 (define (%of-original db hash)
   (let* ([found (%select db "where a.main = 1 and a.workout in
                                (select b.workout from activity b join entry f on f.id = b.id where f.original = ?)" hash)]
-         [ids (%entries-of-original db hash)]
-         [first (lambda (a) (let loop ([ids ids] [i 0])
-                              (if (or (null? ids) (assv (car ids) (%activity-members a))) i (loop (cdr ids) (+ i 1)))))])
-    (list-sort (lambda (a b) (< (first a) (first b))) found)))
+         [at (make-eqv-hashtable)])
+    (fold-left (lambda (i id) (hashtable-set! at id i) (+ i 1)) 0 (%entries-of-original db hash))
+    (let ([first (lambda (a)
+                   (fold-left (lambda (least member) (min least (hashtable-ref at (car member) least)))
+                     (hashtable-size at) (%activity-members a)))])
+      (map cdr (list-sort (lambda (a b) (< (car a) (car b))) (map (lambda (a) (cons (first a) a)) found))))))
 
 (define (%entries-of-original db hash)
   (%column db "select id from entry where original = ? order by place" hash))
@@ -1307,6 +1320,12 @@
       (%keep! bytes hash format)
       (%transaction db (lambda () (sqlite-execute db "update original set rules = 0 where hash = ?" hash))))))
 
+;; A database of shape 1 kept no times of what was deleted: they are read
+;; before an import that must stay away from it.
+(define (%time-deleted! db formats)
+  (for-each (lambda (hash) (read-again! db hash formats))
+    (%column db "select distinct original from entry where deleted = 1 and start is null")))
+
 ;; BYTES is the file's content, or an outcome that says why there is none.
 (define (%import db name bytes formats named?)
   (if (outcome? bytes)
@@ -1316,6 +1335,7 @@
               (when (and known named?) (%mend! db hash bytes))
               known)
             (let ([recordings (%attempt (lambda () (%recordings (cdr found) bytes)))])
+              (unless named? (%time-deleted! db formats))
               (if (outcome? recordings)
                   recordings
                   (%store! db name hash (car found) (cdr found) bytes recordings named?)))))))
