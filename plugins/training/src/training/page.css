@@ -106,7 +106,7 @@
   .training-page :is(.training-week, .training-workout) { background-color: transparent; }
   .training-page .training-open { background-color: var(--tuna-surface-subtle); }
   .training-now td { font-weight: var(--tuna-font-weight-semibold); }
-  .training-now .training-muted { font-weight: var(--tuna-font-weight-normal); }
+  .training-now .training-muted { font-weight: var(--tuna-font-weight-regular); }
   .training-page :is(.training-said, .training-sport-row) { border-block-start-color: transparent; }
   .training-said td { white-space: normal; }
   .training-said td, .training-said td:first-child { color: var(--tuna-text-muted); text-align: start; }
@@ -115,9 +115,9 @@
   .training-page .training-how { text-align: start; color: var(--tuna-text-muted); white-space: normal; }
   .training-page .training-bar { inline-size: 34%; }
   .training-bar > div { position: relative; display: flex; block-size: calc(0.75 * var(--training-rem)); }
-  .training-bar i { display: block; inline-size: var(--training-share); background-color: color-mix(in oklab, var(--activities-sport, var(--tuna-gray-10)) 62%, var(--tuna-surface)); }
+  .training-bar i { display: block; inline-size: var(--training-share, 0%); background-color: color-mix(in oklab, var(--activities-sport, var(--tuna-gray-10)) 62%, var(--tuna-surface)); }
   .training-bar i:last-of-type { border-start-end-radius: var(--tuna-radius-1); border-end-end-radius: var(--tuna-radius-1); }
-  .training-bar u { position: absolute; inset-block: -3px; inset-inline-start: var(--training-share); border-inline-start: 2px solid var(--tuna-text); }
+  .training-bar u { position: absolute; inset-block: -3px; inset-inline-start: var(--training-share, 0%); border-inline-start: 2px solid var(--tuna-text); }
   .training-sport { color: color-mix(in oklab, var(--activities-sport, var(--tuna-gray-10)) 82%, var(--tuna-text)); }
   .training-sport::before { content: ""; display: inline-block; inline-size: 0.5rem; block-size: 0.5rem; border-radius: var(--tuna-radius-1); background-color: var(--activities-sport, var(--tuna-gray-10)); margin-inline-end: var(--tuna-space-2); }
   .training-day { display: inline-block; inline-size: calc(3.9 * var(--training-rem)); color: var(--tuna-text-muted); }
