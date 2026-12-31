@@ -4,7 +4,6 @@
 
   (define (%digit? c) (char<=? #\0 c #\9))
 
-  ;; Numbers, as flonums, and the letters n s e w; #f for any other text.
   (define (%tokens text)
     (let ([n (string-length text)])
       (let loop ([i 0] [out '()])
@@ -27,7 +26,6 @@
                  (loop (+ i 1) out)]
                 [else #f]))))))
 
-  ;; Degrees from one, two or three numbers: degrees, minutes, seconds.
   (define (%degrees numbers)
     (and (<= 1 (length numbers) 3)
          (for-all (lambda (v) (and (>= v 0) (< v 60))) (cdr numbers))

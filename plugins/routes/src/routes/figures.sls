@@ -81,7 +81,6 @@
                             out))
                         (loop (cdr results) (+ stretch 1) run #f out)))))))))
 
-  ;; The height at D metres between the points FIRST and LAST, or #f.
   (define (%height-at distance heights first last d)
     (let search ([lo first] [hi last])
       (if (> (- hi lo) 1)
@@ -160,7 +159,6 @@
 
   (define (%column profile name) (cdr (assq name profile)))
 
-  ;; The segments of PROFILE, each the index of the point ending it.
   (define (%segments profile)
     (let ([run (%column profile 'run)])
       (filter (lambda (i) (= (vector-ref run i) (vector-ref run (- i 1))))

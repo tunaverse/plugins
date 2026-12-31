@@ -182,3 +182,14 @@
     (check (member name-at-b (map cons (names) (positions))))
     (check (routes:undo!))
     (check-equal? '() (positions))))
+
+(test "a waypoint beside an imported line is a named point where the file puts it, so that one up to 250 m from its way comes back"
+  (define path (string-append (getenv "TMPDIR") "/beside.gpx"))
+  (call-with-output-file path
+    (lambda (p)
+      (put-string p "<gpx version=\"1.1\" xmlns=\"http://www.topografix.com/GPX/1/1\"><wpt lat=\"40.022\" lon=\"-105.2825\"><name>Spring</name></wpt><trk><trkseg><trkpt lat=\"40.015\" lon=\"-105.28\"><ele>100</ele></trkpt><trkpt lat=\"40.022\" lon=\"-105.28\"><ele>100</ele></trkpt><trkpt lat=\"40.03\" lon=\"-105.28\"><ele>100</ele></trkpt></trkseg></trk></gpx>"))
+    'replace)
+  (routes:import-gpx! path)
+  (check (member (cons "Spring" '(-105.2825 . 40.022)) (map cons (names) (positions))))
+  (check-equal? '(given given) (kinds))
+  (routes:clear!))

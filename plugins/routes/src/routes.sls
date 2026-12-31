@@ -4,10 +4,8 @@
         (routes state) (routes figures) (routes geometry) (routes coordinates) (routes gpx)
         (routes store) (routes terrain) (routes search))
 
-;; The route being planned is the draft. Each gesture changes it in one step
-;; and is kept at once, and each stretch is worked out in a task of its own.
-;; The procedures are called in a task on the main thread; those that wait
-;; pause it.
+;; The procedures are called in a task on the main thread, where brouter's
+;; work; those that wait pause it.
 
 (define %self (current-owner))
 
@@ -642,14 +640,15 @@
       (let ([kept (simplify positions tolerance)])
         (if (> (length kept) 40) (try (* 2 tolerance)) kept)))))
 
-;; The waypoints within 100 m of the line, as pairs of the index of its
-;; nearest point not yet taken and the waypoint.
+;; The waypoints within 250 m of the line, as pairs of the index of its
+;; nearest point not yet taken and the waypoint. A point planned that far
+;; from any way is accepted, so an exported one must come back.
 (define (%on-line line waypoints)
   (let loop ([waypoints waypoints] [taken '()])
     (if (null? waypoints)
         (reverse taken)
         (let* ([w (car waypoints)] [at (cons (vector-ref w 0) (vector-ref w 1))])
-          (let find ([i 0] [best #f] [most 100.0])
+          (let find ([i 0] [best #f] [most 250.0])
             (if (< i (vector-length line))
                 (let ([d (brouter:distance at (cons (vector-ref (vector-ref line i) 0) (vector-ref (vector-ref line i) 1)))])
                   (if (and (< d most) (not (assv i taken)))
@@ -698,8 +697,9 @@
           (with-state state
             'points (map (lambda (i)
                            (let ([w (cond [(assv i named) => cdr] [else #f])])
-                             (point (position (flvector-ref longitude i) (flvector-ref latitude i))
-                               (and w (vector-ref w 2)) (and w (vector-ref w 3)))))
+                             (if w
+                                 (point (position (vector-ref w 0) (vector-ref w 1)) (vector-ref w 2) (vector-ref w 3))
+                                 (point (position (flvector-ref longitude i) (flvector-ref latitude i)) #f #f))))
                       indices)
             'legs (map (lambda (from to)
                          (%keep-line! (%slice longitude from to) (%slice latitude from to) (%slice height from to)
@@ -710,7 +710,7 @@
   (call-with-port (open-file-input-port path) (lambda (p) (let ([b (get-bytevector-all p)]) (if (eof-object? b) #vu8() b)))))
 
 (define (import-gpx! path)
-  "Makes the GPX file at PATH the route being planned, its line kept as it came with points found on it, and its waypoints that lie on the line naming them; one undo brings back the route before."
+  "Makes the GPX file at PATH the route being planned, its line kept as it came with points found on it, and its waypoints beside the line naming points where the file puts them; one undo brings back the route before."
   (%ensure!)
   (let ([data (read-gpx (%read-bytes path))])
     (%change! (%imported data))

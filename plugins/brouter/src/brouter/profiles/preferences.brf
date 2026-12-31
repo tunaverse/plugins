@@ -38,7 +38,7 @@ assign tuna_signed_penalty
     if or tuna_cycle_route route=ferry then 0 else tuna_signed_cost
 
 assign tuna_refused_penalty
-    add if and tuna_avoid_steps highway=steps then 500 else 0
+    add if and tuna_avoid_steps highway=steps then 3000 else 0
     if and tuna_avoid_ferries route=ferry then 3000 else 0
 
 assign tuna_penalty add tuna_main_penalty add tuna_surface_penalty add tuna_signed_penalty tuna_refused_penalty

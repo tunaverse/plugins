@@ -9,7 +9,6 @@
     (and (pair? v) (real? (car v)) (real? (cdr v))
          (<= -180 (car v) 180) (<= -90 (cdr v) 90)))
 
-  ;; The haversine of two (longitude . latitude) positions, in metres.
   (define (distance a b)
     (let* ([lat-a (* radians (inexact (cdr a)))]
            [lat-b (* radians (inexact (cdr b)))]

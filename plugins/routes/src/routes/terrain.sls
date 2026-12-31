@@ -31,7 +31,6 @@
   (let* ([p (fx- (fx+ a b) c)] [pa (fxabs (fx- p a))] [pb (fxabs (fx- p b))] [pc (fxabs (fx- p c))])
     (cond [(and (fx<= pa pb) (fx<= pa pc)) a] [(fx<= pb pc) b] [else c])))
 
-;; A tile as a flvector of heights in metres, row after row.
 (define (%decode png)
   (unless (and (> (bytevector-length png) 33) (= (%word png 0) #x89504E47))
     (errorf 'routes/terrain "a terrain tile is not a PNG"))

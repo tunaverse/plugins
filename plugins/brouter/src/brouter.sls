@@ -97,7 +97,6 @@
           (lambda () (call-off-main (lambda () (proc client))))
           (lambda () (http-client-close! client)))))))
 
-;; Returns the status, the headers' size and date, and the body.
 (define (%http client method url)
   (let ([response (http-request client method url %agent #f
                     (http-options [connect-timeout 10000] [timeout 150000]))])

@@ -1,6 +1,7 @@
 # Running, made from BRouter 1.7.11's hiking-mountain.brf (MIT, see LICENSE):
 # steps cost more, loose and rough ground costs more than it does a walker,
-# and signed hiking routes are not preferred unless asked for.
+# signed hiking routes are not preferred unless asked for, and a sidewalk or
+# crossing costs more, or a run goes down a street beside a path of its own.
 
 # Walking-Hiking-Mountain/Alpine Hiking profile TEMPLATE
 # 18/5/2016  v1.8.7   ! Fixed down/uphillcostfactors for shortest_way - to be really shortest
@@ -351,6 +352,7 @@ assign rawcostfactor # can be <1.0, is treated later
   )
 
 assign rawcostfactor2
+  add ( if footway=sidewalk|crossing then 0.4 else 0 )
 
   if equal hiking_routes_preference 0.0     then    rawcostfactor  # Not preferring hiking routes
   else if is_ldhr                 then    rawcostfactor  # is hiking route
