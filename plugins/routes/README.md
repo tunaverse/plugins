@@ -11,4 +11,4 @@ The model of a route planner: points and the stretches between them, along mappe
 (routes:export-gpx! "/tmp/els-angels.gpx")
 ```
 
-Routes are kept in Tuna's data folder. Place names are searched by [Photon](https://photon.komoot.io), and only when asked for. Heights of straight stretches come from [terrain tiles on AWS](https://registry.opendata.aws/terrain-tiles/). Both addresses are options.
+Routes are kept in Tuna's data folder, and ways are worked out on this computer. [Photon](https://photon.komoot.io) sees what you search for, and only when you search; the [terrain tiles on AWS](https://registry.opendata.aws/terrain-tiles/), which give straight stretches and imported lines their heights, see which areas those cross; [brouter.de](https://brouter.de) sees which map areas you download. Both addresses of the services are options.
