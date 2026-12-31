@@ -24,7 +24,7 @@
   .activities-garmin-muted { color: var(--tuna-text-muted); }
 
   .activities-garmin-state > .line { display: flex; gap: var(--tuna-space-2); align-items: baseline; }
-  .activities-garmin-icon { flex: none; align-self: center; line-height: 0; }
+  .activities-garmin-icon { flex: none; align-self: flex-start; display: flex; align-items: center; block-size: 1lh; }
 
   .activities-garmin-section {
     font-weight: var(--tuna-font-weight-semibold);

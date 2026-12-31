@@ -235,7 +235,7 @@
       "Tuna brings your workouts from Garmin Connect by itself: every one Garmin lists, then each new one as it arrives.")
     (%text "step-1" "activities-garmin-step"
       "1. Make a key on Garmin Connect's Personal API page, and choose to keep it for one year.")
-    (%text "open" "activities-garmin-open" (%anchor-datum "Open the key page  o"))
+    (%text "open" "activities-garmin-open" (%anchor-datum "Open the key page") " (o)")
     (%text "step-2" "activities-garmin-step" "2. Garmin shows the key once: copy it, and paste it here.")
     (%buttons "buttons" (%action "key" "Paste the key  k"))
     (if %trying? (%state 'loading "working" "state" "Trying the key…") "")))
@@ -246,7 +246,7 @@
       (list (%status-datum status) (%times-datum status))
       (cond
         [(get 'refused)
-         (list (%text "open" "activities-garmin-open" (%anchor-datum "Make a new key on Garmin Connect  o"))
+         (list (%text "open" "activities-garmin-open" (%anchor-datum "Make a new key on Garmin Connect") " (o)")
            (%buttons "buttons" (%action "key" "Paste the new key  k") (%action "forget" "Forget the key  D")))]
         [else
          (list (%buttons "buttons" (%action "check" "Check now  g")
