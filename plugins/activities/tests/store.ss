@@ -89,16 +89,8 @@
   (let ([o (import! (path "huge.lst.gz"))])
     (check-equal? '(unread "larger than 256 MB") (list (activities/store:outcome-status o) (activities/store:outcome-reason o)))))
 
-(test "activities sharing half the shorter overlap, and less does not"
-  (define (overlaps start length) (activities/store:outcome-overlaps (import! (write! (path (format "o~a.lst" start)) (list (recording start length))))))
-  (check-equal? '() (overlaps (day 10) 1000))
-  ;; 49% of the shorter, 100 s long
-  (check-equal? '() (names (overlaps (- (day 10) 51) 100)))
-  (check-equal? (list (format "o~a.lst" (day 10))) (names (overlaps (+ (day 10) 950) 100)))
-  (check-equal? (list (format "o~a.lst" (day 10))) (names (activities/store:overlapping (car (activities/store:activities (+ (day 10) 950) (+ (day 10) 951))))))
-  (check-equal? '() (names (overlaps (+ (day 10) 1001) 100))))
-
 (test "activities are listed newest first, those of a range of seconds"
+  (import! (write! (path "ten.lst") (list (recording (day 10) 1000))))
   (check-equal? (list (day 10)) (map activities/store:activity-start (activities/store:activities (day 10) (+ (day 10) 1))))
   (let ([starts (map activities/store:activity-start (activities/store:activities))])
     (check-equal? (list-sort > starts) starts)))

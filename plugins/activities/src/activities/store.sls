@@ -1,6 +1,6 @@
 #!tuna
 (plugin (activities store))
-(import (tables) (hooks) (plugins) (activities on-thread) (rename (activities figures) (no-times figures:no-times)) (sqlite) (digest) (only (host) host-sync-file!)
+(import (tables) (hooks) (plugins) (activities on-thread) (rename (activities figures) (no-times figures:no-times)) (activities matching) (sqlite) (digest) (only (host) host-sync-file!)
         (only (datetime) make-instant instant->zoned-date-time fixed-time-zone local-time-zone))
 
 (tables:define-table formats
@@ -78,21 +78,33 @@
     [else 'other]))
 
 (hooks:define-hook changed
-  "Called after a change to the activities with the ids of those added, deleted, renamed, given notes or read again.")
+  "Called after a change to the activities with the ids of every one added, gone or changed: by an import, a file read again, a rename, notes, a deletion, a join, a split, a choice of recording or of the order of sources.")
 
+(hooks:define-hook split
+  "Called after a recording is split off an activity, with the id of the activity and that of the one the recording makes, before activities/store:changed.")
+
+;; An activity is a workout: one recording, or several that are of it, judged
+;; by the main one. MEMBERS are its recordings' ids, hashes and places, the
+;; one the id is named after first.
 (define-record-type (%activity %make-activity activity?)
   (sealed #t)
   (fields (immutable id activity-id) (immutable sport activity-sport) (immutable start activity-start)
           (immutable zone activity-zone) (immutable name activity-name) (immutable notes activity-notes)
           (immutable device activity-device) (immutable file activity-file) (immutable format activity-format)
-          (immutable hash activity-hash) (immutable place activity-place) (immutable rules %activity-rules)
-          (immutable reader %activity-reader)
-          (immutable figures %activity-figures)))
+          (immutable hash activity-hash) (immutable place activity-place) (immutable figures %activity-figures)
+          (immutable members %activity-members) (immutable samples-key activity-samples-key)))
+
+(define-record-type (%recording %make-recording recording?)
+  (sealed #t)
+  (fields (immutable id recording-id) (immutable file recording-file) (immutable format recording-format)
+          (immutable hash recording-hash) (immutable place recording-place) (immutable device recording-device)
+          (immutable start recording-start) (immutable zone %recording-zone) (immutable figures %recording-figures) (immutable series recording-series)
+          (immutable main? recording-main?) (immutable lent recording-lent) (immutable given recording-given)))
 
 (define-record-type (%outcome %make-outcome outcome?)
   (sealed #t)
   (fields (immutable status outcome-status) (immutable activities outcome-activities)
-          (immutable overlaps outcome-overlaps) (immutable reason outcome-reason)))
+          (immutable recordings outcome-recordings) (immutable reason outcome-reason)))
 
 (define (%check-activity who a)
   (unless (activity? a) (assertion-violation who "not an activity" a)))
@@ -101,29 +113,49 @@
   (let ([minutes (+ (* 60 (string->number (substring zone 1 3))) (string->number (substring zone 4 6)))])
     (* 60 (if (char=? (string-ref zone 0) #\-) (- minutes) minutes))))
 
-(define (activity-local-start a)
-  (%check-activity 'activities/store:activity-local-start a)
-  (let ([ms (exact (round (* 1000 (activity-start a))))])
+(define (%local seconds zone)
+  (let ([ms (exact (round (* 1000 seconds)))])
     (instant->zoned-date-time
       (make-instant (div ms 1000) (* (mod ms 1000) 1000000))
-      (if (activity-zone a) (fixed-time-zone (%zone-seconds (activity-zone a))) (local-time-zone)))))
+      (if zone (fixed-time-zone (%zone-seconds zone)) (local-time-zone)))))
 
-(define (activity-versions a)
-  "Returns the versions of the rules and of the format's reader that read A, a pair; with its hash they tell its samples."
-  (%check-activity 'activities/store:activity-versions a)
-  (cons (%activity-rules a) (%activity-reader a)))
+(define (activity-local-start a)
+  (%check-activity 'activities/store:activity-local-start a)
+  (%local (activity-start a) (activity-zone a)))
+
+(define (recording-local-start r)
+  (%check-recording 'activities/store:recording-local-start r)
+  (%local (recording-start r) (%recording-zone r)))
+
+(define (activity-recording-ids a)
+  "Returns the ids of the recordings of A, the one A's id is named after first."
+  (%check-activity 'activities/store:activity-recording-ids a)
+  (map car (%activity-members a)))
+
+(define (activity-keys a)
+  "Returns the hash and the place of each recording of A, in pairs, the one A's id is named after first."
+  (%check-activity 'activities/store:activity-keys a)
+  (map cdr (%activity-members a)))
 
 (define (figure a name)
   (%check-activity 'activities/store:figure a)
   (unless (symbol? name) (assertion-violation 'activities/store:figure "not a symbol" name))
   (cond [(assq name (%activity-figures a)) => cdr] [else #f]))
 
+(define (%check-recording who r)
+  (unless (recording? r) (assertion-violation who "not a recording" r)))
+
+(define (recording-figure r name)
+  (%check-recording 'activities/store:recording-figure r)
+  (unless (symbol? name) (assertion-violation 'activities/store:recording-figure "not a symbol" name))
+  (cond [(assq name (%recording-figures r)) => cdr] [else #f]))
+
 (define (unread reason)
   (unless (string? reason) (assertion-violation 'activities/store:unread "not a string" reason))
   (%make-outcome 'unread '() '() reason))
 
-(define %kept-shape 1)
-(define %derived-shape 1)
+(define %kept-shape 2)
+(define %derived-shape 2)
 
 (define %kept-tables
   "create table original (
@@ -137,10 +169,45 @@
      unique (original, place)
    ) strict;")
 
+;; What keeping shape 2 adds to shape 1. WORKOUT is the one the user's join,
+;; split, choice or deletion put a recording in, else matching decides; START,
+;; LENGTH and SPORT are a deleted one's, so that what matches it stays away.
+;; A source's own title, description and figures cannot be read from a file
+;; again.
+(define %kept-additions
+  "alter table entry add column workout integer;
+   alter table entry add column chosen integer not null default 0;
+   alter table entry add column start integer;
+   alter table entry add column length integer;
+   alter table entry add column sport text;
+   create index entry_deleted on entry (start) where deleted = 1;
+   create table given (
+     entry integer primary key references entry, giver text not null, title text, description text, figures text not null
+   ) strict;
+   create table source (name text primary key, rank integer not null) strict, without rowid;")
+
+(define %derived-indexes
+  "create index activity_workout on activity (workout);
+   create index activity_others on activity (workout) where main = 0;
+   create index activity_length on activity (length);
+   create table borrowed_series (
+     activity integer not null references activity on delete cascade,
+     name text not null, donor integer not null, samples blob not null,
+     primary key (activity, name)
+   ) strict;
+   create table borrowed_figure (
+     activity integer not null references activity on delete cascade,
+     lap integer not null, name text not null, value real not null,
+     primary key (activity, lap, name)
+   ) strict, without rowid;")
+
+;; A row of activity is a recording: WORKOUT is the id of its activity, and
+;; MAIN marks the one that is judged by.
 (define %derived-tables
   "create table activity (
      id integer primary key references entry,
-     sport text not null, start integer not null, zone text, name text, device text
+     sport text not null, start integer not null, zone text, name text, device text,
+     length integer not null default 0, workout integer not null default 0, main integer not null default 1
    ) strict;
    create index activity_start on activity (start);
    create table figure (
@@ -154,7 +221,6 @@
      primary key (activity, name)
    ) strict;")
 
-(define %week-ms (* 7 24 60 60 1000))
 (define %most-bytes (* 256 1024 1024))
 
 (define %setup-mutex (make-mutex))
@@ -225,21 +291,51 @@
 ;; file beside it, and SQLite calls a full disk there an I/O error.
 (define %no-room-to-open 4874)
 
+(define (%upgrade-kept! db)
+  (sqlite-execute-script db %kept-additions)
+  ;; Read again, those deleted tell the times that keep their matches away.
+  (sqlite-execute db "update original set rules = 0 where hash in (select original from entry where deleted = 1)"))
+
+(define (%make-derived! db)
+  (sqlite-execute-script db %derived-tables)
+  (sqlite-execute-script db %derived-indexes))
+
+;; Shape 1 has what matching asks, so its workouts are made where they are,
+;; and none is missing until its file is read again.
+(define (%upgrade-derived! db)
+  (sqlite-execute-script db
+    "alter table activity add column length integer not null default 0;
+     alter table activity add column workout integer not null default 0;
+     alter table activity add column main integer not null default 1;
+     update activity set workout = id, length = coalesce(
+       (select cast(round(value * 1000) as integer) from figure
+          where activity = activity.id and lap = 0 and name = 'elapsed-time'), 0);")
+  (sqlite-execute-script db %derived-indexes)
+  (%regroup! db (%component db (%column db "select id from activity"))))
+
 (define (%make-tables! db)
   (sqlite-execute db "create table if not exists shape (kept integer not null, derived integer not null) strict")
   (let ([shape (sqlite-row db "select kept, derived from shape")])
     (cond
       [(not shape)
        (sqlite-execute-script db %kept-tables)
-       (sqlite-execute-script db %derived-tables)
+       (sqlite-execute-script db %kept-additions)
+       (%make-derived! db)
        (sqlite-execute db "insert into shape values (?, ?)" %kept-shape %derived-shape)]
       [(> (vector-ref shape 0) %kept-shape)
        (errorf 'activities "The activities were written by a newer version of the activities plugin")]
-      [(not (= (vector-ref shape 1) %derived-shape))
-       (sqlite-execute-script db "drop table if exists series; drop table if exists figure; drop table if exists activity;")
-       (sqlite-execute-script db %derived-tables)
-       (sqlite-execute db "update original set rules = 0")
-       (sqlite-execute db "update shape set derived = ?" %derived-shape)])))
+      [else
+       (when (= (vector-ref shape 0) 1) (%upgrade-kept! db))
+       (case (vector-ref shape 1)
+         [(2) (void)]
+         [(1) (%upgrade-derived! db)]
+         [else
+          (sqlite-execute-script db
+            "drop table if exists borrowed_series; drop table if exists borrowed_figure;
+             drop table if exists series; drop table if exists figure; drop table if exists activity;")
+          (%make-derived! db)
+          (sqlite-execute db "update original set rules = 0")])
+       (sqlite-execute db "update shape set kept = ?, derived = ?" %kept-shape %derived-shape)])))
 
 (define (%delete-old-temporaries!)
   (let ([a-day-ago (- (time-second (current-time 'time-utc)) 86400)])
@@ -284,84 +380,446 @@
 (define (%call thunk) (activities/on-thread:call (lambda () (call-with-connection thunk))))
 
 (define (%spawn-changed! ids)
-  (spawn-task (lambda (restore) (changed ids))))
+  (unless (null? ids) (spawn-task (lambda (restore) (changed ids)))))
 
-(define %columns
-  "select a.id, a.sport, a.start, a.zone, coalesce(e.name, a.name), e.notes, a.device, o.name, o.format, o.hash,
-          e.place, o.rules, o.reader
-     from activity a join entry e on e.id = a.id join original o on o.hash = e.original ")
+(define (%column db query . arguments)
+  (map (lambda (row) (vector-ref row 0)) (apply sqlite-rows db query arguments)))
 
 (define (%seconds ms)
   (if (= 0 (mod ms 1000)) (div ms 1000) (/ ms 1000.0)))
 
+(define (%marks ids)
+  (if (null? (cdr ids)) "?" (string-append "?," (%marks (cdr ids)))))
+
+;; ---- matching
+
+(define %candidate-columns
+  "select a.id, a.sport, a.start, a.length, e.original, e.place, o.format, a.device, e.workout, e.chosen, a.workout
+     from activity a join entry e on e.id = a.id join original o on o.hash = e.original ")
+
+(define (%row->candidate row)
+  (make-candidate (vector-ref row 0) (string->symbol (vector-ref row 1)) (vector-ref row 2) (vector-ref row 3)
+    (vector-ref row 4) (vector-ref row 5) (vector-ref row 6) (vector-ref row 7) (vector-ref row 8)
+    (eqv? 1 (vector-ref row 9)) '()))
+
+(define (%candidate db id)
+  (let ([row (sqlite-row db (string-append %candidate-columns "where a.id = ?") id)])
+    (and row (%row->candidate row))))
+
+;; The recordings that start early enough and end late enough to share time
+;; with START and LENGTH.
+(define (%near db start length)
+  (let ([most (vector-ref (sqlite-row db "select coalesce(max(length), 0) from activity where length <= ?" longest) 0)])
+    (map %row->candidate
+      (sqlite-rows db (string-append %candidate-columns "where a.start between ? and ? and a.start + a.length > ?")
+        (- start most) (+ start length) start))))
+
+;; The recordings that may be grouped otherwise when one of SEEDS changes:
+;; those that match it, share its activity or were put where it was, and so
+;; on from those.
+(define (%component db seeds)
+  (let ([seen (make-eqv-hashtable)])
+    (let loop ([queue seeds] [out '()])
+      (cond
+        [(null? queue) out]
+        [(hashtable-ref seen (car queue) #f) (loop (cdr queue) out)]
+        [else
+         (hashtable-set! seen (car queue) #t)
+         (let ([row (sqlite-row db (string-append %candidate-columns "where a.id = ?") (car queue))])
+           (if (not row)
+               (loop (cdr queue) out)
+               (let* ([c (%row->candidate row)]
+                      [fixed (candidate-fixed c)]
+                      [linked (append
+                                (map candidate-id
+                                  (filter (lambda (other) (matches? c other))
+                                    (%near db (candidate-start c) (candidate-length c))))
+                                (%column db "select id from activity where workout = ?" (vector-ref row 10))
+                                (if fixed
+                                    (%column db "select a.id from activity a join entry e on e.id = a.id where e.workout = ?" fixed)
+                                    '()))])
+                 (loop (append linked (cdr queue)) (cons (car queue) out)))))]))))
+
+(define (%source-ranks db)
+  (let ([ranks (make-hashtable string-hash string=?)])
+    (for-each (lambda (row) (hashtable-set! ranks (vector-ref row 0) (vector-ref row 1)))
+      (sqlite-rows db "select name, rank from source"))
+    (let ([last (hashtable-size ranks)])
+      (lambda (device) (or (and device (hashtable-ref ranks device #f)) last)))))
+
+(define (%with-series! db c)
+  (candidate-series-set! c (map string->symbol (%column db "select name from series where activity = ?" (candidate-id c))))
+  c)
+
+(define (%ordered db members)
+  (main-order (map (lambda (c) (%with-series! db c)) members) (%source-ranks db)))
+
+;; Puts the recordings IDS, which are all that may be grouped with each
+;; other, in their activities, and fills each activity's main recording.
+(define (%regroup! db ids)
+  (for-each
+    (lambda (members)
+      (let* ([n (number members)]
+             [order (if (null? (cdr members)) members (%ordered db members))]
+             [main (if (null? (cdr members)) (car members) (main-of order))])
+        (for-each
+          (lambda (c)
+            (let ([id (candidate-id c)])
+              (sqlite-execute db "update activity set workout = ?, main = ? where id = ?" n (if (eq? c main) 1 0) id)
+              (sqlite-execute db "delete from borrowed_series where activity = ?" id)
+              (sqlite-execute db "delete from borrowed_figure where activity = ?" id)))
+          members)
+        (unless (null? (cdr members))
+          (%borrow! db main (remq main order)))))
+    (group (filter values (map (lambda (id) (%candidate db id)) ids)))))
+
+;; What tells whether the activities of IDS are as they were.
+(define (%signatures db ids)
+  (let ([out (make-eqv-hashtable)])
+    (%sign! db ids out)
+    out))
+
+(define (%sign! db ids out)
+  (for-each
+    (lambda (id)
+      (let ([row (sqlite-row db "select workout from activity where id = ?" id)])
+        (when (and row (not (hashtable-contains? out (vector-ref row 0))))
+          (let ([n (vector-ref row 0)])
+            (hashtable-set! out n
+              (list (sqlite-rows db "select id, main from activity where workout = ? order by id" n)
+                    (sqlite-rows db "select b.name, b.donor from borrowed_series b join activity a on a.id = b.activity
+                                       where a.workout = ? order by b.name" n)))))))
+    ids))
+
+(define (%workouts-of db ids)
+  (filter values
+    (map (lambda (id)
+           (let ([row (sqlite-row db "select workout from activity where id = ?" id)])
+             (and row (vector-ref row 0))))
+      ids)))
+
+(define (%union ids others)
+  (fold-left (lambda (out id) (if (memv id out) out (cons id out))) ids others))
+
+;; The activities whose signature differs between BEFORE and AFTER.
+(define (%differing before after)
+  (filter (lambda (n) (not (equal? (hashtable-ref before n #f) (hashtable-ref after n #f))))
+    (%union (vector->list (hashtable-keys before)) (vector->list (hashtable-keys after)))))
+
+;; Calls MUTATE!, which changes the recordings of SEEDS or adds some and
+;; returns the ids of all it touched, groups again, and returns the ids of the
+;; activities that appeared, vanished or changed.
+(define (%regrouping db seeds mutate!)
+  (let* ([before-ids (%component db seeds)]
+         [before (%signatures db before-ids)]
+         [touched-before (%workouts-of db seeds)]
+         [touched (mutate!)])
+    (let* ([known (append before-ids touched)]
+           [ids (%component db known)])
+      ;; An activity that a new recording takes in is found only now, and is
+      ;; still as it was.
+      (%sign! db (remp (lambda (id) (memv id known)) ids) before)
+      (%regroup! db ids)
+      (%union (%union (%union '() touched-before) (%workouts-of db touched))
+        (%differing before (%signatures db ids))))))
+
+;; ---- what a main recording lacks
+
+;; The figures that are worked out from each series, and so follow it.
+(define %rests-on
+  '((heart-rate average-heart-rate) (cadence average-cadence) (power average-power weighted-power)
+    (altitude climb descent highest lowest) (distance distance average-speed moving-time)))
+
+;; Those a main recording has from its own times, which the borrowed distance
+;; tells better.
+(define %told-by-distance '(average-speed moving-time))
+
+(define (%series db id)
+  (map (lambda (row) (cons (string->symbol (vector-ref row 0)) (%decode (vector-ref row 1))))
+    (sqlite-rows db "select name, samples from series where activity = ? order by name" id)))
+
+;; A main recording with no samples takes its times from the first that has
+;; some, within its own time.
+(define (%borrowed-times main donor series)
+  (let* ([offset (inexact (/ (- (candidate-start donor) (candidate-start main)) 1000))]
+         [time (cdr (assq 'time series))]
+         [kept (filter (lambda (i) (<= 0 (fl+ (flvector-ref time i) offset) (/ (candidate-length main) 1000.0)))
+                 (iota (flvector-length time)))]
+         [pick (lambda (v shift)
+                 (let ([out (make-flvector (length kept))])
+                   (do ([rest kept (cdr rest)] [i 0 (fx+ i 1)]) ((null? rest) out)
+                     (flvector-set! out i (fl+ (flvector-ref v (car rest)) shift)))))])
+    (and (pair? kept)
+         (list (cons 'time (pick time offset)) (cons 'stretch (pick (cdr (assq 'stretch series)) 0.0))))))
+
+(define (%some-known? v)
+  (let loop ([i 0])
+    (and (fx< i (flvector-length v))
+         (or (not (flnan? (flvector-ref v i))) (loop (fx+ i 1))))))
+
+;; A distance counts from where the main recording's time begins.
+(define (%from-zero v)
+  (let loop ([i 0])
+    (if (fx= i (flvector-length v))
+        v
+        (let ([first (flvector-ref v i)])
+          (if (flnan? first)
+              (loop (fx+ i 1))
+              (let ([out (make-flvector (flvector-length v))])
+                (do ([k 0 (fx+ k 1)]) ((fx= k (flvector-length v)) out)
+                  (flvector-set! out k (fl- (flvector-ref v k) first)))))))))
+
+(define (%borrow! db main donors)
+  (let* ([own (%series db (candidate-id main))]
+         [theirs (filter (lambda (d) (pair? (cdr d))) (map (lambda (c) (cons c (%series db (candidate-id c)))) donors))]
+         [axis (cond
+                 [(assq 'time own) (filter (lambda (s) (memq (car s) '(time stretch))) own)]
+                 [(null? theirs) #f]
+                 [else (%borrowed-times main (car (car theirs)) (cdr (car theirs)))])]
+         [wanted (fold-left
+                   (lambda (names d)
+                     (fold-left (lambda (names s)
+                                  (if (or (memq (car s) '(time stretch)) (assq (car s) own) (memq (car s) names))
+                                      names
+                                      (cons (car s) names)))
+                       names (cdr d)))
+                   '() theirs)])
+    (when axis
+      (let* ([times (cdr (assq 'time axis))]
+             [borrowed
+              (filter values
+                (map (lambda (name)
+                       (let* ([d (find (lambda (d) (assq name (cdr d))) theirs)]
+                              [series (cdr d)]
+                              [values (line-up times (inexact (/ (- (candidate-start main) (candidate-start (car d))) 1000))
+                                        (cdr (assq 'time series)) (cdr (assq 'stretch series)) (cdr (assq name series))
+                                        (and (memq name '(latitude longitude distance altitude)) #t))])
+                         (and (%some-known? values)
+                              (list name (candidate-id (car d)) (if (eq? name 'distance) (%from-zero values) values)))))
+                  (reverse wanted)))])
+        (unless (null? borrowed)
+          (for-each
+            (lambda (b)
+              (sqlite-execute db "insert into borrowed_series values (?, ?, ?, ?)"
+                (candidate-id main) (symbol->string (car b)) (cadr b) (%encode (caddr b))))
+            (append
+              (if (assq 'time own)
+                  '()
+                  (map (lambda (s) (list (car s) (candidate-id (car (car theirs))) (cdr s))) axis))
+              borrowed))
+          (%borrowed-figures! db main
+            (append axis (remp (lambda (s) (memq (car s) '(time stretch))) own)
+              (map (lambda (b) (cons (car b) (caddr b))) borrowed))
+            (map car borrowed)))))))
+
+;; The figures that rest on the series NAMES, worked out by the rules from the
+;; SERIES as filled, for the whole and for each of the main recording's laps.
+(define (%borrowed-figures! db main series names)
+  (let* ([id (candidate-id main)]
+         [laps (let loop ([rows (sqlite-rows db "select lap, name, value from figure where activity = ? and lap > 0
+                                                   and name in ('start', 'elapsed-time', 'timer-time') order by lap desc" id)]
+                          [number #f] [lap '()] [later '()])
+                 (cond
+                   [(null? rows) (if number (cons lap later) later)]
+                   [else
+                    (let* ([row (car rows)] [pair (cons (string->symbol (vector-ref row 1)) (vector-ref row 2))])
+                      (if (eqv? (vector-ref row 0) number)
+                          (loop (cdr rows) number (cons pair lap) later)
+                          (loop (cdr rows) (vector-ref row 0) (list pair) (if number (cons lap later) later))))]))]
+         [derived (guard (c [(not (or (cancelled? c) (warning-only? c))) (report c) #f])
+                    (car (derive-recordings
+                           (list `((sport . ,(candidate-sport main)) (start . 0)
+                                   (series ,@(map (lambda (s) (cons (car s) (%vector (cdr s)))) series))
+                                   (laps ,@laps))))))]
+         [resting (apply append (map (lambda (name) (cond [(assq name %rests-on) => cdr] [else '()])) names))])
+    (when derived
+      (for-each
+        (lambda (lap figures)
+          (let ([own (map string->symbol (%column db "select name from figure where activity = ? and lap = ?" id lap))])
+            (for-each
+              (lambda (p)
+                (when (and (memq (car p) resting) (or (not (memq (car p) own)) (memq (car p) %told-by-distance)))
+                  (sqlite-execute db "insert into borrowed_figure values (?, ?, ?, ?)"
+                    id lap (symbol->string (car p)) (inexact (cdr p)))))
+              figures)))
+        (iota (+ 1 (length (derived-laps derived))))
+        (cons (derived-figures derived) (derived-laps derived))))))
+
+(define (%vector v)
+  (let ([out (make-vector (flvector-length v))])
+    (do ([i 0 (fx+ i 1)]) ((fx= i (flvector-length v)) out)
+      (vector-set! out i (flvector-ref v i)))))
+
+;; ---- reading activities
+
+(define %activity-columns
+  "select a.workout, a.sport, a.start, a.zone, a.name, a.device, o.name, o.format, o.hash, e.place, o.rules, o.reader,
+          a.id, e.name, e.notes, g.title
+     from activity a join entry e on e.id = a.id join original o on o.hash = e.original
+     left join given g on g.entry = a.id ")
+
+(define %other-columns
+  "select a.workout, a.id, e.name, e.notes, o.hash, e.place, a.name, g.title, a.main
+     from activity a join entry e on e.id = a.id join original o on o.hash = e.original
+     left join given g on g.entry = a.id ")
+
+;; Past this many a query for all that have several recordings costs less than
+;; one for each.
+(define %one-by-one 50)
+
+(define (%grouped rows key)
+  (let ([out (make-eqv-hashtable)])
+    (for-each (lambda (row) (hashtable-update! out (vector-ref row key) (lambda (more) (cons row more)) '()))
+      (reverse rows))
+    out))
+
+;; The recordings of each of WORKOUTS besides its main one.
+(define (%others db workouts)
+  (%grouped
+    (if (< (length workouts) %one-by-one)
+        (apply append
+          (map (lambda (n) (sqlite-rows db (string-append %other-columns "where a.main = 0 and a.workout = ? order by a.id") n))
+            workouts))
+        (sqlite-rows db (string-append %other-columns "where a.main = 0 order by a.id")))
+    0))
+
+(define (%donors db ids)
+  (let ([query "select b.activity, b.name, o.hash, e.place, o.rules, o.reader from borrowed_series b
+                  join entry e on e.id = b.donor join original o on o.hash = e.original "])
+    (%grouped
+      (if (< (length ids) %one-by-one)
+          (apply append
+            (map (lambda (id) (sqlite-rows db (string-append query "where b.activity = ? order by b.name") id)) ids))
+          (sqlite-rows db (string-append query "order by b.name")))
+      0)))
+
+;; What the user wrote on deleted recordings of an activity is still of it.
+(define (%deleted-texts db)
+  (%grouped
+    (sqlite-rows db "select workout, id, name, notes from entry
+                       where deleted = 1 and workout is not null and (name is not null or notes is not null) order by id")
+    0))
+
+(define (%first-given texts) (find values texts))
+
+;; The notes of each recording, one after another, so that joining loses none.
+(define (%joined-notes notes)
+  (let ([notes (filter values notes)])
+    (and (pair? notes)
+         (fold-left (lambda (all one) (string-append all "\n\n" one)) (car notes) (cdr notes)))))
+
+(define (%row->activity row others deleted donors figures)
+  (let* ([n (vector-ref row 0)] [id (vector-ref row 12)]
+         [main (vector id (vector-ref row 13) (vector-ref row 14) (vector-ref row 8) (vector-ref row 9))]
+         [members (cons main (map (lambda (o) (vector (vector-ref o 1) (vector-ref o 2) (vector-ref o 3) (vector-ref o 4) (vector-ref o 5)))
+                               others))]
+         ;; The recording the id is named after first, as its texts come.
+         [first? (lambda (m) (eqv? (vector-ref m 0) n))]
+         [texts (append (map (lambda (m) (vector (vector-ref m 0) (vector-ref m 1) (vector-ref m 2))) members)
+                  (map (lambda (d) (vector (vector-ref d 1) (vector-ref d 2) (vector-ref d 3))) deleted))]
+         [texts (let-values ([(own rest) (partition first? (list-sort (lambda (a b) (< (vector-ref a 0) (vector-ref b 0))) texts))])
+                  (append own rest))])
+    (let-values ([(own rest) (partition first? members)])
+      (%make-activity n (string->symbol (vector-ref row 1)) (%seconds (vector-ref row 2)) (vector-ref row 3)
+        (or (%first-given (map (lambda (t) (vector-ref t 1)) texts))
+            (%first-given (cons (vector-ref row 15) (map (lambda (o) (vector-ref o 7)) others)))
+            (%first-given (cons (vector-ref row 4) (map (lambda (o) (vector-ref o 6)) others))))
+        (%joined-notes (map (lambda (t) (vector-ref t 2)) texts))
+        (vector-ref row 5) (vector-ref row 6) (vector-ref row 7) (vector-ref row 8) (vector-ref row 9)
+        figures
+        (map (lambda (m) (cons (vector-ref m 0) (cons (vector-ref m 3) (vector-ref m 4))))
+          (append own (list-sort (lambda (a b) (< (vector-ref a 0) (vector-ref b 0))) rest)))
+        (format "~s" (list (vector-ref row 8) (vector-ref row 9) (vector-ref row 10) (vector-ref row 11)
+                       (map (lambda (d) (cdr (vector->list d))) donors)))))))
+
+;; WHERE chooses among the main recordings.
 (define (%select db where . arguments)
   (let ([figures (make-eqv-hashtable)])
-    (for-each
+    (define (read! table add)
+      (for-each add
+        (apply sqlite-rows db
+          (string-append "select activity, name, value from " table " where lap = 0 and activity in
+                            (select a.id from activity a join entry e on e.id = a.id " where ")")
+          arguments)))
+    (read! "figure"
       (lambda (row)
         (hashtable-update! figures (vector-ref row 0)
           (lambda (more) (cons (cons (string->symbol (vector-ref row 1)) (vector-ref row 2)) more))
-          '()))
-      (apply sqlite-rows db
-        (string-append "select activity, name, value from figure where lap = 0 and activity in
-                          (select a.id from activity a join entry e on e.id = a.id " where ")")
-        arguments))
-    (map (lambda (row)
-           (%make-activity (vector-ref row 0) (string->symbol (vector-ref row 1)) (%seconds (vector-ref row 2))
-             (vector-ref row 3) (vector-ref row 4) (vector-ref row 5) (vector-ref row 6) (vector-ref row 7)
-             (vector-ref row 8) (vector-ref row 9) (vector-ref row 10) (vector-ref row 11) (vector-ref row 12)
-             (hashtable-ref figures (vector-ref row 0) '())))
-      (apply sqlite-rows db (string-append %columns where " order by a.start desc, a.id desc") arguments))))
+          '())))
+    (read! "borrowed_figure"
+      (lambda (row)
+        (let ([name (string->symbol (vector-ref row 1))])
+          (hashtable-update! figures (vector-ref row 0)
+            (lambda (more) (cons (cons name (vector-ref row 2)) (remp (lambda (p) (eq? (car p) name)) more)))
+            '()))))
+    (let* ([rows (apply sqlite-rows db (string-append %activity-columns where " order by a.start desc, a.workout desc") arguments)]
+           [others (%others db (map (lambda (row) (vector-ref row 0)) rows))]
+           [donors (%donors db (map (lambda (row) (vector-ref row 12)) rows))]
+           [deleted (%deleted-texts db)])
+      (map (lambda (row)
+             (%row->activity row
+               (hashtable-ref others (vector-ref row 0) '())
+               (hashtable-ref deleted (vector-ref row 0) '())
+               (hashtable-ref donors (vector-ref row 12) '())
+               (hashtable-ref figures (vector-ref row 12) '())))
+        rows))))
 
 (define (%by-id db id)
-  (let ([found (%select db "where a.id = ?" id)])
+  (let ([found (%select db "where a.main = 1 and a.workout = ?" id)])
     (and (pair? found) (car found))))
-
-(define (%span-ms a)
-  (let ([start (exact (round (* 1000 (activity-start a))))] [elapsed (or (figure a 'elapsed-time) 0)])
-    (values start (exact (round (* 1000 elapsed))))))
-
-(define (overlap? a b)
-  "Returns whether A and B, of different files, share at least half of the shorter one's time."
-  (%check-activity 'activities/store:overlap? a)
-  (%check-activity 'activities/store:overlap? b)
-  (let-values ([(a-start a-long) (%span-ms a)] [(b-start b-long) (%span-ms b)])
-    (let ([shared (- (min (+ a-start a-long) (+ b-start b-long)) (max a-start b-start))])
-      (and (> shared 0) (>= (* 2 shared) (min a-long b-long)) (not (string=? (activity-hash a) (activity-hash b)))))))
-
-(define (%overlapping db a)
-  (let-values ([(start long) (%span-ms a)])
-    (filter (lambda (other) (overlap? a other))
-      (%select db "where e.original <> ? and a.start between ? and ?" (activity-hash a) (- start %week-ms) (+ start long)))))
 
 (define activities
   (case-lambda
-    [() (%call (lambda (db) (%select db "")))]
+    [() (%call (lambda (db) (%select db "where a.main = 1")))]
     [(from to)
      (unless (and (real? from) (real? to))
        (assertion-violation 'activities/store:activities "not two times in seconds" from to))
      (%call
        (lambda (db)
-         (%select db "where a.start >= ? and a.start < ?"
+         (%select db "where a.main = 1 and a.start >= ? and a.start < ?"
            (exact (ceiling (* 1000 from))) (exact (ceiling (* 1000 to))))))]))
 
 (define (activity id)
   (unless (fixnum? id) (assertion-violation 'activities/store:activity "not an id" id))
   (%call (lambda (db) (%by-id db id))))
 
+(define (nearest a count)
+  "Returns up to COUNT other activities, those that start nearest to A first."
+  (%check-activity 'activities/store:nearest a)
+  (unless (and (fixnum? count) (fx> count 0)) (assertion-violation 'activities/store:nearest "not a positive count" count))
+  (let* ([start (exact (round (* 1000 (activity-start a))))]
+         [found (%call
+                  (lambda (db)
+                    (%select db "where a.main = 1 and a.workout in
+                                   (select workout from activity where main = 1 and workout <> ? order by abs(start - ?), id limit ?)"
+                      (activity-id a) start count)))]
+         [apart (lambda (b) (abs (- (activity-start b) (activity-start a))))])
+    (list-sort (lambda (x y) (< (apart x) (apart y))) found)))
+
+(define (%main-id db a)
+  (let ([row (sqlite-row db "select id from activity where workout = ? and main = 1" (activity-id a))])
+    (and row (vector-ref row 0))))
+
+(define (%lap-rows rows)
+  (let loop ([rows rows] [number #f] [lap '()] [later '()])
+    (cond
+      [(null? rows) (if number (cons lap later) later)]
+      [else
+       (let* ([row (car rows)] [pair (cons (string->symbol (vector-ref row 1)) (vector-ref row 2))])
+         (if (eqv? (vector-ref row 0) number)
+             (loop (cdr rows) number (cons pair lap) later)
+             (loop (cdr rows) (vector-ref row 0) (list pair) (if number (cons lap later) later))))])))
+
 (define (laps a)
   (%check-activity 'activities/store:laps a)
   (%call
     (lambda (db)
-      (let loop ([rows (sqlite-rows db "select lap, name, value from figure where activity = ? and lap > 0
-                                          order by lap desc, name desc" (activity-id a))]
-                 [number #f] [lap '()] [later '()])
-        (cond
-          [(null? rows) (if number (cons lap later) later)]
-          [else
-           (let* ([row (car rows)] [pair (cons (string->symbol (vector-ref row 1)) (vector-ref row 2))])
-             (if (eqv? (vector-ref row 0) number)
-                 (loop (cdr rows) number (cons pair lap) later)
-                 (loop (cdr rows) (vector-ref row 0) (list pair) (if number (cons lap later) later))))])))))
+      (let ([id (%main-id db a)])
+        (%lap-rows
+          (sqlite-rows db "select lap, name, value from figure f where activity = ? and lap > 0 and not exists
+                             (select 1 from borrowed_figure b where b.activity = f.activity and b.lap = f.lap and b.name = f.name)
+                           union all select lap, name, value from borrowed_figure where activity = ? and lap > 0
+                           order by 1 desc, 2 desc" id id))))))
 
 ;; Only blobs the store wrote are uncompressed: bytevector-uncompress
 ;; believes the size in the header of whatever it is given.
@@ -379,16 +837,20 @@
     (parameterize ([compress-format 'gzip])
       (bytevector-compress bytes))))
 
+;; A borrowed series is one the main recording lacks, so the two never share a
+;; name.
 (define (%samples db a names)
-  (if (null? names)
-      (map (lambda (row) (cons (string->symbol (vector-ref row 0)) (%decode (vector-ref row 1))))
-        (sqlite-rows db "select name, samples from series where activity = ? order by name" (activity-id a)))
-      (filter values
-        (map (lambda (name)
-               (let ([row (sqlite-row db "select samples from series where activity = ? and name = ?"
-                            (activity-id a) (symbol->string name))])
-                 (and row (cons name (%decode (vector-ref row 0))))))
-          names))))
+  (let ([id (%main-id db a)]
+        [query (lambda (where) (string-append "select name, samples from series where activity = ?" where
+                                 " union all select name, samples from borrowed_series where activity = ?" where))]
+        [series (lambda (row) (cons (string->symbol (vector-ref row 0)) (%decode (vector-ref row 1))))])
+    (if (null? names)
+        (map series (sqlite-rows db (string-append (query "") " order by 1") id id))
+        (filter values
+          (map (lambda (name)
+                 (let ([row (sqlite-row db (query " and name = ?") id (symbol->string name) id (symbol->string name))])
+                   (and row (series row))))
+            names)))))
 
 (define (%check-names who names) (unless (for-all symbol? names) (assertion-violation who "not symbols" names)))
 
@@ -404,19 +866,69 @@
   (%check-names 'activities/store:map-samples names)
   (%call (lambda (db) (map (lambda (a) (proc a (%samples db a names))) activities))))
 
-(define (overlapping a)
-  (%check-activity 'activities/store:overlapping a)
-  (%call (lambda (db) (%overlapping db a))))
+(define (%given db id)
+  (let ([row (sqlite-row db "select giver, title, description, figures from given where entry = ?" id)])
+    (and row
+         `((giver . ,(vector-ref row 0)) (title . ,(vector-ref row 1)) (description . ,(vector-ref row 2))
+           (figures . ,(read (open-input-string (vector-ref row 3))))))))
+
+(define (recordings a)
+  "Returns the recordings of A, the main one first and then in the order in which one lends what the main one lacks."
+  (%check-activity 'activities/store:recordings a)
+  (%call
+    (lambda (db)
+      (let* ([candidates (map %row->candidate
+                           (sqlite-rows db (string-append %candidate-columns "where a.workout = ? order by a.id") (activity-id a)))]
+             [main (%main-id db a)]
+             [order (let-values ([(main others) (partition (lambda (c) (eqv? (candidate-id c) main)) (%ordered db candidates))])
+                      (append main others))])
+        (map (lambda (c)
+               (let ([row (sqlite-row db "select o.name, o.format, o.hash, e.place, a.device, a.start, a.zone
+                                            from activity a join entry e on e.id = a.id join original o on o.hash = e.original
+                                            where a.id = ?" (candidate-id c))])
+                 (%make-recording (candidate-id c) (vector-ref row 0) (vector-ref row 1) (vector-ref row 2) (vector-ref row 3)
+                   (vector-ref row 4) (%seconds (vector-ref row 5)) (vector-ref row 6)
+                   (map (lambda (row) (cons (string->symbol (vector-ref row 0)) (vector-ref row 1)))
+                     (sqlite-rows db "select name, value from figure where activity = ? and lap = 0" (candidate-id c)))
+                   (candidate-series c)
+                   (eqv? (candidate-id c) main)
+                   (map string->symbol
+                     (%column db "select name from borrowed_series where activity = ? and donor = ?
+                                    and name not in ('time', 'stretch') order by name" main (candidate-id c)))
+                   (%given db (candidate-id c)))))
+          order)))))
+
+;; ---- what the user decides
+
+;; The recordings whose texts are the activity N's, the one it is named after
+;; first.
+(define (%entries db n)
+  (let ([ids (list-sort < (%column db "select id from activity where workout = ?
+                                         union select id from entry where deleted = 1 and workout = ?" n n))])
+    (if (memv n ids) (cons n (remv n ids)) ids)))
+
+(define (%members db n)
+  (%column db "select id from activity where workout = ? order by id" n))
+
+(define (%write-change! a change)
+  (%spawn-changed!
+    (%call
+      (lambda (db)
+        (%transaction db (lambda () (change db (activity-id a))))))))
 
 (define (%set-text! who column a text)
   (%check-activity who a)
   (unless (or (not text) (string? text)) (assertion-violation who "neither a string nor #f" text))
-  (%call
-    (lambda (db)
-      (%transaction db
-        (lambda ()
-          (sqlite-execute db (string-append "update entry set " column " = ? where id = ?") text (activity-id a))))))
-  (%spawn-changed! (list (activity-id a))))
+  (%write-change! a
+    (lambda (db n)
+      (let ([ids (%entries db n)])
+        (cond
+          [(null? ids) '()]
+          [else
+           (sqlite-execute db (string-append "update entry set " column " = ? where id = ?") text (car ids))
+           (for-each (lambda (id) (sqlite-execute db (string-append "update entry set " column " = null where id = ?") id))
+             (cdr ids))
+           (list n)])))))
 
 (define (rename! a text) (%set-text! 'activities/store:rename! "name" a text))
 
@@ -424,13 +936,177 @@
 
 (define (delete! a)
   (%check-activity 'activities/store:delete! a)
+  (%write-change! a
+    (lambda (db n)
+      (let ([ids (%members db n)])
+        (%union (list n)
+          (%regrouping db ids
+            (lambda ()
+              (for-each
+                (lambda (id)
+                  (sqlite-execute db "update entry set deleted = 1, workout = ?, chosen = 0,
+                                        (start, length, sport) = (select start, length, sport from activity where id = ?)
+                                        where id = ?" n id id)
+                  (sqlite-execute db "delete from activity where id = ?" id))
+                ids)
+              '())))))))
+
+(define (join! a b)
+  "Puts the recordings of B in A, which keeps its id, for good: no import or reading takes them apart."
+  (%check-activity 'activities/store:join! a)
+  (%check-activity 'activities/store:join! b)
+  (when (eqv? (activity-id a) (activity-id b))
+    (assertion-violation 'activities/store:join! "one activity, not two" a b))
+  (%write-change! a
+    (lambda (db n)
+      (let ([ours (%members db n)] [theirs (%members db (activity-id b))])
+        (when (or (null? ours) (null? theirs)) (errorf 'activities "This activity is no longer here"))
+        (%union (list n (activity-id b))
+          (%regrouping db (append ours theirs)
+            (lambda ()
+              (let ([chosen? (exists (lambda (id) (eqv? 1 (vector-ref (sqlite-row db "select chosen from entry where id = ?" id) 0))) ours)])
+                (for-each
+                  (lambda (id)
+                    (sqlite-execute db "update entry set workout = ? where id = ?" n id)
+                    (when (and chosen? (memv id theirs))
+                      (sqlite-execute db "update entry set chosen = 0 where id = ?" id)))
+                  (append ours theirs)))
+              (sqlite-execute db "update entry set workout = ? where deleted = 1 and workout = ?" n (activity-id b))
+              (append ours theirs))))))))
+
+(define (%check-member db who n id)
+  (let ([ids (%members db n)])
+    (unless (memv id ids) (errorf 'activities "This recording is no longer of this activity"))
+    ids))
+
+;; An id that no recording will have and no activity has.
+(define (%new-number! db)
+  (sqlite-execute db "update sqlite_sequence set seq = seq + 1 where name = 'entry'")
+  (vector-ref (sqlite-row db "select seq from sqlite_sequence where name = 'entry'") 0))
+
+(define (%free-number db id n)
+  (if (or (eqv? id n)
+          (sqlite-row db "select 1 from entry where workout = ?1 and id <> ?1" id)
+          (sqlite-row db "select 1 from activity where workout = ?1 and id <> ?1" id))
+      (%new-number! db)
+      id))
+
+;; A text the recording split off holds goes with it only when the activity
+;; keeps one of its own.
+(define (%leave-text! db column id heir rest)
+  (let ([text (vector-ref (sqlite-row db (string-append "select " column " from entry where id = ?") id) 0)])
+    (when (and text
+               (not (exists (lambda (other) (vector-ref (sqlite-row db (string-append "select " column " from entry where id = ?") other) 0))
+                      rest)))
+      (sqlite-execute db (string-append "update entry set " column " = ? where id = ?") text heir)
+      (sqlite-execute db (string-append "update entry set " column " = null where id = ?") id))))
+
+;; Returns the new activity's id and the ids of those changed.
+(define (%split! db n id)
+  (let* ([members (%check-member db 'split! n id)]
+         [staying (remv id members)]
+         [rest (remv id (%entries db n))])
+    (when (null? staying) (errorf 'activities "This activity has one recording"))
+    (let* ([heir (if (memv n staying) n (car staying))]
+           [number (%free-number db id n)]
+           [changed (%regrouping db members
+                      (lambda ()
+                        (%leave-text! db "name" id heir rest)
+                        (%leave-text! db "notes" id heir rest)
+                        (for-each (lambda (other) (sqlite-execute db "update entry set workout = ? where id = ?" n other)) rest)
+                        (sqlite-execute db "update entry set workout = ?, chosen = 0 where id = ?" number id)
+                        members))])
+      (cons number (%union changed (list n number))))))
+
+(define (split! a id)
+  "Makes of the recording ID of A an activity of its own, for good, and returns its id. A keeps its id and what the user wrote."
+  (%check-activity 'activities/store:split! a)
+  (unless (fixnum? id) (assertion-violation 'activities/store:split! "not a recording's id" id))
+  (let* ([from (activity-id a)]
+         [done (%call (lambda (db) (%transaction db (lambda () (%split! db from id)))))]
+         [number (car done)])
+    (spawn-task
+      (lambda (restore)
+        (split from number)
+        (changed (cdr done))))
+    number))
+
+(define (choose-main! a id)
+  "Has A judged by its recording ID, for good."
+  (%check-activity 'activities/store:choose-main! a)
+  (unless (fixnum? id) (assertion-violation 'activities/store:choose-main! "not a recording's id" id))
+  (%write-change! a
+    (lambda (db n)
+      (let ([ids (%check-member db 'choose-main! n id)])
+        (%union (list n)
+          (%regrouping db ids
+            (lambda ()
+              (for-each (lambda (other) (sqlite-execute db "update entry set chosen = ? where id = ?" (if (eqv? other id) 1 0) other))
+                ids)
+              ids)))))))
+
+(define (source-order)
+  "Returns the sources the user ordered, the first preferred first."
+  (%call (lambda (db) (%column db "select name from source order by rank"))))
+
+(define (sources)
+  "Returns the sources of the recordings, those the user ordered first."
   (%call
     (lambda (db)
-      (%transaction db
-        (lambda ()
-          (sqlite-execute db "delete from activity where id = ?" (activity-id a))
-          (sqlite-execute db "update entry set deleted = 1 where id = ?" (activity-id a))))))
-  (%spawn-changed! (list (activity-id a))))
+      (let ([ordered (%column db "select name from source order by rank")])
+        (append ordered
+          (filter (lambda (name) (not (member name ordered)))
+            (%column db "select distinct device from activity where device is not null order by device")))))))
+
+;; The order changes which recording an activity is judged by, and nothing of
+;; which are its recordings.
+(define (%order-sources! order)
+  (%spawn-changed!
+    (%call
+      (lambda (db)
+        (%transaction db
+          (lambda ()
+            (let* ([ids (%column db "select id from activity where workout in (select workout from activity where main = 0)")]
+                   [before (%signatures db ids)])
+              (sqlite-execute db "delete from source")
+              (for-each (lambda (name rank) (sqlite-execute db "insert into source values (?, ?)" name rank))
+                order (iota (length order)))
+              (%regroup! db ids)
+              (%differing before (%signatures db ids)))))))))
+
+(define (prefer-source! name)
+  "Puts the source NAME before the others, so that its recording is preferred where the user chose none."
+  (unless (string? name) (assertion-violation 'activities/store:prefer-source! "not a string" name))
+  (%order-sources! (cons name (remove name (source-order)))))
+
+(define (clear-source-order!) (%order-sources! '()))
+
+(define (%check-text who text)
+  (unless (or (not text) (string? text)) (assertion-violation who "neither a string nor #f" text)))
+
+(define (set-given! id giver title description figures)
+  "Keeps what GIVER, the source of the recording ID, says of it, in place of what was given before: TITLE and DESCRIPTION, strings or #f, and FIGURES, an association list from a figure's name to its value as text. Kept apart from what the user wrote."
+  (unless (fixnum? id) (assertion-violation 'activities/store:set-given! "not a recording's id" id))
+  (unless (string? giver) (assertion-violation 'activities/store:set-given! "not a string" giver))
+  (%check-text 'activities/store:set-given! title)
+  (%check-text 'activities/store:set-given! description)
+  (unless (and (list? figures) (for-all (lambda (p) (and (pair? p) (string? (car p)) (string? (cdr p)))) figures))
+    (assertion-violation 'activities/store:set-given! "not an association list from strings to strings" figures))
+  (%spawn-changed!
+    (%call
+      (lambda (db)
+        (%transaction db
+          (lambda ()
+            (unless (sqlite-row db "select 1 from entry where id = ?" id)
+              (assertion-violation 'activities/store:set-given! "no recording of this id" id))
+            (let* ([new (vector giver title description (format "~s" figures))]
+                   [old (sqlite-row db "select giver, title, description, figures from given where entry = ?" id)])
+              (cond
+                [(equal? old new) '()]
+                [else
+                 (sqlite-execute db "insert or replace into given values (?, ?, ?, ?, ?)"
+                   id giver title description (vector-ref new 3))
+                 (%workouts-of db (list id))]))))))))
 
 (define (%message-text c)
   (let ([message (condition-message c)]
@@ -494,9 +1170,11 @@
 
 ;; The data reaches the disk before the name does, and the name before the
 ;; rows that need it, so no crash leaves a row without its file.
+(define (%temporary name)
+  (string-append (%originals) "/" name "." (number->string (get-process-id)) "." (number->string (get-thread-id)) ".new"))
+
 (define (%keep! bytes hash format)
-  (let ([temporary (string-append (%originals) "/" hash "." (number->string (get-process-id)) "."
-                     (number->string (get-thread-id)) ".new")])
+  (let ([temporary (%temporary hash)])
     (guard (c [(i/o-error? c)
                (delete-file temporary)
                (errorf 'activities "an original cannot be written: ~a" (%system-reason c))]
@@ -534,23 +1212,49 @@
   (unless (file-format? reader) (errorf #f "the format of this file is not a file-format"))
   (%with-blobs (derive-recordings (%read-quietly reader bytes))))
 
-(define (%write-recordings! db hash recordings)
+(define (%start-ms d) (exact (round (* 1000 (derived-start d)))))
+
+(define (%length-ms d) (exact (round (* 1000 (cdr (assq 'elapsed-time (derived-figures d)))))))
+
+;; Whether D, a new recording of the file HASH, is of a deleted activity and
+;; of none that is here.
+(define (%of-deleted? db hash d)
+  (let ([new (make-candidate 0 (derived-sport d) (%start-ms d) (%length-ms d) hash (derived-place d) "" #f #f #f '())])
+    (define (matched? c) (and (not (string=? (candidate-original c) hash)) (matches? new c)))
+    (and (not (exists matched? (%near db (candidate-start new) (candidate-length new))))
+         (exists matched?
+           (map (lambda (row)
+                  (make-candidate (vector-ref row 0) (string->symbol (vector-ref row 1)) (vector-ref row 2) (vector-ref row 3)
+                    (vector-ref row 4) 0 "" #f #f #f '()))
+             (sqlite-rows db "select id, sport, start, length, original from entry
+                                where deleted = 1 and start between ? and ? and sport is not null"
+               (- (candidate-start new) longest) (+ (candidate-start new) (candidate-length new))))))))
+
+;; Writes the activities of the file HASH and returns the ids of its
+;; recordings that are not deleted. Unless the user NAMED the file, a new
+;; recording of a deleted activity is deleted too.
+(define (%write-recordings! db hash recordings named?)
   (sqlite-execute db "delete from activity where id in (select id from entry where original = ?)" hash)
   (fold-left
     (lambda (ids recording)
       (let* ([d (car recording)]
              [entry (sqlite-row db "select id, deleted from entry where original = ? and place = ?" hash (derived-place d))]
+             [away? (if entry (eqv? (vector-ref entry 1) 1) (and (not named?) (%of-deleted? db hash d)))]
              [id (if entry
                      (vector-ref entry 0)
                      (begin
                        (sqlite-execute db "insert into entry (original, place) values (?, ?)" hash (derived-place d))
                        (sqlite-last-insert-rowid db)))])
         (cond
-          [(and entry (eqv? (vector-ref entry 1) 1)) ids]
+          [away?
+           (sqlite-execute db "update entry set deleted = 1, start = ?, length = ?, sport = ? where id = ?"
+             (%start-ms d) (%length-ms d) (symbol->string (derived-sport d)) id)
+           ids]
           [else
-           (sqlite-execute db "insert into activity (id, sport, start, zone, name, device) values (?, ?, ?, ?, ?, ?)"
-             id (symbol->string (derived-sport d)) (exact (round (* 1000 (derived-start d))))
-             (derived-zone d) (derived-name d) (derived-device d))
+           (sqlite-execute db "insert into activity (id, sport, start, zone, name, device, length, workout)
+                                 values (?, ?, ?, ?, ?, ?, ?, coalesce((select workout from entry where id = ?), ?))"
+             id (symbol->string (derived-sport d)) (%start-ms d) (derived-zone d) (derived-name d) (derived-device d)
+             (%length-ms d) id id)
            (let ([figure! (lambda (lap p)
                             (sqlite-execute db "insert into figure values (?, ?, ?, ?)"
                               id lap (symbol->string (car p)) (inexact (cdr p))))])
@@ -564,12 +1268,21 @@
            (cons id ids)])))
     '() recordings))
 
+;; The activities that hold recordings of the file HASH, in the order of those
+;; in the file.
 (define (%of-original db hash)
-  (%select db "where e.original = ?" hash))
+  (let* ([found (%select db "where a.main = 1 and a.workout in
+                               (select b.workout from activity b join entry f on f.id = b.id where f.original = ?)" hash)]
+         [ids (%entries-of-original db hash)]
+         [first (lambda (a) (let loop ([ids ids] [i 0])
+                              (if (or (null? ids) (assv (car ids) (%activity-members a))) i (loop (cdr ids) (+ i 1)))))])
+    (list-sort (lambda (a b) (< (first a) (first b))) found)))
+
+(define (%entries-of-original db hash)
+  (%column db "select id from entry where original = ? order by place" hash))
 
 (define (%ids-of-original db hash)
-  (map (lambda (row) (vector-ref row 0))
-    (sqlite-rows db "select a.id from activity a join entry e on e.id = a.id where e.original = ?" hash)))
+  (%column db "select a.id from activity a join entry e on e.id = a.id where e.original = ?" hash))
 
 ;; Naming a file is how the user brings back what was deleted of it.
 (define (%known db hash named?)
@@ -579,8 +1292,8 @@
          (let ([total (vector-ref row 0)] [deleted (vector-ref row 1)])
            (cond
              [(and named? (> deleted 0)) #f]
-             [(and (> total 0) (= deleted total)) (%make-outcome 'deleted '() '() #f)]
-             [else (%make-outcome 'known (%of-original db hash) '() #f)])))))
+             [(and (> total 0) (= deleted total)) (%make-outcome 'deleted '() (%entries-of-original db hash) #f)]
+             [else (%make-outcome 'known (%of-original db hash) (%entries-of-original db hash) #f)])))))
 
 (define (%kept-whole? hash format)
   (let ([path (%original hash format)])
@@ -594,61 +1307,91 @@
       (%keep! bytes hash format)
       (%transaction db (lambda () (sqlite-execute db "update original set rules = 0 where hash = ?" hash))))))
 
-(define (%import db path formats named?)
-  (let* ([found (and (file-exists? path) (file-regular? path) (assoc (extension path) formats))]
-         [bytes (cond
-                  [(not (file-exists? path)) (unread "no such file")]
-                  [(not (file-regular? path)) (unread "not a file")]
-                  [(not found) (unread "no format reads it")]
-                  [else (%attempt (lambda () (%read-bytes path)))])])
-    (if (outcome? bytes)
-        bytes
-        (let ([hash (%hash bytes)])
-          (or (let ([known (%known db hash named?)])
-                (when (and known named?) (%mend! db hash bytes))
-                known)
-              (let ([recordings (%attempt (lambda () (%recordings (cdr found) bytes)))])
-                (if (outcome? recordings)
-                    recordings
-                    (%store! db path hash (car found) (cdr found) bytes recordings named?))))))))
+;; BYTES is the file's content, or an outcome that says why there is none.
+(define (%import db name bytes formats named?)
+  (if (outcome? bytes)
+      bytes
+      (let ([found (assoc (extension name) formats)] [hash (%hash bytes)])
+        (or (let ([known (%known db hash named?)])
+              (when (and known named?) (%mend! db hash bytes))
+              known)
+            (let ([recordings (%attempt (lambda () (%recordings (cdr found) bytes)))])
+              (if (outcome? recordings)
+                  recordings
+                  (%store! db name hash (car found) (cdr found) bytes recordings named?)))))))
+
+(define (%file-bytes path formats)
+  (cond
+    [(not (file-exists? path)) (unread "no such file")]
+    [(not (file-regular? path)) (unread "not a file")]
+    [(not (assoc (extension path) formats)) (unread "no format reads it")]
+    [else (%attempt (lambda () (%read-bytes path)))]))
 
 (define (%store! db path hash format reader bytes recordings named?)
   (%keep! bytes hash format)
-  (let* ([before '()]
-         [written
+  (let* ([written '()]
+         [ids '()]
+         [known
           (%transaction db
             (lambda ()
               ;; Another writer may have imported it since.
               (or (%known db hash named?)
                   (begin
-                    (set! before (%ids-of-original db hash))
-                    (when named? (sqlite-execute db "update entry set deleted = 0 where original = ?" hash))
-                    (sqlite-execute db
-                      "insert into original (hash, format, name, imported, rules, reader) values (?, ?, ?, ?, ?, ?)
-                         on conflict (hash) do update
-                         set format = excluded.format, rules = excluded.rules, reader = excluded.reader, failure = null"
-                      hash format (path-last path) (* 1000 (time-second (current-time 'time-utc)))
-                      rules-version (%file-format-version reader))
-                    (%write-recordings! db hash recordings)))))])
-    (if (outcome? written)
-        written
-        (let* ([added (map (lambda (id) (%by-id db id)) (reverse written))]
-               [overlaps (apply append (map (lambda (a) (%overlapping db a)) added))])
-          (%spawn-changed! (%union before written))
-          (%make-outcome 'added added overlaps #f)))))
-
-(define (%union ids others)
-  (append ids (filter (lambda (id) (not (memv id ids))) others)))
+                    (set! ids
+                      (%regrouping db (%ids-of-original db hash)
+                        (lambda ()
+                          (when named? (sqlite-execute db "update entry set deleted = 0 where original = ?" hash))
+                          (sqlite-execute db
+                            "insert into original (hash, format, name, imported, rules, reader) values (?, ?, ?, ?, ?, ?)
+                               on conflict (hash) do update
+                               set format = excluded.format, rules = excluded.rules, reader = excluded.reader, failure = null"
+                            hash format (path-last path) (* 1000 (time-second (current-time 'time-utc)))
+                            rules-version (%file-format-version reader))
+                          (set! written (%write-recordings! db hash recordings named?))
+                          written)))
+                    #f))))])
+    (or known
+        (begin
+          (%spawn-changed! ids)
+          (%make-outcome (if (null? written) 'deleted 'added) (%of-original db hash) (%entries-of-original db hash) #f)))))
 
 (define (import-into! db path formats)
   "Imports the file at PATH on the connection DB, as for a walked folder: what was deleted stays deleted. FORMATS is the entries of activities/store:formats."
   (unless (string? path) (assertion-violation 'activities/store:import-into! "not a string" path))
-  (%import db path formats #f))
+  (%import db path (%file-bytes path formats) formats #f))
 
 (define (import-file! path)
   (unless (string? path) (assertion-violation 'activities/store:import-file! "not a string" path))
   (let ([entries (tables:entries formats)])
-    (%call (lambda (db) (%import db path entries #t)))))
+    (%call (lambda (db) (%import db path (%file-bytes path entries) entries #t)))))
+
+(define (%gzip? bytes)
+  (and (>= (bytevector-length bytes) 2) (= (bytevector-u8-ref bytes 0) #x1f) (= (bytevector-u8-ref bytes 1) #x8b)))
+
+;; Chez decompresses gzip from a file's port only.
+(define (%gunzipped bytes)
+  (let ([temporary (%temporary "gz")])
+    (dynamic-wind
+      void
+      (lambda ()
+        (call-with-port (open-file-output-port temporary %private) (lambda (port) (put-bytevector port bytes)))
+        (%read-bytes temporary))
+      (lambda () (delete-file temporary)))))
+
+(define (import-bytes! name bytes)
+  "Imports BYTES, the content of the file NAME, gzipped or not, as a walked folder's file is imported: what was deleted stays deleted. Returns its outcome, whose recordings activities/store:set-given! takes."
+  (unless (string? name) (assertion-violation 'activities/store:import-bytes! "not a string" name))
+  (unless (bytevector? bytes) (assertion-violation 'activities/store:import-bytes! "not a bytevector" bytes))
+  (let ([entries (tables:entries formats)])
+    (%call
+      (lambda (db)
+        (%import db name
+          (cond
+            [(not (assoc (extension name) entries)) (unread "no format reads it")]
+            [(%gzip? bytes) (%attempt (lambda () (%gunzipped bytes)))]
+            [(> (bytevector-length bytes) %most-bytes) (unread "larger than 256 MB")]
+            [else bytes])
+          entries #f)))))
 
 (define (%loaded format formats)
   (let ([found (assoc format formats)])
@@ -686,17 +1429,21 @@
              (let ([bytes (call-with-port (open-file-input-port path) get-bytevector-all)])
                (unless (equal? hash (%hash bytes)) (errorf #f "the kept file is damaged"))
                (%recordings reader bytes))))])
-    (let ([before (%ids-of-original db hash)])
-      (%transaction db
-        (lambda ()
-          (sqlite-execute db "update original set rules = ?, reader = ?, failure = ? where hash = ?"
-            rules-version (%file-format-version reader) (and (outcome? recordings) (outcome-reason recordings)) hash)
-          (unless (outcome? recordings) (%write-recordings! db hash recordings))))
+    (let* ([mark! (lambda ()
+                    (sqlite-execute db "update original set rules = ?, reader = ?, failure = ? where hash = ?"
+                      rules-version (%file-format-version reader) (and (outcome? recordings) (outcome-reason recordings)) hash))])
       (cond
-        [(outcome? recordings) recordings]
+        [(outcome? recordings)
+         (%transaction db mark!)
+         recordings]
         [else
-         (%spawn-changed! (%union before (%ids-of-original db hash)))
-         (%make-outcome 'added (%of-original db hash) '() #f)]))))
+         (%spawn-changed!
+           (%transaction db
+             (lambda ()
+               (mark!)
+               (%regrouping db (%ids-of-original db hash)
+                 (lambda () (%write-recordings! db hash recordings #f))))))
+         (%make-outcome 'added (%of-original db hash) (%entries-of-original db hash) #f)]))))
 
 (for-each
   (lambda (entry)

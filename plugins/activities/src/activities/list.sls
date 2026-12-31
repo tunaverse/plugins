@@ -35,7 +35,6 @@
 (define (%check-column who v) (unless (%column? v) (assertion-violation who "not a column" v)))
 
 (define %activities '())
-(define %files (make-eqv-hashtable))
 (define %shown '())
 (define %sorted-by 'date)
 (define %reversed? #f)
@@ -93,23 +92,6 @@
         activities
         (filter (lambda (a) (let ([searched (%searched a)]) (for-all (lambda (w) (%contains? searched w)) words))) activities))))
 
-;; Newest first, so those that can overlap one follow it, up to the
-;; longest time an activity takes.
-(define (%count-files! activities)
-  (hashtable-clear! %files)
-  (let ([longest (fold-left (lambda (longest a) (max longest (or (activities/store:figure a 'elapsed-time) 0))) 0 activities)])
-    (let loop ([rest activities])
-      (when (pair? rest)
-        (let ([a (car rest)])
-          (let next ([others (cdr rest)])
-            (when (and (pair? others)
-                       (<= (- (activities/store:activity-start a) (activities/store:activity-start (car others))) longest))
-              (when (activities/store:overlap? a (car others))
-                (for-each (lambda (x) (hashtable-update! %files (activities/store:activity-id x) (lambda (n) (+ n 1)) 1))
-                  (list a (car others))))
-              (next (cdr others)))))
-        (loop (cdr rest))))))
-
 (define (%refuse node edit) #f)
 
 (define %filtering? #f)
@@ -130,12 +112,12 @@
               (:svg ([viewBox (format "0 0 ~a ~a" route-width route-height)] [aria-hidden "true"]) (:path ([d path]))))))))
 
 (define (%draw-name node view)
-  (let ([files (%attribute node 'files)])
+  (let ([recordings (%attribute node 'recordings)])
     (list
       (%draw-route (%attribute node 'id))
       (haml (:span.activities-name ([data-made (and (%attribute node 'made) "true")])
               (:span.activities-title (views:draw-children view node))
-              (when files (:span.activities-tag (number->string files) " files")))))))
+              (when recordings (:span.activities-tag (number->string recordings) " recordings")))))))
 
 (define (%draw-cell node view)
   (let* ([part (%attribute node 'part)] [unit (%attribute node 'unit)])
@@ -206,7 +188,7 @@
   (let* ([sport (activities/store:activity-sport a)] [id (activities/store:activity-id a)] [when (activities/store:activity-local-start a)]
          [figure (lambda (name) (activities/store:figure a name))]
          [distance (figure 'distance)] [time (or (%moving a) 0)] [speed (figure 'average-speed)]
-         [climb (figure 'climb)] [heart (figure 'average-heart-rate)] [files (hashtable-ref %files id #f)]
+         [climb (figure 'climb)] [heart (figure 'average-heart-rate)] [recordings (length (activities/store:activity-recording-ids a))]
          [cell (lambda (part unit . content) (apply %cell (list (cons 'part part) (cons 'unit unit)) content))]
          [shown (lambda (v text-of) (if (and v (> v 0)) (text-of v) ""))]
          [day (zoned-date-time-day when)])
@@ -216,7 +198,7 @@
           (cell 'date #f (%quiet '() (string-append (activities/text:short (activities/text:weekday when)) " ")) (number->string day) "\t")
           (cell 'date #f (activities/text:short-date when) "\t"))
       (cell 'sport #f (activities/text:sport-word sport) "\t")
-      (%title (list (cons 'id id) (cons 'made (not (activities/store:activity-name a))) (cons 'files files))
+      (%title (list (cons 'id id) (cons 'made (not (activities/store:activity-name a))) (cons 'recordings (and (> recordings 1) recordings)))
         (%one-line (activities/text:title a)) "\t")
       (cell 'distance (and distance (> distance 0) (string-append " " (activities/text:length-unit)))
         (shown distance activities/text:length-text) "\t")
@@ -335,7 +317,6 @@
     (when b
       (set! %read? #t)
       (set! %activities found)
-      (%count-files! found)
       (%write! b)
       (%find-routes!))))
 
@@ -359,16 +340,16 @@
 
 (define (%units-changed) (let ([b (buffer)]) (when b (%write! b))))
 
-;; An activity's figures are kept with its route, which they tell apart
-;; from the one before a newer reader read its file again.
+;; A route is kept with what tells its activity's samples from others: the
+;; recordings they are of and the readers of their files.
 (define %routes (make-eqv-hashtable))
 
 (define (%route id) (let ([kept (hashtable-ref %routes id #f)]) (and kept (cdr kept))))
 
-(define (%route-key a) (map (lambda (name) (activities/store:figure a name)) '(elapsed-time distance climb)))
+(define (%route-key a) (activities/store:activity-samples-key a))
 
 (define (%route-known? a)
-  (let ([kept (hashtable-ref %routes (activities/store:activity-id a) #f)]) (and kept (equal? (car kept) (%route-key a)))))
+  (let ([kept (hashtable-ref %routes (activities/store:activity-id a) #f)]) (and kept (string=? (car kept) (%route-key a)))))
 
 (define %route-finder #f)
 

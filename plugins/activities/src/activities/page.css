@@ -169,6 +169,23 @@
   .activities-source dl > div { display: grid; grid-template-columns: calc(5.5 * var(--activities-rem)) minmax(0, 1fr); }
   .activities-source dd { overflow-wrap: anywhere; }
   .activities-file { font-family: var(--tuna-font-code); }
+  .activities-made { color: var(--tuna-text-muted); }
+  .activities-lent { font-size: var(--tuna-font-size-ui-tiny); line-height: 1.4; color: var(--tuna-text-muted); white-space: normal; overflow-wrap: anywhere; }
+  .activities-recordings { color: var(--tuna-text-muted); }
+  .activities-recordings h2, .activities-recording-head b { color: var(--tuna-text); }
+  .activities-page .activities-recordings ol { margin: var(--tuna-space-2) 0 0; padding: 0; list-style: none; }
+  .activities-recordings li { padding-block: var(--tuna-space-3); border-block-start: var(--tuna-border-width) solid var(--tuna-border); overflow-wrap: anywhere; }
+  .activities-recording-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--tuna-space-3); }
+  .activities-main-tag { padding-inline: var(--tuna-space-2); border: var(--tuna-border-width) solid var(--tuna-border-strong); border-radius: var(--tuna-control-radius); font-size: var(--tuna-font-size-ui-small); color: var(--tuna-text); }
+  .activities-buttons-row { display: flex; flex-wrap: wrap; gap: var(--tuna-space-3); margin-block-start: var(--tuna-space-3); }
+  .activities-page .activities-button { min-block-size: max(calc(1.5 * var(--activities-rem)), var(--tuna-target-size, 0rem)); padding-inline: var(--tuna-space-3); color: var(--tuna-text); background-color: var(--tuna-control); }
+  .activities-preferred { margin-block: var(--tuna-space-2) 0; }
+  .activities-recordings dl { margin-block-start: var(--tuna-space-4); }
+  .activities-recordings dl > div, .activities-given dl > div { display: grid; grid-template-columns: calc(5.5 * var(--activities-rem)) minmax(0, 1fr); }
+  .activities-given dl > div { grid-template-columns: minmax(0, 1fr) auto; gap: var(--tuna-space-4); max-inline-size: 30rem; }
+  .activities-given dt { color: var(--tuna-text-muted); }
+  .activities-given dl { margin-block-start: var(--tuna-space-2); }
+  .activities-given-text { max-inline-size: 60ch; margin-block-start: var(--tuna-space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 
   /* In the status line of a narrow view the menu holds the buttons there is no room for. */
   @container (max-width: 40rem) { .activities-seldom { display: none; } }

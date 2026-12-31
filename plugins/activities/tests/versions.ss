@@ -82,13 +82,13 @@
 (test "derived tables of another shape are made again, and every file read again"
   (let ([home (path "reshaped")])
     (in-home home "versions/first.ss")
-    (shape! home 1 0)
+    (shape! home 2 0)
     (in-home home "versions/reshaped.ss")))
 
 (test "kept tables of a higher number are refused"
   (let ([home (path "newer")])
     (in-home home "versions/first.ss")
-    (shape! home 2 1)
+    (shape! home 3 2)
     (in-home home "versions/newer.ss")))
 
 (test "a kept file that is no longer what was imported is said to be damaged, and its activity kept"
