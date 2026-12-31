@@ -378,7 +378,7 @@
                   (:svg ([viewBox "0 0 1000 100"] [preserveAspectRatio "none"] [aria-hidden "true"])
                     (map (lambda (area)
                            (let ([kind (car area)])
-                             (haml (:path ([data-hue (symbol->string (routes/screen:hue-of (colour) kind))]
+                             (haml (:path ([data-hue (symbol->string (routes/screen:hue-of (routes/screen:picture-colour p) kind))]
                                            [data-unknown (and (%unknown? kind) "true")]
                                            [data-off (and %out (not (equal? %out kind)) "true")]
                                            [d (cdr area)])))))
@@ -516,18 +516,17 @@
         points (iota count)))))
 
 (define (%show-on-map! line points)
-  (let ([by (colour)])
-    (map:set-kinds! %map (routes/screen:hues by))
-    (map:set-stretches! %map
-      (map (lambda (l)
-             (let-values ([(from to kind places samples) (apply values l)])
-               (map:stretch from to kind places)))
-        %lines))
-    (map:set-points! %map (%pins points))
-    (map:bring-out! %map %out)
-    (map:select-point! %map %selected)
-    (map:set-gestures! %map (if %viewing '(scroll) '(press drag scroll)))
-    (buffers:with-buffer %buffer (options:set-local! map:units (activities/text:units)))))
+  (map:set-kinds! %map (routes/screen:hues (routes/screen:line-colour line)))
+  (map:set-stretches! %map
+    (map (lambda (l)
+           (let-values ([(from to kind places samples) (apply values l)])
+             (map:stretch from to kind places)))
+      %lines))
+  (map:set-points! %map (%pins points))
+  (map:bring-out! %map %out)
+  (map:select-point! %map %selected)
+  (map:set-gestures! %map (if %viewing '(scroll) '(press drag scroll)))
+  (buffers:with-buffer %buffer (options:set-local! map:units (activities/text:units))))
 
 ;; A route whose points are all new ones, such as an opened, imported or
 ;; planned one, may lie outside the view, which a change by hand never does.

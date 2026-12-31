@@ -101,7 +101,7 @@
 
 (define-record-type line
   (sealed #t)
-  (fields total samples kept kinds xs runs stretches))
+  (fields colour total samples kept kinds xs runs stretches))
 
 (define (make-route-line colour profile points stretches)
   "Works out where each sample of PROFILE stands along the whole route, counting the stretches with no way as straight lines, and what each is by COLOUR."
@@ -138,7 +138,7 @@
                                       (not (= (vector-ref stretch k) (vector-ref stretch (min (- n 1) (+ k 1)))))
                                       (> (- (vector-ref xs k) (vector-ref xs last)) (/ total 1000)))])
                        (loop (+ k 1) (if keep? k last) (if keep? (cons k out) out)))))])
-    (make-line total profile kept kinds xs run stretches)))
+    (make-line colour total profile kept kinds xs run stretches)))
 
 (define (%sample line k name) (vector-ref (%get (line-samples line) name) k))
 
@@ -191,7 +191,7 @@
 
 (define-record-type picture
   (sealed #t)
-  (fields areas ridge levels ticks gaps stops))
+  (fields colour areas ridge levels ticks gaps stops))
 
 (define (profile-picture line points)
   "Returns the profile as paths in a box 1000 wide and 100 high, its height levels and distance ticks, the stretches that are missing and where the points stand, or #f when no height is known."
@@ -227,7 +227,7 @@
                                (inexact (car (car (last-pair part))))))
                        areas)
                      (cons (string-append "M" (%path part)) ridge)))
-                 (make-picture (reverse areas) (apply string-append (reverse ridge))
+                 (make-picture (line-colour line) (reverse areas) (apply string-append (reverse ridge))
                    (%levels lo hi y)
                    (%ticks (line-total line))
                    (%gaps line)

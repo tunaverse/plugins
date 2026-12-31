@@ -140,6 +140,15 @@
     (test-browser:press! page "C-/")
     (test-runner:wait-until (lambda () (equal? before (positions))))))
 
+(test "the line takes each colouring in turn and nothing fails on the way"
+  (drawn!)
+  (for-each
+    (lambda (name)
+      (test-browser:click! page (button name))
+      (wait (format "document.querySelector('.routes-side [aria-pressed=true]')?.textContent === '~a'" name))
+      (applied!))
+    '("Surface" "Way type" "Trail grade" "Slope")))
+
 (test "choosing a sport works the route out again"
   (drawn!)
   (asked)
