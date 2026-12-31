@@ -1815,6 +1815,13 @@
 (hooks:add! ending:questions %unkept-question)
 
 (tables:set! web:stylesheets 'git-forge "git-forge/git-forge.css")
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list checkout-pull checkout-pull-in-worktree diff-pull show-lists visit-topic))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list git-mode:mode)))
+  (list approve more-rows request-changes review-comment show-review-menu))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list page-mode)))
+  (list visit-commit visit-thread))
+(tables:set! commands:command-modes open-reference '())
 (tables:set! git-mode:margins page-mode
   (git-mode:margin-settings (git-mode:margin-parts shown) (git-mode:margin-style age) 18))
 (hooks:add! git-status:headers %pull-header 25)

@@ -221,4 +221,5 @@
 (keys:bind! completion:buffer-action-keymap "o" switch-to-buffer-other-view)
 (keys:bind! completion:buffer-action-keymap "r" rename-buffer)
 
-(tables:set! commands:command-modes rename-buffer #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list kill-current-buffer kill-other-buffers kill-unneeded-buffers rename-buffer))
