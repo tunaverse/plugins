@@ -1,6 +1,6 @@
 # routes
 
-Plans a route to hike, run or ride. `M-x routes:plan` opens the planner: press the map or search to add points, drag a point or the line to change it, and read distance, climb, time, surface and the profile as you go. `M-x routes:show` lists the saved routes. `?` shows every key.
+Plans a route to hike, run or ride. `M-x routes:plan` opens the planner: press the map or search to add points (Shift for a straight line), drag a point or the line to change it, and read distance, climb, time, surface and the profile as you go. `M-x routes:show` lists the saved routes. `?` shows every key.
 
 Ways are worked out on this computer by [brouter](../brouter), which asks before it downloads anything; straight lines need no download. Routes are kept in Tuna's data folder, and go in and out as GPX. A program or an agent plans the same way from Scheme:
 
