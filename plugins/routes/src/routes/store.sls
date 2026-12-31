@@ -98,6 +98,10 @@
              name (symbol->string sport) distance climb (%now) (%now) (%write state) (%write kept))
            (sqlite-last-insert-rowid db)])))))
 
+(define (write-heights! id climb kept)
+  "Writes the stretches of the saved route ID, and the climb they give it, without counting that as a change of the user's."
+  (sqlite-execute (%open) "update route set climb = ?, stretches = ? where id = ?" climb (%write kept) id))
+
 (define (rename-route! id name)
   (sqlite-execute (%open) "update route set name = ?, changed = ? where id = ?" name (%now) id))
 

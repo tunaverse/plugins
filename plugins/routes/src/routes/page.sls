@@ -1,0 +1,732 @@
+#!tuna
+(plugin (routes page))
+(import (routes model) (routes screen) (activities text) (buffers) (document) (views) (modes) (tables) (hooks) (options)
+        (saved) (web) (haml) (json) (icons) (map) (brouter))
+
+(tables:define-table keymap "Keys on the page of a route.")
+(tables:define-table view-keymap "Keys on a saved route opened to be looked at.")
+(tables:define-table find-keymap "Keys while the search field takes text, before those of the page.")
+(tables:define-table click-keymap "Clicks on the buttons and rows of a route's page, whose part names what was clicked.")
+(hooks:define-hook mode-hook "Called in the page of a route as its mode is set.")
+
+(modes:define-major-mode mode (parent modes:special) (lighter "Route") (keymap keymap) (hook mode-hook) (plugin-only #t))
+
+(define (%one-of choices) (lambda (v) (and (memq v choices) #t)))
+
+(saved:define-saved chosen-colour 'slope (%one-of '(slope surface way grade)))
+(saved:define-saved chosen-ground 'streets (lambda (v) (or (symbol? v) (not v))))
+(saved:define-saved chosen-terrain '(shading contours) (lambda (v) (and (list? v) (for-all symbol? v))))
+
+;; One page shows the route being planned, or a saved one as it was saved.
+(define %buffer #f)
+(define %map #f)
+(define %viewing #f)
+(define %selected #f)
+(define %out #f)
+(define %choosing? #f)
+(define %finding? #f)
+(define %found #f)
+(define %found-text "")
+(define %chosen 0)
+(define %downloading? #f)
+(define %locating? #f)
+
+;; What the last working out came to, which the draws read.
+(define %summary #f)
+(define %stretches '())
+(define %lines '())
+(define %picture #f)
+(define %changed-at #f)
+(define %data #f)
+(define %data-source #f)
+(define %gpx #f)
+(define %gpx-source #f)
+(define %positions '())
+(define %version 0)
+(define %refit? #f)
+
+(define (%get alist key) (cdr (assq key alist)))
+
+(define (buffer) "Returns the buffer of the route's page, or #f." (and %buffer (buffers:live? %buffer) %buffer))
+
+(define (page? v) "Returns whether V is the buffer of the route's page." (and (buffer) (eq? v %buffer)))
+
+(define (the-map) "Returns the map of the page, or #f." (and (buffer) %map))
+
+(define (viewing) "Returns the id of the saved route looked at, or #f while the route being planned is shown." %viewing)
+(define (selected) "Returns the index of the point selected, or #f." %selected)
+(define (summary) "Returns what the page last worked out of its route, as routes/model:summary does, or #f." %summary)
+(define (stretches) "Returns the stretches of the page's route, as routes/model:stretches does." %stretches)
+(define (choosing?) "Returns whether the choices are open." %choosing?)
+(define (finding?) "Returns whether the search field takes text." %finding?)
+(define (locating?) "Returns whether the device's place, once found, is added as a point." %locating?)
+(define (downloading?) "Returns whether what the route needs is being downloaded." %downloading?)
+
+(define (ask-download?)
+  "Returns whether the page asks to download what its route needs."
+  (and (not %viewing) %summary (exists (lambda (s) (eq? (%get s 'reason) 'missing)) %stretches)
+       (pair? (%get %summary 'needs))))
+
+(define (colour) "Returns what the line is coloured by: slope, surface, way or grade."
+  (if (and %summary (not (assq (chosen-colour) (routes/screen:colours-of (%get %summary 'sport))))) 'slope (chosen-colour)))
+
+;;; The search field
+
+(define (%body-node)
+  (document:token (buffers:document %buffer) 1))
+
+(define (%child key)
+  (let* ([body (%body-node)] [found #f])
+    (document:for-each-child body (+ (document:node-start body) 1) (- (document:node-end body) 1)
+      (lambda (child at) (when (and (document:node? child) (eq? key (document:node-attribute child 'key #f))) (set! found child))))
+    found))
+
+;; The field's text is the line of its place, without the line break.
+(define (%field-range)
+  (let ([holder (and (buffer) (%child 'find))])
+    (and holder (cons (+ (document:node-start holder) 1) (- (document:node-end holder) 2)))))
+
+(define (field-text)
+  "Returns the text of the search field."
+  (let ([range (%field-range)])
+    (if range (buffers:text-between (buffers:document %buffer) (car range) (cdr range)) "")))
+
+(define (found)
+  "Returns the places the search found for the field's text, searching while it asks, or #f."
+  (and %found (string=? %found-text (field-text)) %found))
+
+(define (chosen)
+  "Returns the place chosen among those found, or #f."
+  (let ([list (found)]) (and (pair? list) (list-ref list (min %chosen (- (length list) 1))))))
+
+;;; Drawing
+
+(define (%mark part) (views:keymap-mark click-keymap part))
+
+(define (%percent share) (format "~a%" (/ (exact (round (* 100 share))) 100.0)))
+
+(define (%button class part title . content)
+  (haml (:button ([class class] [type "button"] [tabindex "-1"] [title title] [data-tuna-at (%mark part)]) content)))
+
+(define (%toggle part title pressed . content)
+  (haml (:button ([class "routes-quiet"] [type "button"] [tabindex "-1"] [title title]
+                  [aria-pressed (if pressed "true" "false")] [data-tuna-at (%mark part)]) content)))
+
+;; The page's text is its search field, which a browser edits natively, and a
+;; tap anywhere else would be taken for a place in it.
+(define %not-text "false")
+
+(define (%key key) (haml (:kbd key)))
+
+(define (%icon name text) (icons:icon name text))
+
+(define (%icon-button part name text title)
+  (haml (:button.routes-quiet ([type "button"] [tabindex "-1"] [title title] [aria-label (car (%split-title title))]
+                               [contenteditable "false"] [data-tuna-at (%mark part)])
+          (%icon name text))))
+
+(define (%split-title title)
+  (let loop ([i 0])
+    (cond [(>= (+ i 1) (string-length title)) (list title)]
+          [(string=? "  " (substring title i (+ i 2))) (list (substring title 0 i))]
+          [else (loop (+ i 1))])))
+
+(define %month-names
+  '#("January" "February" "March" "April" "May" "June" "July" "August" "September" "October" "November" "December"))
+
+(define (%date-text seconds)
+  (let ([d (time-utc->date (make-time 'time-utc 0 seconds))])
+    (format "~a ~a ~a" (date-day d) (vector-ref %month-names (- (date-month d) 1)) (date-year d))))
+
+(define (%draw-export)
+  (if %gpx-source
+      (haml (:a.routes-button ([href %gpx-source] [download (string-append (%get %summary 'title) ".gpx")]
+                               [title "Download the route as GPX  x writes it to a file"])
+              "Export GPX" (%key "x")))
+      (haml (:button.routes-button ([type "button"] [tabindex "-1"] [disabled] [title "Some stretches have no way yet"])
+              "Export GPX"))))
+
+(define (%draw-head)
+  (haml (:header.routes-head ([contenteditable %not-text])
+          (:h1 (%get %summary 'title))
+          (:p.routes-muted
+            (cond [(and %viewing %changed-at) (string-append "Saved on " (%date-text %changed-at))]
+                  [else "Draft, kept as you go"]))
+          (:div.routes-acts
+            (if %viewing
+                (list (%button "routes-button" "change" "Change it  e" "Change it" (%key "e"))
+                      (%draw-export)
+                      (%button "routes-button" "copy" "Copy  c" "Copy" (%key "c")))
+                (list (%button "routes-button" "save" "Save  C-x C-s" "Save" (%key "C-x C-s"))
+                      (%draw-export)))))))
+
+(define (%draw-how)
+  (let ([sport (%get %summary 'sport)])
+    (haml (:section.routes-how ([contenteditable %not-text])
+            (:div.routes-line
+              (:b (routes/screen:sport-label sport))
+              (:span.routes-muted (routes/screen:preference-summary sport (%get %summary 'preferences)))
+              (unless %viewing
+                (%button "routes-quiet routes-change" "choices" "Choose the sport and the ways  o" "Change" (%key "o"))))))))
+
+(define (%choice part pressed text . mark)
+  (haml (:button ([type "button"] [tabindex "-1"] [aria-pressed (if pressed "true" "false")] [data-tuna-at (%mark part)])
+          (when (and pressed (pair? mark)) (%icon 'check "✓"))
+          text)))
+
+(define (%segment . buttons) (haml (:span.routes-seg ([role "group"]) buttons)))
+
+(define (%draw-choices)
+  (let* ([sport (%get %summary 'sport)] [preferences (%get %summary 'preferences)]
+         [avoid (%get preferences 'avoid)])
+    (haml (:section.routes-form ([contenteditable %not-text])
+            (:h2 "Sport")
+            (%segment (map (lambda (s) (%choice (format "sport:~a" (car s)) (eq? (car s) sport) (cdr s))) routes/screen:sport-labels))
+            (:h2 "Way")
+            (%segment (%choice "way:best" (eq? (%get preferences 'way) 'best) "Best")
+                      (%choice "way:shortest" (eq? (%get preferences 'way) 'shortest) "Shortest"))
+            (when (memq sport '(hiking running))
+              (list (haml (:h2 "Hardest trail"))
+                    (%segment (map (lambda (n) (%choice (format "trail:~a" n) (= n (%get preferences 'trail)) (format "T~a" n)))
+                                '(1 2 3 4 5 6)))))
+            (unless (eq? sport 'hiking)
+              (list (haml (:h2 "Surface"))
+                    (%segment (map (lambda (s) (%choice (format "surface:~a" (car s)) (eq? (car s) (%get preferences 'surface)) (cdr s)))
+                                '((any . "Any") (paved . "Paved") (unpaved . "Unpaved"))))))
+            (:h2 "Prefer")
+            (%segment (%choice "signed" (%get preferences 'signed) "Signed routes" 'mark))
+            (:h2 "Avoid")
+            (%segment (map (lambda (a) (%choice (format "avoid-pref:~a" (car a)) (and (memq (car a) avoid) #t) (cdr a) 'mark))
+                        routes/screen:avoid-labels))
+            (:h2 "Speed on the flat")
+            (:span.routes-speed
+              (%button "routes-button" "slower" "Slower" "−")
+              (:span.routes-field-box (routes/screen:speed-text (routes/model:speed sport)))
+              (%button "routes-button" "faster" "Faster" "+")
+              (:span.routes-muted (format "kept for ~a" (string-downcase (routes/screen:sport-label sport)))))
+            (:p.routes-muted "Each choice draws the route again; one undo takes it back.")
+            (%button "routes-button" "choices" "Close the choices  o" "Done" (%key "o"))))))
+
+(define (%draw-results)
+  (let ([found (found)] [from (let ([points (%get %summary 'points)]) (and (pair? points) (%get (car (last-pair points)) 'position)))])
+    (cond
+      [(not found) '()]
+      [(eq? found 'searching) (haml (:p.routes-muted ([role "status"]) "Searching…"))]
+      [(null? found) (haml (:p.routes-muted "Nothing found."))]
+      [else
+       (list
+         (haml (:ul.routes-found
+                 (map (lambda (f i)
+                        (haml (:li ([aria-current (and (= i %chosen) "true")] [data-tuna-at (%mark (format "found:~a" i))])
+                                (:span (%get f 'name))
+                                (:span.routes-muted.routes-detail (%get f 'detail))
+                                (:span.routes-muted.routes-end
+                                  (if from (routes/screen:length-text (brouter:distance from (%get f 'position))) "")))))
+                   found (iota (length found)))))
+         (haml (:div.routes-acts
+                 (%button "routes-button" "add-end" "Add at the end  RET" "Add at the end" (%key "RET"))
+                 (%button "routes-button" "add-way" "Add on the way  M-RET" "Add on the way" (%key "M-RET")))))])))
+
+(define (%draw-point-row row i)
+  (let-values ([(number name facts kind) (apply values row)])
+    (haml (:li ([aria-current (and (eqv? i %selected) "true")] [data-tuna-at (%mark (format "point:~a" i))])
+            (:span.routes-num ([data-kind kind]) number)
+            (:span.routes-name (if name name (haml (:span.routes-muted (format "Point ~a" number)))))
+            (:span.routes-end ([class (if (equal? kind "lost") "routes-bad" "routes-muted")]) facts)
+            (when (and (eqv? i %selected) (not %viewing))
+              (:div.routes-row-acts
+                (%button "routes-quiet" (format "name:~a" i) "Name and note  n" "Name" (%key "n"))
+                (unless (= i (- (length (%get %summary 'points)) 1))
+                  (%toggle (format "straight:~a" i) "Straight to the next point  s"
+                    (and (< i (length %stretches)) (eq? (%get (list-ref %stretches i) 'kind) 'straight))
+                    "Straight" (%key "s")))
+                (%icon-button (format "up:~a" i) 'arrow-up "↑" "Earlier  M-<up>")
+                (%icon-button (format "down:~a" i) 'arrow-down "↓" "Later  M-<down>")
+                (%icon-button (format "delete:~a" i) 'trash "×" "Delete  d")))))))
+
+;; The box is drawn around the field's line, which the views draw, so an empty
+;; field has a place the caret can go.
+(define (%draw-field view find-node)
+  (let ([range (%field-range)])
+    (haml (:div.routes-field-box.routes-search ([data-editing (and %finding? "true")]
+                                                [data-empty (and range (= (car range) (cdr range))
+                                                                 "Place, address, or 46.67, 8.00")]
+                                                [data-tuna-at (and (not %finding?) (%mark "find"))])
+            (%icon 'search "/")
+            (:div.routes-typed (views:draw-children view find-node))))))
+
+(define (%draw-points view find-node)
+  (let ([rows (routes/screen:point-rows (%get %summary 'points) %stretches)])
+    (haml (:section.routes-points
+            (:h2 ([contenteditable %not-text]) "Points")
+            (when find-node
+              (:div.routes-find
+                (:div.routes-find-line
+                  (%draw-field view find-node)
+                  (%icon-button "locate-add" 'location "◎" "Add the place where this device is  g")
+                  (%icon-button "places" 'star-full "★" "Add a saved place  P"))
+                (:div ([contenteditable %not-text]) (%draw-results))))
+            (if (null? rows)
+                (haml (:p.routes-muted ([contenteditable %not-text])
+                        (if %viewing "No points." "Press the map, or search for a place.")))
+                (haml (:ol ([contenteditable %not-text]) (map %draw-point-row rows (iota (length rows))))))))))
+
+(define (%draw-note note)
+  (case (car note)
+    [(far)
+     (let-values ([(tag i far) (apply values note)])
+       (haml (:li.routes-bad
+               (%icon 'error "!")
+               (:div (:b (format "No way reaches point ~a." (+ i 1)))
+                 (if (< far +inf.0) (format " The nearest is ~a from it." (routes/screen:length-text far)) " None is near it.")
+                 (unless %viewing
+                   (:div.routes-row-acts
+                     (when (< far +inf.0) (%button "routes-button" (format "snap:~a" i) "Move it to the nearest way" "Move it to the way"))
+                     (%button "routes-button" (format "straight-to:~a" i) "Join it with straight lines" "Go straight there")
+                     (%button "routes-button" (format "delete:~a" i) "Delete the point  d" "Delete it"))))))) ]
+    [(failed)
+     (let-values ([(tag i message) (apply values note)])
+       (haml (:li.routes-bad
+               (%icon 'error "!")
+               (:div (:b (format "No way from point ~a to ~a." (+ i 1) (+ i 2))) " " message
+                 (unless %viewing
+                   (:div.routes-row-acts
+                     (%button "routes-button" (format "straight:~a" i) "Join them with a straight line" "Go straight there")
+                     (%button "routes-button" "retry" "Work it out again" "Try again")))))))]
+    [else
+     (let-values ([(tag text length at kind) (apply values note)])
+       (haml (:li ([data-tuna-at (%mark (format "fit:~a:~a" at length))] [title "Show it on the map"])
+               (%icon 'warning "!")
+               (:div text " for " (routes/screen:length-text length) ", " (:span.routes-muted "at " (routes/screen:length-text at)))
+               (when (and (not %viewing) (memq kind '(steps ferry)))
+                 (%button "routes-quiet" (format "avoid:~a" (if (eq? kind 'steps) 'steps 'ferries))
+                   "Choose ways without them" "Avoid")))))]))
+
+(define (%draw-notes)
+  (let ([found (routes/screen:notes %summary %stretches)])
+    (if (null? found)
+        '()
+        (haml (:section.routes-notes ([contenteditable %not-text]) (:h2 "Look out for") (:ul (map %draw-note found)))))))
+
+(define (%unknown? name) (member name '("Unknown" "Not graded")))
+
+(define (%draw-lengths)
+  (let* ([by (colour)] [rows (routes/screen:length-rows by %summary)])
+    (if (null? rows)
+        '()
+        (haml (:section.routes-lengths ([contenteditable %not-text])
+                (:div.routes-seg.routes-tabs ([role "group"] [aria-label "Colours"])
+                  (map (lambda (c)
+                         (haml (:button ([type "button"] [tabindex "-1"] [aria-pressed (if (eq? (car c) by) "true" "false")]
+                                         [data-tuna-at (%mark (format "colour:~a" (car c)))])
+                                 (cdr c))))
+                    (routes/screen:colours-of (%get %summary 'sport))))
+                (:div.routes-share
+                  (map (lambda (row)
+                         (let-values ([(name words hue m text share) (apply values row)])
+                           (haml (:i ([data-hue (symbol->string hue)] [data-unknown (and (%unknown? name) "true")]
+                                      [style (format "--routes-share:~a" (/ (exact (round (* 10 m))) 10.0))])))))
+                    rows))
+                (:ul
+                  (map (lambda (row i)
+                         (let-values ([(name words hue m text share) (apply values row)])
+                           (haml (:li ([aria-current (and (equal? %out name) "true")] [data-tuna-at (%mark (format "out:~a" i))])
+                                   (:i ([data-hue (symbol->string hue)] [data-unknown (and (%unknown? name) "true")]))
+                                   (:span name (when words (:span.routes-muted " " words)))
+                                   (:span.routes-end text)
+                                   (:span.routes-end.routes-muted share)))))
+                    rows (iota (length rows)))))))))
+
+(define (%figure name value unit . more)
+  (haml (:div (:dd value (when unit (:small unit)))
+          (:dt name (when (pair? more) (car more))))))
+
+(define (%draw-figures)
+  (let* ([s %summary] [none? (not %picture)] [waiting (%get s 'waiting)] [failed (%get s 'failed)]
+         [more (if (and (> waiting 0) (not none?)) " …" "")]
+         [value (lambda (text) (if none? "…" (string-append text more)))]
+         [height (lambda (name) (let ([h (%get s name)]) (if h (value (routes/screen:height-number h)) "…")))])
+    (list
+      (haml (:dl.routes-figures
+              (%figure "Distance" (value (routes/screen:distance-number (%get s 'distance))) (and (not none?) (activities/text:length-unit)))
+              (%figure "Time " (value (routes/screen:clock (%get s 'time))) #f
+                (haml (:button.routes-quiet ([type "button"] [tabindex "-1"] [title "Set the speed"] [data-tuna-at (%mark "choices")])
+                        "at " (routes/screen:speed-text (routes/model:speed (%get s 'sport))))))
+              (%figure "Climb" (height 'climb) (and (not none?) (activities/text:height-unit)))
+              (%figure "Descent" (height 'descent) (and (not none?) (activities/text:height-unit)))
+              (unless none?
+                (list (%figure "Highest" (height 'highest) (activities/text:height-unit))
+                      (%figure "Lowest" (height 'lowest) (activities/text:height-unit))))))
+      (cond
+        [(and (> waiting 0) (not none?))
+         (haml (:p.routes-busy.routes-muted ([role "status"]) (format "Working out ~a stretch~a" waiting (if (= waiting 1) "" "es"))))]
+        [(and (> failed 0) (not (ask-download?)))
+         (haml (:p.routes-busy.routes-bad ([role "status"])
+                 (format "~a stretch~a no way and ~a not counted" failed (if (= failed 1) " has" "es have")
+                   (if (= failed 1) "is" "are"))))]
+        [else '()]))))
+
+(define (%draw-profile)
+  (let ([p %picture])
+    (if (not p)
+        (haml (:div.routes-plot.routes-empty.routes-muted "The profile comes with the first way."))
+        (list
+          (haml (:div.routes-plot
+                  (:svg ([viewBox "0 0 1000 100"] [preserveAspectRatio "none"] [aria-hidden "true"])
+                    (map (lambda (area)
+                           (let ([kind (car area)])
+                             (haml (:path ([data-hue (symbol->string (routes/screen:hue-of (colour) kind))]
+                                           [data-unknown (and (%unknown? kind) "true")]
+                                           [data-off (and %out (not (equal? %out kind)) "true")]
+                                           [d (cdr area)])))))
+                      (routes/screen:picture-areas p))
+                    (:path.routes-grid ([d (apply string-append
+                                              (map (lambda (l) (format "M0 ~,1fH1000" (inexact (cdr l)))) (routes/screen:picture-levels p)))]))
+                    (:path.routes-ridge ([d (routes/screen:picture-ridge p)])))
+                  (map (lambda (gap)
+                         (let-values ([(state at width) (apply values gap)])
+                           (haml (:span.routes-gap ([data-state state]
+                                                    [style (format "--routes-at:~a;--routes-width:~a" (%percent at) (%percent width))])))))
+                    (routes/screen:picture-gaps p))
+                  (map (lambda (stop)
+                         (haml (:span.routes-stop ([style (format "--routes-at:~a" (%percent (cdr stop)))]) (car stop))))
+                    (routes/screen:picture-stops p))
+                  (map (lambda (l)
+                         (haml (:span.routes-level ([style (format "--routes-at:~a" (%percent (cdr l)))]) (car l))))
+                    (routes/screen:picture-levels p))
+                  (:span.routes-cursor)
+                  (:span.routes-tip (:b) (:span))))
+          (haml (:div.routes-axis
+                  (map (lambda (tick)
+                         (let-values ([(text at odd?) (apply values tick)])
+                           (haml (:span ([class (and odd? "routes-odd")] [style (format "--routes-at:~a" (%percent at))]) text))))
+                    (routes/screen:picture-ticks p))
+                  (:span.routes-unit (activities/text:length-unit))))))))
+
+(define (%draw-ask)
+  (if (not (ask-download?))
+      '()
+      (let-values ([(title rows button) (routes/screen:download-question (%get %summary 'needs))])
+        (haml (:div.routes-ask ([contenteditable %not-text])
+                (:h2 title)
+                (:p "They stay on this computer. After that, routes in this area need no network.")
+                (:table
+                  (:tbody
+                    (map (lambda (row)
+                           (let-values ([(what server size) (apply values row)])
+                             (haml (:tr (:td what (:br) (:span.routes-muted server)) (:td size)))))
+                      rows)))
+                (:div.routes-acts
+                  (if %downloading?
+                      (haml (:p.routes-muted ([role "status"]) "Downloading…"))
+                      (list (%button "routes-button" "download" (string-append button "  RET") button (%key "RET"))
+                            (%button "routes-button" "straight-only" "Draw this route with straight lines  s" "Only straight lines"
+                              (%key "s"))))))))))
+
+(define (%tool part text title) (%button "routes-quiet" part title text))
+
+(define (%draw-tools)
+  (if %viewing
+      '()
+      (haml (:div.map-controls
+              (:div.routes-group
+                (%icon-button "undo" 'discard "↶" "Undo  C-/")
+                (%icon-button "redo" 'redo "↷" "Redo  C-?"))
+              (:div.routes-group.routes-wide
+                (%tool "reverse" "Reverse" "Reverse the route  r")
+                (%tool "close" "Close the loop" "Close the loop  l")
+                (%tool "back" "Out and back" "Out and back  b")
+                (%tool "clear" "Clear" "Empty the route  k"))
+              (:div.routes-group.routes-narrow
+                (%tool "menu" "More" "Reverse, close the loop, out and back, clear  ?"))))))
+
+;; The browser reads the rows in the order of the text, so what holds the
+;; search field is drawn before the map, which the style sheet places.
+(define (%draw-body node view)
+  (let ([map-node (%child 'map)] [find-node (%child 'find)])
+    (haml (:tuna-routes ([id (format "routes-~a" (views:id view))] ["src" %data-source]
+                         ["map" (map:element-id %map view)])
+            (:article.routes-plan ([data-asking (and (ask-download?) "true")])
+              (if %summary
+                  (list
+                    (haml (:aside.routes-side
+                            (%draw-head)
+                            (if %choosing? (%draw-choices) (%draw-how))
+                            (%draw-points view (and (not %viewing) find-node))
+                            (%draw-notes)
+                            (%draw-lengths)))
+                    (haml (:div.routes-foot ([contenteditable %not-text]) (%draw-figures) (%draw-profile)))
+                    (%draw-ask))
+                  (haml (:aside.routes-side ([contenteditable %not-text]) (:p "Working it out…"))))
+              (:div.routes-map.map-place ([contenteditable %not-text])
+                (views:draw-children view map-node)
+                (%draw-tools)))))))
+
+(define (%draw-root node view) (views:draw-children view node))
+
+(define (%refuse node edit) #f)
+
+;; A line break would hide what is before it.
+(define (%field-edit? node edit)
+  (and %finding?
+       (let ([inserted (buffers:piece-document (buffers:edit-inserted edit))] [start (buffers:edit-start edit)])
+         (and (= 1 (document:line inserted (document:length inserted)))
+              (> start (document:node-start node))
+              (<= (+ start (buffers:piece-length (buffers:edit-removed edit))) (- (document:node-end node) 2))))))
+
+(buffers:define-kind %root (content nodes) (consent %refuse) (draw %draw-root))
+(buffers:define-kind %body (content nodes) (whole) (consent %refuse) (draw %draw-body))
+(buffers:define-kind %find-place (isolating) (consent %field-edit?))
+(buffers:define-kind %map-place (consent %refuse))
+
+;;; Working out what the page shows
+
+(define (%publish-data! data)
+  (unless (equal? data %data)
+    (when %data-source (web:withdraw! %data-source))
+    (set! %data data)
+    (set! %data-source (and data (web:publish! (json->bytevector data) "application/json" #f)))))
+
+(define (%publish-gpx! text title)
+  (unless (equal? text %gpx)
+    (when %gpx-source (web:withdraw! %gpx-source))
+    (set! %gpx text)
+    (set! %gpx-source (and text (web:publish! (string->utf8 text) "application/gpx+xml" (string-append title ".gpx"))))))
+
+(define (%pins points)
+  (let ([loop? (routes/screen:loop? points)] [count (length points)])
+    (filter values
+      (map (lambda (p i)
+             (and (not (and loop? (= i (- count 1))))
+                  (map:pin (car (%get p 'position)) (cdr (%get p 'position)) (number->string (+ i 1)) i (%get p 'name)
+                    (cond [(%get p 'far) 'failed]
+                          [(= i 0) 'first]
+                          [(and (= i (- count 1)) (not loop?)) 'last]
+                          [else #f]))))
+        points (iota count)))))
+
+(define (%show-on-map! line points)
+  (let ([by (colour)])
+    (map:set-kinds! %map (routes/screen:hues by))
+    (map:set-stretches! %map
+      (map (lambda (l)
+             (let-values ([(from to kind places samples) (apply values l)])
+               (map:stretch from to kind places)))
+        %lines))
+    (map:set-points! %map (%pins points))
+    (map:bring-out! %map %out)
+    (map:select-point! %map %selected)
+    (map:set-gestures! %map (if %viewing '(scroll) '(press drag scroll)))
+    (buffers:with-buffer %buffer (options:set-local! map:units (activities/text:units)))))
+
+;; A route whose points are all new ones, such as an opened, imported or
+;; planned one, may lie outside the view, which a change by hand never does.
+(define (%elsewhere? positions)
+  (and (pair? (cdr (append positions '(#f))))
+       (>= (length positions) 2)
+       (not (exists (lambda (p) (member p %positions)) positions))))
+
+(define (%datums)
+  (let ([text (field-text)])
+    (list
+      (%body (list (cons 'key 'body) (cons 'version %version))
+        (%find-place '((key . find)) text "\n")
+        (%map-place '((key . map)) (map:atom %map) "\n")))))
+
+;; Point stays on the field's line, also where the field is not drawn: on the
+;; map's line the browser cannot name the caret, and what is typed next is
+;; refused.
+(define (%rest-point!)
+  (let ([at (car (%field-range))])
+    (for-each (lambda (view) (views:set-point! view at)) (views:showing %buffer))))
+
+(define (%write!)
+  (set! %version (+ %version 1))
+  (let ([datums (%datums)])
+    (buffers:with-read-only-inhibited %buffer
+      (buffers:with-silent-edits %buffer
+        (buffers:reconcile! %buffer (document:token (buffers:document %buffer) 0) datums))))
+  (unless %finding? (%rest-point!)))
+
+(define (%rename! title)
+  (let ([name (format "*Route: ~a*" title)])
+    (unless (string=? name (buffers:name %buffer))
+      (buffers:rename! %buffer name))))
+
+(define (%update!)
+  (let* ([id %viewing]
+         [summary (routes/model:summary id)]
+         [stretches (routes/model:stretches id)]
+         [profile (routes/model:profile id)]
+         [gpx (routes/model:gpx id)]
+         [changed-at (and id (let ([entry (find (lambda (e) (eqv? (%get e 'id) id)) (routes/model:saved))])
+                               (and entry (%get entry 'changed))))])
+    (when (and (buffer) (eqv? id %viewing))
+      (let* ([points (%get summary 'points)]
+             [positions (map (lambda (p) (%get p 'position)) points)]
+             [by (if (assq (chosen-colour) (routes/screen:colours-of (%get summary 'sport))) (chosen-colour) 'slope)]
+             [line (routes/screen:make-route-line by profile points stretches)]
+             [lines (routes/screen:map-lines line points)])
+        (set! %summary summary)
+        (set! %stretches stretches)
+        (set! %changed-at changed-at)
+        (set! %lines lines)
+        (set! %picture (routes/screen:profile-picture line points))
+        (when (and %selected (>= %selected (length points))) (set! %selected #f))
+        (%publish-data! (and %picture (routes/screen:cursor-data line lines)))
+        (%publish-gpx! gpx (%get summary 'title))
+        (%show-on-map! line points)
+        (when (or %refit? (and (pair? positions) (%elsewhere? positions)))
+          (set! %refit? #f)
+          (map:refit! %map))
+        (set! %positions positions)
+        (%rename! (%get summary 'title))
+        (%write!)))))
+
+(define %drawer #f)
+(define %stale? #f)
+
+(define (redraw!)
+  "Works out what the page shows again, after the caller. Changes that come while it works are worked out together."
+  (set! %stale? #t)
+  (unless (and %drawer (not (eq? (task-state %drawer) 'done)))
+    (set! %drawer
+      (spawn-task
+        (lambda (restore)
+          (let loop ()
+            (when (and %stale? (buffer))
+              (set! %stale? #f)
+              (%update!)
+              (loop))))))))
+
+(define (refit!)
+  "Fits the map to the route at the next working out."
+  (set! %refit? #t)
+  (redraw!))
+
+(define (make!)
+  "Returns the buffer of the route's page, made if there is none."
+  (or (buffer)
+      (let ([b (buffers:make "*Route*"
+                 (%root '() (%body '((key . body) (version . 0)))))])
+        (set! %buffer b)
+        (set! %map (map:make b))
+        (map:set-buttons! %map '(ground shading contours zoom fit locate))
+        (map:set-line-details! %map '(arrows distances))
+        (map:set-ground! %map (chosen-ground))
+        (map:set-terrain! %map (chosen-terrain))
+        (set! %positions '())
+        (set! %summary #f)
+        (set! %finding? #f)
+        (buffers:set-silent! b #t)
+        (modes:set-major-mode mode b)
+        (%write!)
+        (buffers:set-read-only! b #t)
+        b)))
+
+(define (show! id)
+  "Shows on the page the route being planned, or for an ID the saved route, as it was saved."
+  (unless (eqv? id %viewing) (stop-find!))
+  (set! %viewing id)
+  (routes/model:heighten! id)
+  (set! %selected #f)
+  (set! %out #f)
+  (set! %choosing? #f)
+  (set! %summary #f)
+  (set! %positions '())
+  (when %map (map:set-stretches! %map '()) (map:set-points! %map '()))
+  (refit!))
+
+(define (select! i)
+  "Selects the point I, or with #f none."
+  (set! %selected i)
+  (when %map (map:select-point! %map i)))
+
+(define (choose! open?)
+  "Opens the choices, or closes them."
+  (set! %choosing? open?))
+
+(define (bring-out! row)
+  "Brings out the stretches of the kind in ROW of the lengths, or of none when it is the one brought out."
+  (let* ([rows (routes/screen:length-rows (colour) %summary)]
+         [kind (and (< row (length rows)) (car (list-ref rows row)))])
+    (set! %out (and kind (not (equal? kind %out)) kind)))
+  (when %map (map:bring-out! %map %out)))
+
+(define (set-colour! by)
+  "Colours the line, the profile and the lengths by BY: slope, surface, way or grade."
+  (saved:set! chosen-colour by)
+  (set! %out #f)
+  (redraw!))
+
+(define (map-switched!)
+  "Keeps the ground and terrain the map's buttons chose."
+  (when %map
+    (saved:set! chosen-ground (map:ground %map))
+    (saved:set! chosen-terrain (map:terrain %map))))
+
+(define (set-downloading! on?)
+  (set! %downloading? on?))
+
+(define (set-locating! on?)
+  (set! %locating? on?))
+
+(define (start-find!)
+  "Takes text in the search field."
+  (let ([b (buffer)])
+    (when (and b (not %viewing) (%field-range))
+      (set! %finding? #t)
+      (buffers:set-read-only! b #f)
+      (buffers:with-buffer b (options:set-local! views:cursor-visible #t))
+      (let ([end (cdr (%field-range))])
+        (for-each (lambda (view) (views:set-point! view end)) (views:showing b))))))
+
+(define (stop-find!)
+  "Clears the search field and stops taking text in it."
+  (let ([b (buffer)])
+    (when (and b %finding?)
+      (let ([range (%field-range)])
+        (when range
+          (buffers:with-read-only-inhibited b
+            (buffers:splice! b (car range) (cdr range) (document:from-utf8 (string->utf8 "")))))))
+    (set! %finding? #f)
+    (set! %found #f)
+    (set! %chosen 0)
+    (when b
+      (buffers:set-read-only! b #t)
+      (buffers:with-buffer b (options:set-local! views:cursor-visible #f))
+      (%rest-point!))))
+
+(define (set-found! text found)
+  "Shows FOUND, the places found for TEXT, or searching."
+  (set! %found found)
+  (set! %found-text text)
+  (set! %chosen 0))
+
+(define (move-choice! by)
+  "Moves the choice among the places found by BY."
+  (let ([list (found)])
+    (when (pair? list) (set! %chosen (mod (+ %chosen by) (length list))))))
+
+(define (part-places at length)
+  "Returns the places of the route from the distance AT for LENGTH metres, as routes/model:profile has them."
+  (let* ([profile (routes/model:profile %viewing)]
+         [distance (%get profile 'distance)] [longitude (%get profile 'longitude)] [latitude (%get profile 'latitude)])
+    (filter values
+      (map (lambda (i)
+             (and (<= at (vector-ref distance i) (+ at length))
+                  (cons (vector-ref longitude i) (vector-ref latitude i))))
+        (iota (vector-length distance))))))
+
+(define (%killed b)
+  (when (eq? b %buffer)
+    (%publish-data! #f)
+    (%publish-gpx! #f "")
+    (set! %buffer #f)
+    (set! %map #f)
+    (set! %viewing #f)
+    (set! %finding? #f)))
+
+(hooks:add! buffers:killed %killed)
+(tables:set! web:stylesheets 'routes "page.css")
+(tables:set! web:scripts 'routes "page.js")

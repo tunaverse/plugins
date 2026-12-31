@@ -11,6 +11,9 @@
   ;; A position here is in the middle of a lake.
   (define (%lake? lon lat) (and (= lon 6.55) (= lat 46.45)))
 
+  ;; A way from here goes far round.
+  (define (%detour? lon lat) (and (= lon 7.5) (= lat 46.0)))
+
   (define (%split text separator)
     (let loop ([i 0] [start 0] [out '()])
       (cond
@@ -37,7 +40,8 @@
   ;; A way of two segments, a gravel path and then an asphalt street.
   (define (%way from to)
     (let ([middle (cons (/ (round (* 500000 (+ (car from) (car to)))) 1000000.0)
-                        (/ (round (* 500000 (+ (cdr from) (cdr to)))) 1000000.0))])
+                        (+ (/ (round (* 500000 (+ (cdr from) (cdr to)))) 1000000.0)
+                           (if (%detour? (car from) (cdr from)) 0.05 0)))])
       (format "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"track-length\":\"100\",\"filtered ascend\":\"10\",\"messages\":[[\"Longitude\",\"Latitude\",\"Elevation\",\"Distance\",\"CostPerKm\",\"ElevCost\",\"TurnCost\",\"NodeCost\",\"InitialCost\",\"WayTags\",\"NodeTags\",\"Time\",\"Energy\"],~a,~a]},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[~a,~a,~a]}}]}"
         (%row middle "highway=path surface=gravel") (%row to "highway=residential surface=asphalt")
         (%point from (%ground from)) (%point middle (%ground middle)) (%point to (%ground to)))))

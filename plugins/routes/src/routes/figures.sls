@@ -1,6 +1,6 @@
 (library (routes figures)
   (export default-speeds route-profile route-figures
-          slope-bands surface-groups way-groups)
+          slope-band slope-bands surface-groups way-groups)
   (import (chezscheme) (routes geometry) (only (activities figures) derive-recordings derived-figures))
 
   (define default-speeds
@@ -54,7 +54,7 @@
         (%group mtb-grades (%tag tags "mtb:scale") "Not graded")
         (%group foot-grades (%tag tags "sac_scale") "Not graded")))
 
-  (define (%band slope)
+  (define (slope-band slope)
     (if slope
         (list-ref slope-bands (length (filter (lambda (edge) (>= (abs slope) edge)) '(0.03 0.06 0.1 0.15 0.25))))
         "Unknown"))
@@ -260,7 +260,7 @@
         (cons 'highest (ridden 'highest))
         (cons 'lowest (ridden 'lowest))
         (cons 'time (if (null? segments) 0.0 (vector-ref times (- (vector-length times) 1))))
-        (cons 'slope (%lengths profile segments slope-bands (lambda (i) (%band (vector-ref slope i)))))
+        (cons 'slope (%lengths profile segments slope-bands (lambda (i) (slope-band (vector-ref slope i)))))
         (cons 'surface (%lengths profile segments surface-groups (lambda (i) (vector-ref (%column profile 'surface) i))))
         (cons 'way (%lengths profile segments way-groups (lambda (i) (vector-ref (%column profile 'way) i))))
         (cons 'grade (%lengths profile segments

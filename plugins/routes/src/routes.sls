@@ -1,752 +1,844 @@
 #!tuna
 (plugin routes)
-(import (brouter) (options) (hooks)
-        (routes state) (routes figures) (routes geometry) (routes coordinates) (routes gpx)
-        (routes store) (routes terrain) (routes search))
-
-;; The procedures are called in a task on the main thread, where brouter's
-;; work; those that wait pause it.
+(import (routes model) (routes screen) (routes page) (routes list) (routes form) (brouter) (activities text) (map)
+        (buffers) (views) (layout) (editing) (commands) (keys) (modes) (ask) (files) (hooks) (options) (tables) (transient))
 
 (define %self (current-owner))
 
-(options:define-option speeds default-speeds
-  (lambda (v) (and (list? v) (for-all (lambda (e) (and (pair? e) (memq (car e) sports) (real? (cdr e)) (> (cdr e) 0))) v)))
-  "The speed on the flat in km/h that times are worked out from, for each sport.")
+(define (%get alist key) (cdr (assq key alist)))
 
-(options:define-option gpx-as 'track (lambda (v) (memq v '(track route)))
-  "Whether routes:export-gpx! writes the line as a track or as a route.")
+;;; Where a command is
 
-(hooks:define-hook changed
-  "Called after the route being planned changes, with route when a gesture changed it and stretches when a stretch was worked out.")
+(define (%on-page who)
+  (let* ([view (views:current)] [b (and view (views:buffer view))])
+    (unless (and b (routes/page:page? b)) (error who "Not on the page of a route"))
+    view))
 
-;;; The draft
+(define (%planning who)
+  (%on-page who)
+  (when (routes/page:viewing) (error who "A saved route is only looked at; press e to change it")))
 
-(define %state #f)
-(define %undo '())
-(define %redo '())
+(define (%selected who)
+  (%planning who)
+  (or (routes/page:selected) (error who "No point is selected")))
 
-;; What each stretch key came to: #(done longitude latitude height tags
-;; neighbours), or #(failed reason end metres nearest message).
-(define %results (make-hashtable string-hash string=?))
-(define %working (make-hashtable string-hash string=?))
+(define (%points) (let ([s (routes/page:summary)]) (if s (%get s 'points) '())))
 
-(define (%done? result) (and result (eq? (vector-ref result 0) 'done)))
+(define (%sport) (%get (routes/page:summary) 'sport))
 
-(define (%ensure!)
-  (unless %state
-    (let ([state (or (routes/store:draft)
-                     (empty-state 'hiking (brouter:normalize-preferences '())))]
-          [kept (routes/store:stretches)])
-      (set! %state state)
-      (let ([keys (stretch-keys state)])
-        (for-each (lambda (entry)
-                    (if (member (car entry) keys) (hashtable-set! %results (car entry) (cdr entry))))
-          kept)
-        (routes/store:delete-stretches! (filter (lambda (key) (not (member key keys))) (map car kept))))
-      (%schedule!))))
+(define (%preferences) (%get (routes/page:summary) 'preferences))
 
-(define (%change! state)
-  (unless (equal? state %state)
-    (set! %undo (cons %state %undo))
-    (set! %redo '())
-    (%show! state)))
+(define (%redraw . ignored)
+  (when (routes/page:buffer) (routes/page:redraw!)))
 
-(define (%show! state)
-  (set! %state state)
-  (routes/store:write-draft! state)
-  (%schedule!)
-  (changed 'route))
+;;; Showing
 
-(define (undo!)
-  "Takes back the last gesture; returns #f when there is none."
-  (%ensure!)
-  (and (pair? %undo)
-       (let ([state (car %undo)])
-         (set! %redo (cons %state %redo))
-         (set! %undo (cdr %undo))
-         (%show! state)
-         #t)))
+(define (%display! b)
+  (let ([shown (layout:reuse-view b)])
+    (if shown (layout:select! shown) (layout:switch-to-buffer b))))
 
-(define (redo!)
-  "Does again the gesture last taken back; returns #f when there is none."
-  (%ensure!)
-  (and (pair? %redo)
-       (let ([state (car %redo)])
-         (set! %undo (cons %state %undo))
-         (set! %redo (cdr %redo))
-         (%show! state)
-         #t)))
+(define (%show-page! id)
+  (let ([b (routes/page:make!)])
+    (routes/page:show! id)
+    (%display! b)))
 
-;;; Working out stretches
+(commands:define-command (plan)
+  "Opens the route planner on the route being planned."
+  (%show-page! #f))
 
-(define %straight-spacing 30.0)
+(commands:define-command (show)
+  "Lists the saved routes."
+  (%display! (routes/list:open!)))
 
-;; A straight stretch is sampled, so that it has a climb.
-(define (%straight from to)
-  (let* ([n (max 1 (min 2000 (exact (ceiling (/ (brouter:distance from to) %straight-spacing)))))]
-         [longitude (make-flvector (+ n 1))]
-         [latitude (make-flvector (+ n 1))])
-    (do ([i 0 (+ i 1)]) ((> i n))
-      (let ([t (/ (inexact i) n)])
-        (flvector-set! longitude i (+ (car from) (* t (- (car to) (car from)))))
-        (flvector-set! latitude i (+ (cdr from) (* t (- (cdr to) (cdr from)))))))
-    (vector 'done longitude latitude (routes/terrain:heights longitude latitude) (make-vector (+ n 1) '()) '())))
+;;; Gestures on the route
 
-(define (%reason-of c)
-  (if (message-condition? c)
-      (apply format (condition-message c) (if (and (format-condition? c) (irritants-condition? c)) (condition-irritants c) '()))
-      (format "~s" c)))
+(commands:define-command (undo)
+  "Takes back the last gesture on the route."
+  (%planning 'routes:undo)
+  (unless (routes/model:undo!) (ask:message "Nothing to undo")))
 
-(define (%failed reason end metres nearest message)
-  (vector 'failed reason end metres nearest message))
+(commands:define-command (redo)
+  "Does again the gesture last taken back."
+  (%planning 'routes:redo)
+  (unless (routes/model:redo!) (ask:message "Nothing to redo")))
 
-(define (%work leg from to sport preferences)
-  (guard (c [(brouter:failed? c)
-             (let ([reason (brouter:failed-reason c)])
-               (case reason
-                 [(far-from far-to)
-                  (let* ([end (if (eq? reason 'far-from) from to)]
-                         [nearest (guard (c [(brouter:failed? c) #f]) (brouter:nearest end))])
-                    (%failed 'far (if (eq? reason 'far-from) 'from 'to) (and nearest (brouter:distance end nearest)) nearest
-                      "No way is near this point"))]
-                 [else (%failed reason #f #f #f (condition-message c))]))]
-            [(and (not (cancelled? c)) (not (warning-only? c)))
-             (%failed 'engine #f #f #f (%reason-of c))])
-    (cond
-      [(or (eq? leg 'straight) (eq? sport 'hand)) (%straight from to)]
-      [(given? leg) (%failed 'engine #f #f #f "The line kept for this stretch is gone")]
-      [else
-       (let ([way (brouter:route from to sport preferences)])
-         (vector 'done (brouter:way-longitude way) (brouter:way-latitude way) (brouter:way-height way)
-           (brouter:way-tags way) (brouter:way-neighbours way)))])))
-
-(define (%start! key leg from to sport preferences)
-  (hashtable-set! %working key #t)
-  (let ([task (call-as-owner %self
-                (lambda ()
-                  (spawn-task
-                    (lambda (restore)
-                      (let ([result (%work leg from to sport preferences)])
-                        (hashtable-delete! %working key)
-                        (hashtable-set! %results key result)
-                        (when (%done? result) (routes/store:write-stretch! key result))
-                        (changed 'stretches))))))])
-    (when (hashtable-contains? %working key)
-      (hashtable-set! %working key task))))
-
-(define (%schedule!)
-  (let loop ([keys (stretch-keys %state)] [i 0])
-    (unless (null? keys)
-      (let ([key (car keys)])
-        (unless (or (hashtable-contains? %results key) (hashtable-contains? %working key))
-          (let-values ([(from to) (stretch-ends %state i)])
-            (%start! key (list-ref (state-legs %state) i) from to (state-sport %state) (state-preferences %state)))))
-      (loop (cdr keys) (+ i 1)))))
-
-(define (wait)
-  "Pauses the task until every stretch of the route is worked out or has failed."
-  (%ensure!)
-  (let loop ()
-    (let ([task (exists (lambda (key) (hashtable-ref %working key #f)) (stretch-keys %state))])
-      (when task
-        (join-task task)
-        (loop)))))
-
-(define (retry!)
-  "Works out again every stretch that failed."
-  (%ensure!)
-  (let-values ([(keys results) (hashtable-entries %results)])
-    (vector-for-each (lambda (key result) (unless (%done? result) (hashtable-delete! %results key))) keys results))
-  (%schedule!)
-  (changed 'stretches))
-
-(define (%routed-positions)
-  (if (eq? (state-sport %state) 'hand)
-      '()
-      (map point-position (state-points %state))))
-
-(define (needs)
-  "Returns what has to be downloaded before the route's ways can be worked out, as brouter:needs does."
-  (%ensure!)
-  (brouter:needs (%routed-positions)))
-
-(define (neighbour-needs)
-  "Returns a need for each map area beside the route that is not on disk: ways near its edge may be passed over without it."
-  (%ensure!)
-  (let ([table (make-hashtable string-hash string=?)])
-    (for-each (lambda (key)
-                (let ([result (hashtable-ref %results key #f)])
-                  (when (%done? result)
-                    (for-each (lambda (name) (hashtable-set! table name #t)) (vector-ref result 5)))))
-      (stretch-keys %state))
-    (brouter:area-needs (list-sort string<? (vector->list (hashtable-keys table))))))
-
-(define (fetch! . needed)
-  "Downloads NEEDED, or what routes:needs returns, and works out what failed for want of it; call it once the user has agreed."
-  (brouter:fetch! (if (pair? needed) (car needed) (needs)))
-  (retry!))
-
-;;; Reading the route
-
-(define (%results-of state)
-  (map (lambda (key) (hashtable-ref %results key #f)) (stretch-keys state)))
-
-(define (%length-of result)
-  (if (%done? result) (line-length (vector-ref result 1) (vector-ref result 2)) 0.0))
-
-(define (%speed)
-  (cond [(assq (state-sport %state) (speeds)) => cdr]
-        [else (cdr (assq (state-sport %state) default-speeds))]))
-
-(define (figures)
-  "Returns the figures of the route, an association list: distance, climb, descent, highest, lowest and time in metres and seconds, the lengths by slope, surface, way and grade, the warnings, and how many stretches are still being worked out or failed, which the figures leave out."
-  (%ensure!)
-  (let* ([results (%results-of %state)]
-         [figures (route-figures (state-sport %state) (state-preferences %state) (%speed) results)]
-         [points (points)]
-         [far (filter (lambda (p) (cdr (assq 'far p))) points)])
-    (append
-      (map (lambda (entry)
-             (if (eq? (car entry) 'warnings)
-                 (cons 'warnings
-                   (append (cdr entry)
-                     (map (lambda (p)
-                            (list (cons 'kind 'far) (cons 'text "No way is near a point")
-                                  (cons 'at (cdr (assq 'at p))) (cons 'length (cdr (assq 'far p)))))
-                       far)))
-                 entry))
-        figures)
-      (list (cons 'waiting (length (filter not results)))
-            (cons 'failed (length (filter (lambda (r) (and r (not (%done? r)))) results)))))))
-
-(define (profile)
-  "Returns the samples along the worked out stretches: an association list of vectors with an entry for each point, the distance along, longitude, latitude, height, slope, surface, way, grade, tags, stretch and run."
-  (%ensure!)
-  (route-profile (state-sport %state) (%results-of %state)))
-
-(define (stretches)
-  "Returns the stretches of the route, each an association list: its kind, routed, straight or given; its state, done, working or failed; the reason and message of a failure; its line, a list of (longitude . latitude); and its length in metres."
-  (%ensure!)
-  (map (lambda (leg result)
-         (list (cons 'kind (cond [(given? leg) 'given] [(eq? leg 'straight) 'straight] [(eq? (state-sport %state) 'hand) 'straight] [else 'routed]))
-               (cons 'state (cond [(not result) 'working] [(%done? result) 'done] [else 'failed]))
-               (cons 'reason (and result (not (%done? result)) (vector-ref result 1)))
-               (cons 'message (and result (not (%done? result)) (vector-ref result 5)))
-               (cons 'line (if (%done? result)
-                               (let ([longitude (vector-ref result 1)] [latitude (vector-ref result 2)])
-                                 (map (lambda (i) (cons (flvector-ref longitude i) (flvector-ref latitude i)))
-                                   (iota (flvector-length longitude))))
-                               '()))
-               (cons 'length (%length-of result))))
-    (state-legs %state) (%results-of %state)))
-
-;; A failure at either end of a stretch is its point's.
-(define (%far-at i results)
-  (exists (lambda (k end)
-            (and (>= k 0) (< k (length results))
-                 (let ([r (list-ref results k)])
-                   (and r (not (%done? r)) (eq? (vector-ref r 1) 'far) (eq? (vector-ref r 2) end) r))))
-    (list (- i 1) i) '(to from)))
-
-(define (points)
-  "Returns the points of the route, each an association list: its position, name and note, how far in metres it is from any way or #f, the nearest position on a way, and the distance along the route to it."
-  (%ensure!)
-  (let ([results (%results-of %state)])
-    (let loop ([points (state-points %state)] [i 0] [at 0.0] [out '()])
-      (if (null? points)
-          (reverse out)
-          (let ([p (car points)] [far (%far-at i results)])
-            (loop (cdr points) (+ i 1)
-              (+ at (if (< i (length results)) (%length-of (list-ref results i)) 0.0))
-              (cons (list (cons 'position (point-position p)) (cons 'name (point-name p)) (cons 'note (point-note p))
-                          (cons 'far (and far (or (vector-ref far 3) +inf.0)))
-                          (cons 'nearest (and far (vector-ref far 4)))
-                          (cons 'at at))
-                out)))))))
-
-(define (summary)
-  "Returns the route being planned, an association list of its name, sport, preferences, notes, saved id, points and figures, with what has to be downloaded."
-  (%ensure!)
-  (append
-    (list (cons 'name (state-name %state)) (cons 'sport (state-sport %state))
-          (cons 'preferences (state-preferences %state)) (cons 'notes (state-notes %state))
-          (cons 'id (state-id %state)) (cons 'points (points)))
-    (figures)
-    (list (cons 'needs
-            (map (lambda (need)
-                   (list (cons 'kind (brouter:need-kind need)) (cons 'name (brouter:need-name need))
-                         (cons 'title (brouter:need-title need)) (cons 'size (brouter:need-size need))
-                         (cons 'server (brouter:need-server need))))
-              (needs))))))
-
-;;; Gestures
-
-(define (%check-index who i items)
-  (unless (and (fixnum? i) (< -1 i (length items)))
-    (assertion-violation who "not an index" i (length items))))
-
-(define (%check-position who v)
-  (unless (and (pair? v) (real? (car v)) (real? (cdr v)) (<= -180 (car v) 180) (<= -90 (cdr v) 90))
-    (assertion-violation who "not a (longitude . latitude)" v)))
-
-(define (%check-text who v)
-  (unless (or (not v) (string? v)) (assertion-violation who "neither a string nor #f" v)))
-
-(define (%point-of who at name)
-  (%check-position who at)
-  (%check-text who name)
-  (point (position (car at) (cdr at)) name #f))
-
-(define (add-point! at . name)
-  "Adds a point at the (longitude . latitude) AT, named NAME, at the end of the route."
-  (%ensure!)
-  (%change! (append-point %state (%point-of 'routes:add-point! at (and (pair? name) (car name))) #f)))
-
-(define (%distance-to-stretch at i)
-  (let-values ([(from to) (stretch-ends %state i)])
-    (let ([result (list-ref (%results-of %state) i)])
-      (if (%done? result)
-          (let ([longitude (vector-ref result 1)] [latitude (vector-ref result 2)])
-            (let loop ([k 1] [best (brouter:distance at from)])
-              (if (< k (flvector-length longitude))
-                  (loop (+ k 1)
-                    (min best (distance-to-segment at (cons (flvector-ref longitude (- k 1)) (flvector-ref latitude (- k 1)))
-                                (cons (flvector-ref longitude k) (flvector-ref latitude k)))))
-                  best)))
-          (distance-to-segment at from to)))))
-
-(define (insert-point! at . name)
-  "Puts a point at the (longitude . latitude) AT, named NAME, into the stretch nearest to it, or at the end of a route of fewer than two points."
-  (%ensure!)
-  (let ([p (%point-of 'routes:insert-point! at (and (pair? name) (car name)))]
-        [n (length (state-legs %state))])
-    (if (= n 0)
-        (%change! (append-point %state p #f))
-        (let loop ([i 1] [best 0] [most (%distance-to-stretch at 0)])
-          (if (< i n)
-              (let ([d (%distance-to-stretch at i)])
-                (if (< d most) (loop (+ i 1) i d) (loop (+ i 1) best most)))
-              (%change! (insert-point %state (+ best 1) p)))))))
-
-(define (move-point! i at)
-  "Moves the point I to the (longitude . latitude) AT."
-  (%ensure!)
-  (%check-index 'routes:move-point! i (state-points %state))
-  (%check-position 'routes:move-point! at)
-  (%change! (move-point %state i (position (car at) (cdr at)))))
-
-(define (snap-point! i)
-  "Moves the point I, which is far from any way, to the nearest one."
-  (%ensure!)
-  (%check-index 'routes:snap-point! i (state-points %state))
-  (let ([nearest (cdr (assq 'nearest (list-ref (points) i)))])
-    (when nearest (move-point! i nearest))))
-
-(define (delete-points! indices)
-  "Deletes the points at INDICES in one gesture."
-  (%ensure!)
-  (for-each (lambda (i) (%check-index 'routes:delete-points! i (state-points %state))) indices)
-  (%change! (delete-points %state indices)))
-
-(define (delete-point! i)
-  "Deletes the point I; its neighbours are joined."
-  (delete-points! (list i)))
-
-(define (reorder-point! from to)
-  "Moves the point FROM to the place TO in the order of the route."
-  (%ensure!)
-  (%check-index 'routes:reorder-point! from (state-points %state))
-  (%check-index 'routes:reorder-point! to (state-points %state))
-  (%change! (reorder-point %state from to)))
-
-(define (%with-point i change)
-  (let ([points (state-points %state)])
-    (with-state %state 'points (map (lambda (p k) (if (= k i) (change p) p)) points (iota (length points))))))
-
-(define (name-point! i name)
-  "Names the point I, or unnames it when NAME is #f."
-  (%ensure!)
-  (%check-index 'routes:name-point! i (state-points %state))
-  (%check-text 'routes:name-point! name)
-  (%change! (%with-point i (lambda (p) (point-with p name (point-note p))))))
-
-(define (note-point! i note)
-  "Sets the note of the point I, or takes it away when NOTE is #f."
-  (%ensure!)
-  (%check-index 'routes:note-point! i (state-points %state))
-  (%check-text 'routes:note-point! note)
-  (%change! (%with-point i (lambda (p) (point-with p (point-name p) note)))))
-
-(define (set-name! name)
-  "Names the route."
-  (%ensure!)
-  (%check-text 'routes:set-name! name)
-  (%change! (with-state %state 'name name)))
-
-(define (set-notes! notes)
-  "Sets the notes of the route."
-  (%ensure!)
-  (%check-text 'routes:set-notes! notes)
-  (%change! (with-state %state 'notes notes)))
-
-(define (set-straight! i straight?)
-  "Makes the stretch I straight, or follow ways when STRAIGHT? is #f."
-  (%ensure!)
-  (%check-index 'routes:set-straight! i (state-legs %state))
-  (%change! (set-straight %state i straight?)))
-
-(define %lines 0)
-
-(define (%keep-line! longitude latitude height tags)
-  (set! %lines (+ %lines 1))
-  (let* ([now (current-time 'time-utc)]
-         [leg (cons 'given (format "~a.~a.~a" (time-second now) (time-nanosecond now) %lines))]
-         [key (format "~s" leg)]
-         [result (vector 'done longitude latitude height tags '())])
-    (hashtable-set! %results key result)
-    (routes/store:write-stretch! key result)
-    leg))
-
-(define (%flvector-reverse v)
-  (let* ([n (flvector-length v)] [out (make-flvector n)])
-    (do ([i 0 (+ i 1)]) ((= i n) out)
-      (flvector-set! out i (flvector-ref v (- n 1 i))))))
-
-(define (%flip leg)
-  (let ([result (hashtable-ref %results (format "~s" leg) #f)])
-    (if (%done? result)
-        (%keep-line! (%flvector-reverse (vector-ref result 1)) (%flvector-reverse (vector-ref result 2))
-          (%flvector-reverse (vector-ref result 3)) (list->vector (reverse (vector->list (vector-ref result 4)))))
-        'routed)))
-
-(define (reverse!)
+(commands:define-command (reverse)
   "Turns the route round."
-  (%ensure!)
-  (%change! (reverse-route %state %flip)))
+  (%planning 'routes:reverse)
+  (routes/model:reverse!))
 
-(define (close-loop!)
+(commands:define-command (close-loop)
   "Adds a stretch from the last point back to the first."
-  (%ensure!)
-  (%change! (close-loop %state)))
+  (%planning 'routes:close-loop)
+  (routes/model:close-loop!))
 
-(define (out-and-back!)
+(commands:define-command (out-and-back)
   "Comes back to the start the way the route went."
-  (%ensure!)
-  (%change! (out-and-back %state %flip)))
+  (%planning 'routes:out-and-back)
+  (routes/model:out-and-back!))
 
-(define (set-start! i)
-  "Begins a loop at its point I."
-  (%ensure!)
-  (%check-index 'routes:set-start! i (state-points %state))
-  (%change! (set-start %state i)))
+(commands:define-command (clear)
+  "Empties the route; one undo brings it back."
+  (%planning 'routes:clear)
+  (routes/page:select! #f)
+  (routes/model:clear!))
 
-(define (clear!)
-  "Empties the route, keeping its sport and preferences."
-  (%ensure!)
-  (%change! (empty-state (state-sport %state) (state-preferences %state))))
+;;; Choices
 
-(define (set-sport! sport)
-  "Sets the sport, one of hiking, running, cycling, road, gravel, mtb and hand, and works the route out again."
-  (%ensure!)
-  (unless (memq sport sports) (assertion-violation 'routes:set-sport! "not a sport" sport))
-  (%change! (with-state %state 'sport sport)))
+(commands:define-command (choices)
+  "Opens or closes the choices of sport and ways."
+  (%planning 'routes:choices)
+  (routes/page:choose! (not (routes/page:choosing?))))
 
-(define (set-preferences! preferences)
-  "Sets the preferences, an association list that brouter:normalize-preferences accepts, and works the route out again."
-  (%ensure!)
-  (%change! (with-state %state 'preferences (brouter:normalize-preferences preferences))))
+(define (%set-preference! key value)
+  (routes/model:set-preferences! (map (lambda (p) (if (eq? (car p) key) (cons key value) p)) (%preferences))))
 
-;;; Keeping
+(define (%toggle-avoid! what)
+  (let ([avoid (%get (%preferences) 'avoid)])
+    (%set-preference! 'avoid (if (memq what avoid) (remq what avoid) (cons what avoid)))))
 
-(define %sport-labels
-  '((hiking . "Hike") (running . "Run") (cycling . "Ride") (road . "Road ride") (gravel . "Gravel ride")
-    (mtb . "Mountain bike ride") (hand . "Route")))
+(define (%read-label question labels)
+  (ask:choice question (map (lambda (l) (cons (cdr l) (car l))) labels)))
 
-(define (%default-name)
-  (let* ([points (state-points %state)]
-         [first (and (pair? points) (point-name (car points)))]
-         [last (and (pair? points) (point-name (car (last-pair points))))])
+(commands:define-command (set-sport [sport (%read-label "Sport: " routes/screen:sport-labels)])
+  "Sets the sport and works the route out again."
+  (%planning 'routes:set-sport)
+  (routes/model:set-sport! sport))
+
+(commands:define-command (toggle-shortest)
+  "Takes the shortest ways, or the best again."
+  (%planning 'routes:toggle-shortest)
+  (%set-preference! 'way (if (eq? (%get (%preferences) 'way) 'shortest) 'best 'shortest)))
+
+(commands:define-command (set-surface [surface (%read-label "Surface: " '((any . "Any") (paved . "Paved") (unpaved . "Unpaved")))])
+  "Sets the surface the ways should have."
+  (%planning 'routes:set-surface)
+  (%set-preference! 'surface surface))
+
+(commands:define-command (set-trail-grade [grade (ask:choice "Hardest trail: " (map (lambda (n) (cons (format "T~a" n) n)) '(1 2 3 4 5 6)))])
+  "Sets the hardest grade of trail taken on foot."
+  (%planning 'routes:set-trail-grade)
+  (%set-preference! 'trail grade))
+
+(commands:define-command (toggle-signed)
+  "Prefers signed routes, or no longer."
+  (%planning 'routes:toggle-signed)
+  (%set-preference! 'signed (not (%get (%preferences) 'signed))))
+
+(commands:define-command (avoid-main-roads)
+  "Avoids main roads, or no longer."
+  (%planning 'routes:avoid-main-roads)
+  (%toggle-avoid! 'main-roads))
+
+(commands:define-command (avoid-hills)
+  "Avoids hills, or no longer."
+  (%planning 'routes:avoid-hills)
+  (%toggle-avoid! 'hills))
+
+(commands:define-command (avoid-steps)
+  "Avoids steps, or no longer."
+  (%planning 'routes:avoid-steps)
+  (%toggle-avoid! 'steps))
+
+(commands:define-command (avoid-ferries)
+  "Avoids ferries, or no longer."
+  (%planning 'routes:avoid-ferries)
+  (%toggle-avoid! 'ferries))
+
+(define (%change-speed! by)
+  (let* ([sport (%sport)]
+         ;; A step is half a unit as shown.
+         [step (* 0.5 (/ (activities/text:length-metres) 1000.0))])
+    (routes/model:set-speed! sport (max step (+ (routes/model:speed sport) (* by step))))))
+
+(commands:define-command (faster)
+  "Raises the speed on the flat that the times of this sport are worked out from."
+  (%on-page 'routes:faster)
+  (%change-speed! 1))
+
+(commands:define-command (slower)
+  "Lowers the speed on the flat that the times of this sport are worked out from."
+  (%on-page 'routes:slower)
+  (%change-speed! -1))
+
+;;; Downloads
+
+(commands:define-command (download)
+  "Downloads what the route needs, once, after the question on the page."
+  (%planning 'routes:download)
+  (unless (routes/page:ask-download?) (error 'routes:download "Nothing needs downloading"))
+  (unless (routes/page:downloading?)
+    (routes/page:set-downloading! #t)
+    (call-as-owner %self
+      (lambda ()
+        (spawn-task
+          (lambda (restore)
+            (dynamic-wind
+              void
+              (lambda ()
+                (guard (c [(not (or (cancelled? c) (warning-only? c)))
+                           (ask:message (format "The download failed: ~a"
+                                          (if (message-condition? c) (condition-message c) c)))])
+                  (routes/model:fetch!)))
+              (lambda ()
+                (routes/page:set-downloading! #f)
+                (%redraw)))))))))
+
+(commands:define-command (straight-only)
+  "Draws the route with straight lines instead of downloading what ways need."
+  (%planning 'routes:straight-only)
+  (routes/model:set-sport! 'hand))
+
+;;; The search field
+
+(define (%add! text at name insert?)
+  (routes/page:stop-find!)
+  (if insert?
+      (routes/model:insert-point! at name)
+      (routes/model:add-point! at name))
+  (routes/page:refit!))
+
+(commands:define-command (find)
+  "Takes a place, an address or coordinates to search for."
+  (%planning 'routes:find)
+  (routes/page:start-find!))
+
+(commands:define-command (find-cancel)
+  "Leaves the search field."
+  (%on-page 'routes:find-cancel)
+  (routes/page:stop-find!))
+
+(define (%add-chosen! insert?)
+  (let ([found (routes/page:chosen)])
+    (unless found (error 'routes:find "Search first"))
+    (%add! "" (%get found 'position) (%get found 'name) insert?)))
+
+(commands:define-command (find-confirm)
+  "Searches for what the field holds, or adds the place chosen among those found at the end."
+  (%planning 'routes:find-confirm)
+  (let ([text (routes/page:field-text)])
     (cond
-      [(and first last (not (string=? first last))) (string-append first " to " last)]
-      [(or first last (exists point-name points))
-       => (lambda (name) (format "~a by ~a" (cdr (assq (state-sport %state) %sport-labels)) name))]
-      [else (format "~a of ~,1f km" (cdr (assq (state-sport %state) %sport-labels))
-              (/ (cdr (assq 'distance (figures))) 1000))])))
+      [(pair? (routes/page:found)) (%add-chosen! #f)]
+      [(string=? text "") (routes/page:stop-find!)]
+      [else
+       (routes/page:set-found! text 'searching)
+       (call-as-owner %self
+         (lambda ()
+           (spawn-task
+             (lambda (restore)
+               (let ([found (guard (c [(not (or (cancelled? c) (warning-only? c)))
+                                       (ask:message (format "The search failed: ~a" (if (message-condition? c) (condition-message c) c)))
+                                       #f])
+                              (routes/model:search text))])
+                 (when (and (routes/page:finding?) (string=? text (routes/page:field-text)))
+                   (routes/page:set-found! text found)))))))])))
 
-;; Saving is no gesture: the draft, and every state undo can return to,
-;; learn the id it was saved under.
-(define (%saved-as! old id name)
-  (let ([rename (lambda (s) (if (equal? (state-id s) old) (with-state s 'id id) s))])
-    (set! %undo (map rename %undo))
-    (set! %redo (map rename %redo))
-    (set! %state (with-state %state 'id id 'name name))
-    (routes/store:write-draft! %state)
-    (changed 'route)))
+(commands:define-command (find-add-on-way)
+  "Adds the place chosen into the stretch nearest to it."
+  (%planning 'routes:find-add-on-way)
+  (%add-chosen! #t))
 
-(define (%save! id name)
-  (wait)
-  (let ([name (or name (state-name %state) (%default-name))])
-    (let* ([figures (figures)]
-           [old (state-id %state)]
-           [kept (filter values
-                   (map (lambda (key)
-                          (let ([result (hashtable-ref %results key #f)])
-                            (and (%done? result) (cons key result))))
-                     (stretch-keys %state)))]
-           [saved (routes/store:save-route! id name (state-sport %state)
-                    (cdr (assq 'distance figures)) (cdr (assq 'climb figures))
-                    (with-state %state 'name name) kept)])
-      (%saved-as! old saved name)
-      saved)))
+(commands:define-command (find-next)
+  "Chooses the place found after."
+  (%on-page 'routes:find-next)
+  (routes/page:move-choice! 1))
 
-(define (save!)
-  "Saves the route over the one it was opened or saved as, or as a new one, and returns its id."
-  (%ensure!)
-  (%save! (state-id %state) #f))
+(commands:define-command (find-previous)
+  "Chooses the place found before."
+  (%on-page 'routes:find-previous)
+  (routes/page:move-choice! -1))
 
-(define (save-as! name)
-  "Saves the route as a new one named NAME, and returns its id."
-  (%ensure!)
-  (unless (string? name) (assertion-violation 'routes:save-as! "not a string" name))
-  (%save! #f name))
+(commands:define-command (add-here)
+  "Adds the place where this device is at the end of the route."
+  (%planning 'routes:add-here)
+  (routes/page:set-locating! #t)
+  (map:locate! (routes/page:the-map)))
 
-(define (saved)
-  "Returns the saved routes, newest first, each an association list of id, name, sport, distance, climb, created and changed."
-  (routes/store:summaries #f))
+(define (%read-place question)
+  (let ([places (routes/model:places)])
+    (when (null? places) (error 'routes:add-saved-place "No places are saved yet"))
+    (ask:choice question (map (lambda (p) (cons (car p) p)) places))))
 
-(define (deleted)
-  "Returns the deleted routes that routes:restore! brings back."
-  (routes/store:summaries #t))
+(commands:define-command (add-saved-place [place (%read-place "Add saved place: ")])
+  "Adds a saved place at the end of the route."
+  (%planning 'routes:add-saved-place)
+  (%add! "" (cdr place) (car place) #f))
 
-(define (%check-saved who id)
-  (unless (and (fixnum? id) (routes/store:summary id)) (assertion-violation who "not a saved route's id" id)))
+(commands:define-command (save-place [name (ask:line "Save the place as: ")])
+  "Keeps the selected point under a name, to be found by it."
+  (let ([i (%selected 'routes:save-place)])
+    (routes/model:save-place! name (%get (list-ref (%points) i) 'position))
+    (ask:message (format "Saved the place ~a" name))))
 
-(define (open! id)
-  "Makes the saved route ID the route being planned, its lines as they were saved."
-  (%ensure!)
-  (%check-saved 'routes:open! id)
-  (let ([route (routes/store:load-route id)])
-    (unless route (assertion-violation 'routes:open! "a deleted route" id))
-    (for-each (lambda (entry)
-                (hashtable-set! %results (car entry) (cdr entry))
-                (routes/store:write-stretch! (car entry) (cdr entry)))
-      (cdr route))
-    (%change! (with-state (car route) 'id id 'name (cdr (assq 'name (routes/store:summary id)))))))
+(commands:define-command (delete-saved-place [place (%read-place "Forget saved place: ")])
+  "Forgets a saved place."
+  (routes/model:delete-place! (car place)))
 
-(define (rename! id name)
-  "Names the saved route ID."
-  (%ensure!)
-  (%check-saved 'routes:rename! id)
-  (unless (string? name) (assertion-violation 'routes:rename! "not a string" name))
-  (routes/store:rename-route! id name)
-  (when (equal? (state-id %state) id)
-    (%saved-as! id id name)))
+;;; Points
 
-(define (copy! id . name)
-  "Copies the saved route ID as NAME and returns the copy's id."
-  (%check-saved 'routes:copy! id)
-  (routes/store:copy-route! id (if (pair? name) (car name) (format "~a, copy" (cdr (assq 'name (routes/store:summary id)))))))
+(define (%move-selection! by)
+  (%on-page 'routes:next-point)
+  (let ([n (length (%points))] [i (routes/page:selected)])
+    (when (> n 0)
+      (routes/page:select! (if i (max 0 (min (- n 1) (+ i by))) (if (> by 0) 0 (- n 1)))))))
 
-(define (delete! id)
-  "Deletes the saved route ID; routes:restore! brings it back."
-  (%check-saved 'routes:delete! id)
-  (routes/store:set-deleted! id #t))
+(commands:define-command (next-point)
+  "Selects the point after."
+  (%move-selection! 1))
 
-(define (restore! id)
-  "Brings the deleted route ID back."
-  (%check-saved 'routes:restore! id)
-  (routes/store:set-deleted! id #f))
+(commands:define-command (previous-point)
+  "Selects the point before."
+  (%move-selection! -1))
 
-;;; Places
+(define (%name! i)
+  (routes/form:show! i))
 
-(define (save-place! name at)
-  "Keeps the (longitude . latitude) AT under NAME, to be found by it."
-  (unless (string? name) (assertion-violation 'routes:save-place! "not a string" name))
-  (%check-position 'routes:save-place! at)
-  (routes/store:save-place! name at))
+(commands:define-command (name-point)
+  "Names the selected point and writes its note."
+  (%name! (%selected 'routes:name-point)))
 
-(define (places)
-  "Returns the saved places, pairs of a name and a (longitude . latitude)."
-  (routes/store:places))
+(define (%toggle-straight! i)
+  (let ([stretches (routes/page:stretches)])
+    (unless (< i (length stretches)) (error 'routes:toggle-straight "No stretch follows the last point"))
+    (routes/model:set-straight! i (not (eq? (%get (list-ref stretches i) 'kind) 'straight)))))
 
-(define (delete-place! name)
-  "Forgets the saved place NAME."
-  (routes/store:delete-place! name))
+(commands:define-command (toggle-straight)
+  "Makes the stretch after the selected point straight, or follow ways again; downloads nothing when the page asks to."
+  (if (routes/page:ask-download?)
+      (commands:run straight-only)
+      (%toggle-straight! (%selected 'routes:toggle-straight))))
 
-(define (%contains? text part)
-  (let ([text (string-downcase text)] [part (string-downcase part)])
-    (let loop ([i 0])
-      (and (<= (+ i (string-length part)) (string-length text))
-           (or (string=? part (substring text i (+ i (string-length part)))) (loop (+ i 1)))))))
+(define (%move-point! i by)
+  (let ([j (+ i by)])
+    (when (< -1 j (length (%points)))
+      (routes/model:reorder-point! i j)
+      (routes/page:select! j))))
 
-(define (%near)
-  (%ensure!)
-  (and (pair? (state-points %state)) (point-position (car (last-pair (state-points %state))))))
+(commands:define-command (move-point-earlier)
+  "Moves the selected point earlier in the route."
+  (%move-point! (%selected 'routes:move-point-earlier) -1))
 
-(define (%found name detail kind at)
-  (list (cons 'name name) (cons 'detail detail) (cons 'kind kind) (cons 'position at)))
+(commands:define-command (move-point-later)
+  "Moves the selected point later in the route."
+  (%move-point! (%selected 'routes:move-point-later) 1))
 
-(define (search text)
-  "Returns the places TEXT names, each an association list of name, detail, kind and position: the coordinates it writes, or else saved places holding it and what the search service finds, asked only here."
-  (unless (string? text) (assertion-violation 'routes:search "not a string" text))
+(define (%delete! i)
+  (routes/model:delete-point! i)
+  (let ([n (- (length (%points)) 1)])
+    (routes/page:select! (and (routes/page:selected) (> n 0) (min i (- n 1))))))
+
+(commands:define-command (delete-point)
+  "Deletes the selected point; its neighbours are joined."
+  (%delete! (%selected 'routes:delete-point)))
+
+(commands:define-command (retry)
+  "Works out again every stretch that failed."
+  (%planning 'routes:retry)
+  (routes/model:retry!))
+
+;;; Saved routes, from the page
+
+(commands:define-command (save)
+  "Saves the route over the one it was opened or saved as, or as a new one."
+  (%planning 'routes:save)
+  (routes/model:save!)
+  (ask:message "Saved"))
+
+(commands:define-command (save-as [name (ask:line "Save as: ")])
+  "Saves the route as a new one."
+  (%planning 'routes:save-as)
+  (routes/model:save-as! name)
+  (ask:message (format "Saved ~a" name)))
+
+(commands:define-command (rename [name (ask:line "Name the route: ")])
+  "Names the route."
+  (%planning 'routes:rename)
+  (routes/model:set-name! name))
+
+(define (%gpx-path title)
+  (let ([path (files:expanded-path (ask:new-file-name (format "Export ~a as GPX to: " title)))])
+    (if (string=? "" (path-extension path)) (string-append path ".gpx") path)))
+
+(define (%export! id title)
+  (let ([path (%gpx-path title)])
+    (routes/model:export-gpx! path id)
+    (ask:message (format "Wrote ~a" path))))
+
+(commands:define-command (export-gpx)
+  "Writes the route on the page to a GPX file."
+  (%on-page 'routes:export-gpx)
+  (%export! (routes/page:viewing) (%get (routes/page:summary) 'title)))
+
+(define (%import-path)
+  (files:expanded-path (ask:file-name "Import GPX: ")))
+
+(commands:define-command (import-gpx [path (%import-path)])
+  "Makes a GPX file the route being planned, and shows it."
+  (routes/model:import-gpx! path)
+  (%show-page! #f)
+  (routes/page:refit!))
+
+(commands:define-command (change)
+  "Starts changing the saved route looked at."
+  (%on-page 'routes:change)
+  (let ([id (routes/page:viewing)])
+    (unless id (error 'routes:change "This is the route being planned"))
+    (routes/model:open! id)
+    (routes/page:show! #f)))
+
+(commands:define-command (copy)
+  "Copies the saved route looked at, and shows the copy."
+  (%on-page 'routes:copy)
+  (let ([id (routes/page:viewing)])
+    (unless id (error 'routes:copy "This is the route being planned"))
+    (routes/page:show! (routes/model:copy! id))))
+
+(commands:define-command (activate)
+  "Downloads what the page asks to, or fits the map to the selected point."
+  (%on-page 'routes:activate)
   (cond
-    [(parse-coordinates text) => (lambda (at) (list (%found text "" "coordinates" at)))]
-    [else
-     (append
-       (map (lambda (p) (%found (car p) "" "saved" (cdr p)))
-         (filter (lambda (p) (%contains? (car p) text)) (places)))
-       (routes/search:photon text (%near)))]))
+    [(routes/page:ask-download?) (commands:run download)]
+    [(routes/page:selected)
+     => (lambda (i) (map:fit-places! (routes/page:the-map) (list (%get (list-ref (%points) i) 'position))))]))
 
-(define (%place who v)
+(commands:define-command (refresh)
+  "Works out the page again. It follows every change by itself."
+  (routes/page:redraw!))
+
+(commands:define-command (quit-selection)
+  "Drops the selected point or the choices, else quits as C-g does."
+  (%on-page 'routes:quit-selection)
   (cond
-    [(and (pair? v) (real? (car v))) (%check-position who v) (cons v #f)]
-    [(string? v)
-     (cond
-       [(parse-coordinates v) => (lambda (at) (cons at #f))]
-       [(find (lambda (p) (string-ci=? (car p) v)) (places)) => (lambda (p) (cons (cdr p) (car p)))]
-       [else
-        (let ([found (routes/search:photon v (%near))])
-          (when (null? found) (errorf who "no place is found for ~s" v))
-          (cons (cdr (assq 'position (car found))) (cdr (assq 'name (car found)))))])]
-    [else (assertion-violation who "neither a (longitude . latitude) nor a place's name" v)]))
+    [(routes/page:choosing?) (routes/page:choose! #f)]
+    [(routes/page:selected) (routes/page:select! #f)]
+    [else (commands:run keys:keyboard-quit)]))
 
-(define (plan! places . rest)
-  "Plans a route from the first of PLACES through the rest to the last, each a (longitude . latitude), coordinates or a place's name, waits for it, and returns routes:summary. SPORT and PREFERENCES follow, and then FETCH?, which downloads what is needed without asking; without it the summary's needs list what to ask for. The route replaces the one being planned, which one undo brings back."
-  (%ensure!)
-  (unless (and (list? places) (>= (length places) 2))
-    (assertion-violation 'routes:plan! "not two places or more" places))
-  (let* ([sport (if (pair? rest) (car rest) (state-sport %state))]
-         [preferences (if (and (pair? rest) (pair? (cdr rest))) (cadr rest) '())]
-         [fetch? (and (pair? rest) (pair? (cdr rest)) (pair? (cddr rest)) (caddr rest))])
-    (unless (memq sport sports) (assertion-violation 'routes:plan! "not a sport" sport))
-    (let* ([preferences (brouter:normalize-preferences preferences)]
-           [found (map (lambda (p) (%place 'routes:plan! p)) places)]
-           [points (map (lambda (f) (%point-of 'routes:plan! (car f) (cdr f))) found)])
-      ;; The downloads are made before the stretches are asked for, so
-      ;; nothing fails for want of them.
-      (when (and fetch? (not (eq? sport 'hand)))
-        (brouter:fetch! (brouter:needs (map point-position points))))
-      (%change! (with-state (empty-state sport preferences)
-                  'points points 'legs (map (lambda (p) 'routed) (cdr points))))
-      (when fetch? (retry!))
-      (wait)
-      (summary))))
+;;; Clicks on the page
 
-;;; GPX
+(define (%split text)
+  (let loop ([i 0])
+    (cond
+      [(= i (string-length text)) (values text "")]
+      [(char=? #\: (string-ref text i)) (values (substring text 0 i) (substring text (+ i 1) (string-length text)))]
+      [else (loop (+ i 1))])))
 
-(define (%anchors line)
-  (let ([positions (vector-map (lambda (p) (cons (vector-ref p 0) (vector-ref p 1))) line)])
-    (let try ([tolerance 100])
-      (let ([kept (simplify positions tolerance)])
-        (if (> (length kept) 40) (try (* 2 tolerance)) kept)))))
+(define (%clicked event)
+  (let* ([posn (keys:event-start event)] [view (views:posn-view posn)] [part (views:posn-part posn)])
+    (values view part)))
 
-;; The waypoints within 250 m of the line, as pairs of the index of its
-;; nearest point not yet taken and the waypoint. A point planned that far
-;; from any way is accepted, so an exported one must come back.
-(define (%on-line line waypoints)
-  (let loop ([waypoints waypoints] [taken '()])
-    (if (null? waypoints)
-        (reverse taken)
-        (let* ([w (car waypoints)] [at (cons (vector-ref w 0) (vector-ref w 1))])
-          (let find ([i 0] [best #f] [most 250.0])
-            (if (< i (vector-length line))
-                (let ([d (brouter:distance at (cons (vector-ref (vector-ref line i) 0) (vector-ref (vector-ref line i) 1)))])
-                  (if (and (< d most) (not (assv i taken)))
-                      (find (+ i 1) i d)
-                      (find (+ i 1) best most)))
-                (loop (cdr waypoints) (if best (cons (cons best w) taken) taken))))))))
+(define (%press-part! part)
+  (let-values ([(name rest) (%split part)])
+    (let ([number (lambda () (string->number rest))] [symbol (lambda () (string->symbol rest))])
+      (cond
+        [(string=? name "find") (commands:run find)]
+        [(string=? name "found")
+         (let ([found (routes/page:found)])
+           (when (and (pair? found) (< (number) (length found)))
+             (let ([f (list-ref found (number))])
+               (%add! "" (%get f 'position) (%get f 'name) #f))))]
+        [(string=? name "add-end") (%add-chosen! #f)]
+        [(string=? name "add-way") (%add-chosen! #t)]
+        [(string=? name "locate-add") (commands:run add-here)]
+        [(string=? name "places") (commands:run add-saved-place)]
+        [(string=? name "point") (routes/page:select! (if (eqv? (number) (routes/page:selected)) #f (number)))]
+        [(string=? name "name") (%name! (number))]
+        [(string=? name "straight") (%toggle-straight! (number))]
+        [(string=? name "up") (%move-point! (number) -1)]
+        [(string=? name "down") (%move-point! (number) 1)]
+        [(string=? name "delete") (%delete! (number))]
+        [(string=? name "snap") (routes/model:snap-point! (number))]
+        [(string=? name "straight-to")
+         ;; The point is joined both ways, in one gesture.
+         (let ([i (number)] [n (length (routes/page:stretches))])
+           (routes/model:set-straight! (filter (lambda (k) (< -1 k n)) (list (- i 1) i)) #t))]
+        [(string=? name "retry") (commands:run retry)]
+        [(string=? name "avoid") (%set-preference! 'avoid (cons (symbol) (remq (symbol) (%get (%preferences) 'avoid))))]
+        [(string=? name "fit")
+         (let-values ([(at length-text) (%split rest)])
+           (let ([places (routes/page:part-places (string->number at) (string->number length-text))])
+             (when (pair? places) (map:fit-places! (routes/page:the-map) places))))]
+        [(string=? name "colour") (routes/page:set-colour! (symbol))]
+        [(string=? name "out") (routes/page:bring-out! (number))]
+        [(string=? name "choices") (commands:run choices)]
+        [(string=? name "sport") (routes/model:set-sport! (symbol))]
+        [(string=? name "way") (%set-preference! 'way (symbol))]
+        [(string=? name "surface") (%set-preference! 'surface (symbol))]
+        [(string=? name "trail") (%set-preference! 'trail (number))]
+        [(string=? name "signed") (commands:run toggle-signed)]
+        [(string=? name "avoid-pref") (%toggle-avoid! (symbol))]
+        [(string=? name "faster") (commands:run faster)]
+        [(string=? name "slower") (commands:run slower)]
+        [(string=? name "save") (commands:run save)]
+        [(string=? name "change") (commands:run change)]
+        [(string=? name "copy") (commands:run copy)]
+        [(string=? name "download") (commands:run download)]
+        [(string=? name "straight-only") (commands:run straight-only)]
+        [(string=? name "undo") (commands:run undo)]
+        [(string=? name "redo") (commands:run redo)]
+        [(string=? name "reverse") (commands:run reverse)]
+        [(string=? name "close") (commands:run close-loop)]
+        [(string=? name "back") (commands:run out-and-back)]
+        [(string=? name "clear") (commands:run clear)]
+        [(string=? name "menu") (commands:run show-menu)]))))
 
-(define (%filled-heights line)
-  (let* ([n (vector-length line)]
-         [longitude (make-flvector n)] [latitude (make-flvector n)] [height (make-flvector n)])
-    (do ([i 0 (+ i 1)]) ((= i n))
-      (let ([p (vector-ref line i)])
-        (flvector-set! longitude i (vector-ref p 0))
-        (flvector-set! latitude i (vector-ref p 1))
-        (flvector-set! height i (vector-ref p 2))))
-    (when (exists (lambda (p) (flnan? (vector-ref p 2))) (vector->list line))
-      (let ([ground (routes/terrain:heights longitude latitude)])
-        (do ([i 0 (+ i 1)]) ((= i n))
-          (when (flnan? (flvector-ref height i)) (flvector-set! height i (flvector-ref ground i))))))
-    (values longitude latitude height)))
+(commands:define-command (press [event (keys:command-event)])
+  "Does what the button or row clicked on the page of a route is for."
+  (let-values ([(view part) (%clicked event)])
+    (when (and view part)
+      (layout:select! view)
+      (views:with-view view
+        ;; A click leaves the field, unless it is one on what the field found.
+        (let-values ([(name rest) (%split part)])
+          (unless (member name '("find" "found" "add-end" "add-way"))
+            (routes/page:stop-find!)))
+        (%press-part! part)))))
 
-(define (%slice v from to)
-  (let ([out (make-flvector (+ 1 (- to from)))])
-    (do ([i from (+ i 1)]) ((> i to) out)
-      (flvector-set! out (- i from) (flvector-ref v i)))))
+;;; The list
 
-(define (%sport-of type)
-  (let ([sport (and type (string->symbol (string-downcase type)))])
-    (if (memq sport sports) sport (state-sport %state))))
+(define (%on-list who)
+  (let* ([view (views:current)] [b (and view (views:buffer view))])
+    (unless (and b (eq? b (routes/list:buffer))) (error who "Not in the list of routes"))
+    view))
 
-(define (%imported data)
-  (let* ([line (list->vector (gpx-line data))]
-         [state (empty-state (%sport-of (gpx-type data)) (state-preferences %state))]
-         [state (with-state state 'name (gpx-name data) 'notes (gpx-notes data))]
-         [waypoints (gpx-waypoints data)])
-    (if (< (vector-length line) 2)
-        (let ([points (map (lambda (w) (point (position (vector-ref w 0) (vector-ref w 1)) (vector-ref w 2) (vector-ref w 3)))
-                        waypoints)])
-          (with-state state 'points points 'legs (map (lambda (p) 'routed) (if (null? points) '() (cdr points)))))
-        (let*-values ([(named) (%on-line line waypoints)]
-                      [(indices) (let unique ([sorted (list-sort < (append (list 0 (- (vector-length line) 1)) (map car named) (%anchors line)))])
-                                   (cond [(null? (cdr sorted)) sorted]
-                                         [(= (car sorted) (cadr sorted)) (unique (cdr sorted))]
-                                         [else (cons (car sorted) (unique (cdr sorted)))]))]
-                      [(longitude latitude height) (%filled-heights line)])
-          (with-state state
-            'points (map (lambda (i)
-                           (let ([w (cond [(assv i named) => cdr] [else #f])])
-                             (if w
-                                 (point (position (vector-ref w 0) (vector-ref w 1)) (vector-ref w 2) (vector-ref w 3))
-                                 (point (position (flvector-ref longitude i) (flvector-ref latitude i)) #f #f))))
-                      indices)
-            'legs (map (lambda (from to)
-                         (%keep-line! (%slice longitude from to) (%slice latitude from to) (%slice height from to)
-                           (make-vector (+ 1 (- to from)) '())))
-                    (list-head indices (- (length indices) 1)) (cdr indices)))))))
+(define (%entry who)
+  (or (routes/list:entry-at (%on-list who)) (error who "No route here")))
 
-(define (%read-bytes path)
-  (call-with-port (open-file-input-port path) (lambda (p) (let ([b (get-bytevector-all p)]) (if (eof-object? b) #vu8() b)))))
+(define (%saved-entry who)
+  (let ([id (%entry who)])
+    (unless (fixnum? id) (error who "This is the route being planned"))
+    id))
 
-(define (import-gpx! path)
-  "Makes the GPX file at PATH the route being planned, its line kept as it came with points found on it, and its waypoints beside the line naming points where the file puts them; one undo brings back the route before."
-  (%ensure!)
-  (let ([data (read-gpx (%read-bytes path))])
-    (%change! (%imported data))
-    (when (exists (lambda (p) (eq? p 'routed)) (state-legs %state)) (wait))))
+;; The marked routes, or else the one at point.
+(define (%chosen-ids who)
+  (%on-list who)
+  (if (pair? (routes/list:marked)) (routes/list:marked) (list (%saved-entry who))))
 
-(define (%line)
-  (let loop ([results (%results-of %state)] [out '()])
-    (if (null? results)
-        (reverse out)
-        (let ([longitude (vector-ref (car results) 1)]
-              [latitude (vector-ref (car results) 2)]
-              [height (vector-ref (car results) 3)])
-          (let take ([i 0] [out out])
-            (if (< i (flvector-length longitude))
-                (let ([p (vector (flvector-ref longitude i) (flvector-ref latitude i) (flvector-ref height i))])
-                  (take (+ i 1)
-                    (if (and (= i 0) (pair? out) (= (vector-ref (car out) 0) (vector-ref p 0)) (= (vector-ref (car out) 1) (vector-ref p 1)))
-                        out
-                        (cons p out))))
-                (loop (cdr results) out)))))))
+(define (%open-entry! id)
+  (%show-page! (if (eq? id 'draft) #f id)))
 
-(define (export-gpx! path)
-  "Writes the route to PATH as GPX: its line with heights, as a track or, by routes:gpx-as, a route, and its named points."
-  (%ensure!)
-  (wait)
-  (unless (for-all %done? (%results-of %state))
-    (errorf 'routes:export-gpx! "some stretches have no way, so the line is not whole"))
-  (let ([text (gpx-text (or (state-name %state) (%default-name)) (state-notes %state)
-                (symbol->string (state-sport %state)) (%line)
-                (filter values
-                  (map (lambda (p)
-                         (and (or (point-name p) (point-note p))
-                              (let ([at (point-position p)]) (vector (car at) (cdr at) (point-name p) (point-note p)))))
-                    (state-points %state)))
-                (gpx-as))]
-        [temporary (string-append path ".new")])
-    (call-with-port (open-file-output-port temporary (file-options no-fail) (buffer-mode block) (make-transcoder (utf-8-codec)))
-      (lambda (p) (put-string p text)))
-    (rename-file temporary path)))
+(commands:define-command (list-open)
+  "Shows the route at point: a saved one as it was saved, or the route being planned."
+  (%open-entry! (%entry 'routes:list-open)))
+
+(commands:define-command (list-plan)
+  "Plans a new route; one undo brings back the route planned before."
+  (let ([draft (routes/model:summary)])
+    (when (pair? (%get draft 'points)) (routes/model:clear!)))
+  (%show-page! #f))
+
+(commands:define-command (list-rename [name (ask:line "Rename to: " (routes/list:name-of (%saved-entry 'routes:list-rename)))])
+  "Renames the saved route at point."
+  (routes/model:rename! (%saved-entry 'routes:list-rename) name)
+  (routes/list:refresh!))
+
+(commands:define-command (list-copy)
+  "Copies the saved route at point."
+  (routes/model:copy! (%saved-entry 'routes:list-copy))
+  (routes/list:refresh!))
+
+(commands:define-command (list-mark)
+  "Marks the route at point, or unmarks it, and goes to the next."
+  (routes/list:toggle-mark! (%saved-entry 'routes:list-mark))
+  (commands:run editing:next-logical-line))
+
+(commands:define-command (list-delete)
+  "Deletes the marked routes, or the one at point; u takes them back."
+  (let ([ids (%chosen-ids 'routes:list-delete)])
+    (for-each routes/model:delete! ids)
+    (routes/list:note-deleted! ids)
+    (routes/list:clear-marks!)
+    (routes/list:refresh!)
+    (ask:message (if (null? (cdr ids)) "Deleted; u takes it back" (format "Deleted ~a; u takes them back" (length ids))))))
+
+(define (%read-deleted)
+  (let ([deleted (routes/model:deleted)])
+    (when (null? deleted) (error 'routes:list-take-back "No route was deleted"))
+    (ask:choice "Take back: " (map (lambda (e) (cons (%get e 'name) (%get e 'id))) deleted))))
+
+(commands:define-command (list-take-back)
+  "Takes back what was last deleted, or a deleted route chosen by name."
+  (%on-list 'routes:list-take-back)
+  (let ([ids (or (routes/list:take-deleted!) (list (%read-deleted)))])
+    (for-each routes/model:restore! ids)
+    (routes/list:refresh!)))
+
+(commands:define-command (list-export)
+  "Writes the route at point to a GPX file."
+  (let* ([id (%entry 'routes:list-export)] [id (and (fixnum? id) id)])
+    (%export! id (or (and id (routes/list:name-of id)) (%get (routes/model:summary) 'title)))))
+
+(commands:define-command (list-filter)
+  "Takes text to filter the routes by name or sport."
+  (%on-list 'routes:list-filter)
+  (routes/list:start-filter!))
+
+(commands:define-command (list-filter-done)
+  "Keeps the filter as typed."
+  (%on-list 'routes:list-filter-done)
+  (routes/list:end-filter! #f))
+
+(commands:define-command (list-filter-cancel)
+  "Empties the filter."
+  (%on-list 'routes:list-filter-cancel)
+  (routes/list:end-filter! #t))
+
+(commands:define-command (list-sort [column (%read-label "Sort by: " routes/list:columns)])
+  "Sorts the list by a column, or the other way when it is already."
+  (%on-list 'routes:list-sort)
+  (routes/list:sort-by! column))
+
+(commands:define-command (press-list [event (keys:command-event)])
+  "Does what the button or heading clicked in the list of routes is for."
+  (let-values ([(view part) (%clicked event)])
+    (when (and view part)
+      (layout:select! view)
+      (views:with-view view
+        (let-values ([(name rest) (%split part)])
+          (cond
+            [(string=? name "plan") (commands:run list-plan)]
+            [(string=? name "import") (commands:run import-gpx)]
+            [(string=? name "filter") (commands:run list-filter)]
+            [(string=? name "sort") (routes/list:sort-by! (string->symbol rest))]))))))
+
+(commands:define-command (open-row [event (keys:command-event)])
+  "Shows the route clicked in the list of routes."
+  (let* ([posn (keys:event-start event)] [view (views:posn-view posn)] [at (views:posn-point posn)])
+    (when (and view at)
+      (layout:select! view)
+      (views:set-point! view at)
+      (views:with-view view
+        (let ([id (routes/list:entry-at view)])
+          (when id (%open-entry! id)))))))
+
+;;; Menus
+
+(transient:define-menu menu "What the page of a route shows, and what is done on it.")
+(transient:define-menu list-menu "What is done in the list of routes.")
+
+(commands:define-command (show-menu)
+  "Shows the menu of everything the page of a route can do."
+  (%on-page 'routes:show-menu)
+  (transient:show! menu))
+
+(commands:define-command (show-list-menu)
+  "Shows the menu of everything the list of routes can do."
+  (%on-list 'routes:show-list-menu)
+  (transient:show! list-menu))
+
+;;; Modes while something takes keys
+
+(modes:define-minor-mode looks-at-saved? "Whether the page of a route shows a saved one as it was saved."
+  (state () (let ([b (buffers:current)]) (and b (routes/page:page? b) (routes/page:viewing) #t)))
+  (depth -5)
+  (keymap routes/page:view-keymap))
+
+(modes:define-minor-mode takes-search? "Whether the search field of a route's page takes text."
+  (state () (and (routes/page:finding?) (routes/page:page? (buffers:current))))
+  (depth -10)
+  (keymap routes/page:find-keymap))
+
+(modes:define-minor-mode takes-routes-filter? "Whether the filter of the list of routes takes text."
+  (state () (and (routes/list:finding?) (eq? (buffers:current) (routes/list:buffer))))
+  (depth -10)
+  (keymap routes/list:filter-keymap))
+
+;;; Keys and hooks
+
+(define (%bind-click! keymap command)
+  (for-each (lambda (key) (keys:bind! keymap key command)) '("<mouse-1>" "<double-mouse-1>"))
+  (for-each (lambda (key) (keys:bind! keymap key keys:ignore)) '("<down-mouse-1>" "<double-down-mouse-1>" "<drag-mouse-1>")))
+
+(define (%bind! keymap bindings)
+  (for-each (lambda (b) (keys:bind! keymap (car b) (cdr b))) bindings))
+
+(define (%pressed m . ignored)
+  (and (eq? m (routes/page:the-map)) (not (routes/page:viewing))))
+
+(define (%leave-map!)
+  (let ([b (routes/page:buffer)])
+    (when b (for-each (lambda (view) (views:set-point! view 0)) (views:showing b)))))
+
+(define (%ground-pressed m place modifiers)
+  (when (%pressed m)
+    (routes/page:stop-find!)
+    (routes/model:add-point! place)
+    (%leave-map!)))
+
+(define (%line-pressed m from to place modifiers)
+  (when (%pressed m)
+    (routes/page:stop-find!)
+    (routes/model:insert-point! place #f from)
+    (%leave-map!)))
+
+(define (%point-pressed m key)
+  (when (eq? m (routes/page:the-map))
+    (routes/page:select! (if (eqv? key (routes/page:selected)) #f key))
+    (%leave-map!)))
+
+(define (%point-dragged m key place)
+  (when (%pressed m)
+    (routes/model:move-point! key place)
+    (routes/page:select! key)))
+
+(define (%line-dragged m from to place)
+  (when (%pressed m)
+    (routes/model:insert-point! place #f from)))
+
+(define (%located m place accuracy)
+  (when (and (%pressed m) (routes/page:locating?))
+    (routes/page:set-locating! #f)
+    (routes/model:add-point! place)))
+
+(define (%switched m)
+  (when (eq? m (routes/page:the-map)) (routes/page:map-switched!)))
+
+(define (%changed what)
+  (%redraw)
+  (when (routes/list:buffer) (routes/list:refresh!)))
+
+(define (%units-changed)
+  (%redraw)
+  (when (routes/list:buffer) (routes/list:refresh!)))
+
+(define (%revert-by-refresh)
+  (options:set-local! buffers:revert-function refresh views:cursor-visible #f))
+
+;; A raise here would skip the advice inside, which draws every client.
+(define %filtered "")
+
+(define (%batch-ended ended)
+  (guard (c [(not (or (cancelled? c) (warning-only? c))) (report c)])
+    (when (routes/list:finding?)
+      (let ([text (routes/list:filter-text)])
+        (unless (string=? text %filtered)
+          (set! %filtered text)
+          (routes/list:retype!)))))
+  (ended))
+
+(transient:add! menu "Route"
+  (transient:command "C-x C-s" "Save" save)
+  (transient:command "C-x C-w" "Save as" save-as)
+  (transient:command "R" "Name it" rename)
+  (transient:command "x" "Export GPX" export-gpx)
+  (transient:command "i" "Import GPX" import-gpx)
+  (transient:command "e" "Change the saved route" change))
+(transient:add! menu "Shape"
+  (transient:command "/" "Find a place" find)
+  (transient:command "G" "Add this device's place" add-here)
+  (transient:command "P" "Add a saved place" add-saved-place)
+  (transient:command "S" "Save the selected point as a place" save-place)
+  (transient:command "r" "Reverse" reverse)
+  (transient:command "l" "Close the loop" close-loop)
+  (transient:command "b" "Out and back" out-and-back)
+  (transient:command "k" "Clear" clear)
+  (transient:staying-command "C-/" "Undo" undo)
+  (transient:staying-command "C-?" "Redo" redo))
+(transient:add! menu "Point"
+  (transient:staying-command "<down>" "Next" next-point)
+  (transient:staying-command "<up>" "Previous" previous-point)
+  (transient:command "n" "Name and note" name-point)
+  (transient:command "s" "Straight to the next" toggle-straight)
+  (transient:staying-command "M-<up>" "Earlier" move-point-earlier)
+  (transient:staying-command "M-<down>" "Later" move-point-later)
+  (transient:command "d" "Delete" delete-point))
+(transient:add! menu "Choices"
+  (transient:command "o" "Show them" choices)
+  (transient:command "O" "Sport" set-sport)
+  (transient:staying-command "w" "Shortest" toggle-shortest)
+  (transient:command "u" "Surface" set-surface)
+  (transient:command "t" "Hardest trail" set-trail-grade)
+  (transient:staying-command "g" "Signed routes" toggle-signed)
+  (transient:staying-command "M" "Avoid main roads" avoid-main-roads)
+  (transient:staying-command "H" "Avoid hills" avoid-hills)
+  (transient:staying-command "E" "Avoid steps" avoid-steps)
+  (transient:staying-command "F" "Avoid ferries" avoid-ferries)
+  (transient:staying-command ">" "Faster" faster)
+  (transient:staying-command "<" "Slower" slower))
+
+(transient:add! list-menu "Routes"
+  (transient:command "+" "Plan a route" list-plan)
+  (transient:command "i" "Import GPX" import-gpx)
+  (transient:command "/" "Filter" list-filter)
+  (transient:command "o" "Sort by" list-sort))
+(transient:add! list-menu "Route at point"
+  (transient:command "RET" "Open" list-open)
+  (transient:command "r" "Rename" list-rename)
+  (transient:command "c" "Copy" list-copy)
+  (transient:staying-command "m" "Mark" list-mark)
+  (transient:command "d" "Delete" list-delete)
+  (transient:command "u" "Take back" list-take-back)
+  (transient:command "x" "Export GPX" list-export))
+
+(advice-add! batch-ended %batch-ended)
+(hooks:add! routes/page:mode-hook %revert-by-refresh)
+(hooks:add! routes/model:changed %changed)
+(hooks:add! activities/text:units-changed %units-changed)
+(hooks:add! map:ground-pressed %ground-pressed)
+(hooks:add! map:line-pressed %line-pressed)
+(hooks:add! map:point-pressed %point-pressed)
+(hooks:add! map:point-dragged %point-dragged)
+(hooks:add! map:line-dragged %line-dragged)
+(hooks:add! map:located %located)
+(hooks:add! map:switched %switched)
+
+(%bind-click! routes/page:click-keymap press)
+(%bind-click! routes/list:click-keymap press-list)
+(%bind-click! routes/list:row-keymap open-row)
+
+(%bind! routes/page:keymap
+  (list (cons "RET" activate) (cons "C-x C-s" save) (cons "C-x C-w" save-as) (cons "R" rename) (cons "x" export-gpx)
+        (cons "i" import-gpx) (cons "e" change) (cons "/" find) (cons "G" add-here) (cons "P" add-saved-place)
+        (cons "S" save-place) (cons "r" reverse) (cons "l" close-loop) (cons "b" out-and-back) (cons "k" clear)
+        (cons "C-/" undo) (cons "C-_" undo) (cons "C-?" redo) (cons "<down>" next-point) (cons "<up>" previous-point)
+        (cons "n" name-point) (cons "s" toggle-straight) (cons "M-<up>" move-point-earlier)
+        (cons "M-<down>" move-point-later) (cons "d" delete-point) (cons "o" choices) (cons "?" show-menu)))
+(for-each (lambda (pair) (keys:remap! routes/page:keymap (car pair) (cdr pair)))
+  (list (cons keys:keyboard-quit quit-selection) (cons editing:next-line next-point) (cons editing:previous-line previous-point)
+        (cons map:toggle-layer close-loop)))
+;; The map's keys work with point anywhere on the page.
+(%bind! routes/page:keymap
+  (list (cons "+" map:zoom-in) (cons "-" map:zoom-out) (cons "0" map:fit) (cons "v" map:switch-ground)
+        (cons "h" map:toggle-shading) (cons "c" map:toggle-contours) (cons "." map:locate)))
+(%bind! routes/page:view-keymap (list (cons "c" copy) (cons "e" change)))
+(keys:remap! routes/page:view-keymap map:toggle-contours copy)
+
+(%bind! routes/page:find-keymap
+  (list (cons "<printing-char>" editing:self-insert) (cons "SPC" editing:self-insert) (cons "DEL" editing:delete-backward-char)
+        (cons "RET" find-confirm) (cons "M-RET" find-add-on-way) (cons "<down>" find-next) (cons "<up>" find-previous)
+        (cons "TAB" keys:ignore) (cons "<home>" editing:move-beginning-of-line) (cons "<end>" editing:move-end-of-line)))
+;; modes:special gives editing:self-insert's keys to keys:undefined, so it
+;; is remapped to itself while the field takes text.
+(keys:remap! routes/page:find-keymap editing:self-insert editing:self-insert)
+(for-each (lambda (pair) (keys:remap! routes/page:find-keymap (car pair) (cdr pair)))
+  (list (cons keys:keyboard-quit find-cancel) (cons editing:next-line find-next) (cons editing:previous-line find-previous)))
+
+(%bind! routes/list:keymap
+  (list (cons "RET" list-open) (cons "+" list-plan) (cons "i" import-gpx) (cons "r" list-rename) (cons "c" list-copy)
+        (cons "m" list-mark) (cons "d" list-delete) (cons "u" list-take-back) (cons "x" list-export) (cons "/" list-filter)
+        (cons "o" list-sort) (cons "n" editing:next-logical-line) (cons "p" editing:previous-logical-line)
+        (cons "?" show-list-menu)))
+(keys:remap! routes/list:keymap editing:next-line editing:next-logical-line)
+(keys:remap! routes/list:keymap editing:previous-line editing:previous-logical-line)
+
+(%bind! routes/list:filter-keymap
+  (list (cons "<printing-char>" editing:self-insert) (cons "SPC" editing:self-insert) (cons "DEL" editing:delete-backward-char)
+        (cons "RET" list-filter-done) (cons "TAB" keys:ignore) (cons "<home>" editing:move-beginning-of-line)
+        (cons "<end>" editing:move-end-of-line)))
+(keys:remap! routes/list:filter-keymap editing:self-insert editing:self-insert)
+(for-each (lambda (pair) (keys:remap! routes/list:filter-keymap (car pair) (cdr pair)))
+  (list (cons keys:keyboard-quit list-filter-cancel) (cons editing:next-line list-filter-done)
+        (cons editing:previous-line list-filter-done)))
+
+(for-each (lambda (command) (tables:set! commands:command-modes command (list routes/page:mode)))
+  (list undo redo reverse close-loop out-and-back clear choices set-sport toggle-shortest set-surface set-trail-grade
+        toggle-signed avoid-main-roads avoid-hills avoid-steps avoid-ferries faster slower download straight-only find
+        find-cancel find-confirm find-add-on-way find-next find-previous add-here add-saved-place save-place next-point
+        previous-point name-point toggle-straight move-point-earlier move-point-later delete-point retry save save-as
+        rename export-gpx change copy activate refresh quit-selection show-menu))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list routes/list:mode)))
+  (list list-open list-rename list-copy list-mark list-delete list-take-back list-export list-filter list-filter-done
+        list-filter-cancel list-sort show-list-menu))
+(for-each (lambda (command) (tables:set! commands:command-modes command '()))
+  (list press press-list open-row))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list plan show import-gpx list-plan delete-saved-place))
