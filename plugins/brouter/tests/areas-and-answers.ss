@@ -17,6 +17,9 @@
     (brouter:remove-area! "W110_N40")
     (check-equal? '() (brouter:areas))))
 
+(test "a way near an area's edge asks for the area beside it too"
+  (check (member "W110_N40" (map brouter:need-name (brouter:needs '((-105.28 . 39.98)))))))
+
 (define (failure from to)
   (guard (c [(brouter:failed? c) (brouter:failed-reason c)])
     (brouter:route from to 'gravel '())))

@@ -97,9 +97,9 @@
           (lambda () (call-off-main (lambda () (proc client))))
           (lambda () (http-client-close! client)))))))
 
-(define (%http client method url)
+(define (%http client method url timeout)
   (let ([response (http-request client method url %agent #f
-                    (http-options [connect-timeout 10000] [timeout 150000]))])
+                    (http-options [connect-timeout 10000] [timeout timeout]))])
     (values (http-response-status response)
             (let ([length (http-response-header response "content-length")]) (and length (string->number length 10)))
             (http-response-header response "last-modified")
@@ -135,15 +135,25 @@
 ;; What the server said of an area: its size, or absent for one of open sea.
 (define %server-areas (make-hashtable string-hash string=?))
 
+;; The pages ask at every redraw, which must neither wait on a server that is
+;; away nor hammer it, so a failure is remembered for a while.
+(define %size-failures (make-hashtable string-hash string=?))
+
+(define (%now) (time-second (current-time 'time-monotonic)))
+
 (define (%area-size name)
   (or (hashtable-ref %server-areas name #f)
+      (let ([failed (hashtable-ref %size-failures name #f)])
+        (and failed (< (- (%now) failed) 180) 'unknown))
       (let ([url (string-append (tiles-address) name ".rd5")])
         (let ([found (guard (c [(http-error? c) #f])
                        (%call-with-client
                          (lambda (client)
-                           (let-values ([(status size modified body) (%http client "HEAD" url)])
+                           (let-values ([(status size modified body) (%http client "HEAD" url 10000)])
                              (cond [(= status 200) (or size 'unknown)] [(= status 404) 'absent] [else #f])))))])
-          (when found (hashtable-set! %server-areas name found))
+          (if found
+              (hashtable-set! %server-areas name found)
+              (hashtable-set! %size-failures name (%now)))
           (or found 'unknown)))))
 
 (define (%host address)
@@ -177,11 +187,14 @@
   (let ([url (string-append (tiles-address) name ".rd5")]
         [part (string-append (%area-file name) ".part")])
     (make-folders! (%areas-folder))
+    ;; Else the last area's count shows until the server answers.
+    (set! %fetched 0)
     (let ([modified
            (%call-with-client
              (lambda (client)
                (call-with-http-response client "GET" url %agent #f
-                 (http-options [connect-timeout 10000] [decompress #f])
+                 ;; Without it a transfer the network dropped never ends.
+                 (http-options [connect-timeout 10000] [idle-timeout 60000] [decompress #f])
                  (lambda (response body)
                    (unless (= 200 (http-response-status response))
                      (%fail 'engine name (format "~a answered ~a for ~a" (%host url) (http-response-status response) name)))
@@ -189,8 +202,7 @@
                      (call-with-port (open-file-output-port part (file-options no-fail))
                        (lambda (out)
                          (let ([buffer (make-bytevector 65536)])
-                           (set! %fetched 0)
-                          (let loop ()
+                           (let loop ()
                              (let ([n (get-bytevector-n! body buffer 0 65536)])
                                (unless (eof-object? n)
                                  (put-bytevector out buffer 0 n)
@@ -351,10 +363,9 @@
 
 ;;; Needs
 
-(define (needs positions)
-  "Returns what has to be downloaded before ways through POSITIONS, each a (longitude . latitude), can be found."
+(define (%needs who positions areas)
   (unless (and (list? positions) (for-all tiles:position? positions))
-    (assertion-violation 'brouter:needs "not a list of (longitude . latitude)" positions))
+    (assertion-violation who "not a list of (longitude . latitude)" positions))
   (if (server-address)
       '()
       (append
@@ -364,7 +375,19 @@
         (if (or (%java) (downloads:path 'brouter:java))
             '()
             (list (%make-need 'java "java" (downloads:artifact-title 'brouter:java) (%java-size) "github.com")))
-        (area-needs (tiles:tiles-of-line positions)))))
+        (area-needs (areas positions)))))
+
+;; A way near an area's edge may run into the next one, which the engine
+;; passes over without a word when it is not there.
+(define (%areas-beside positions)
+  (list-sort string<? (tiles:tiles-near (tiles:line-samples positions) 0.05)))
+
+(define (needs positions)
+  "Returns what there is to download for ways through POSITIONS, each a (longitude . latitude): what brouter:route cannot do without, and the map areas within 0.05 degrees of the lines through them."
+  (%needs 'brouter:needs positions %areas-beside))
+
+(define (%required positions)
+  (%needs 'brouter:route positions tiles:tiles-of-line))
 
 (define (fetch! needs)
   "Downloads NEEDS, as brouter:needs returns them; call it once the user has agreed."
@@ -386,19 +409,23 @@
 (define %asked 0)
 (define %waiting '())
 
+(define (%release!)
+  (set! %asked (- %asked 1))
+  (let ([woken %waiting])
+    (set! %waiting '())
+    (for-each (lambda (resume) (resume void)) (reverse woken))))
+
+;; Not by dynamic-wind, whose exit a task's every pause would run.
 (define (%in-turn thunk)
   (let wait ()
     (when (>= %asked 3)
       (suspend (lambda (resume) (set! %waiting (cons resume %waiting))))
       (wait)))
-  (dynamic-wind
-    (lambda () (set! %asked (+ %asked 1)))
-    thunk
-    (lambda ()
-      (set! %asked (- %asked 1))
-      (let ([woken %waiting])
-        (set! %waiting '())
-        (for-each (lambda (resume) (resume)) (reverse woken))))))
+  (set! %asked (+ %asked 1))
+  (let ([answer (guard (c [(not (warning-only? c)) (%release!) (raise c)])
+                  (thunk))])
+    (%release!)
+    answer))
 
 (define (%member key object) (cdr (assoc key object)))
 
@@ -461,8 +488,10 @@
         (string->number (%member "filtered ascend" properties))
         (tiles:distance from (place 0))
         (tiles:distance to (place (- n 1)))
-        (filter (lambda (name) (not (or (%area-here? name) (eq? (hashtable-ref %server-areas name #f) 'absent))))
-          (sort string<? (tiles:tiles-near (map place (iota n)) 0.1)))))))
+        (if (server-address)
+            '()
+            (filter (lambda (name) (not (or (%area-here? name) (eq? (hashtable-ref %server-areas name #f) 'absent))))
+              (%areas-beside (map place (iota n)))))))))
 
 (define (%holds? text part)
   (let ([n (string-length part)])
@@ -492,7 +521,7 @@
     (guard (c [(http-error? c) (%fail 'engine #f "BRouter did not answer")])
       (%call-with-client
         (lambda (client)
-          (let-values ([(status size modified body) (%http client "GET" url)])
+          (let-values ([(status size modified body) (%http client "GET" url 150000)])
             (values status body)))))))
 
 (define (%lonlat position) (format "~,6f,~,6f" (inexact (car position)) (inexact (cdr position))))
@@ -503,7 +532,7 @@
     (assertion-violation 'brouter:route "not two (longitude . latitude)" from to))
   (unless (memq sport profiles:sports) (assertion-violation 'brouter:route "not a sport of brouter:sports" sport))
   (let ([preferences (profiles:normalize-preferences preferences)])
-    (let ([missing (needs (list from to))])
+    (let ([missing (%required (list from to))])
       (unless (null? missing) (%fail 'missing missing "The way needs downloads")))
     (%in-turn
       (lambda ()
@@ -517,7 +546,7 @@
 (define (nearest position)
   "Returns the position on the way nearest to POSITION, or #f when the areas on disk hold none near it."
   (unless (tiles:position? position) (assertion-violation 'brouter:nearest "not a (longitude . latitude)" position))
-  (and (null? (needs (list position)))
+  (and (null? (%required (list position)))
        (%in-turn
          (lambda ()
            (let*-values ([(server) (%server-url)]
@@ -544,7 +573,7 @@
                    (%call-with-client
                      (lambda (client)
                        (let-values ([(status size modified body)
-                                     (%http client "GET" (format "~adiff/~a/~a.df5" (tiles-address) name hash))])
+                                     (%http client "GET" (format "~adiff/~a/~a.df5" (tiles-address) name hash) 150000)])
                          (values status body))))])
       (cond
         [(and (= status 200) (= (bytevector-length body) 0)) 'current]

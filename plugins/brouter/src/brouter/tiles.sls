@@ -1,5 +1,5 @@
 (library (brouter tiles)
-  (export distance position? tile-name tiles-of-line tiles-near)
+  (export distance position? tile-name line-samples tiles-of-line tiles-near)
   (import (chezscheme))
 
   (define earth-radius 6371000.0)
@@ -40,16 +40,18 @@
                (cons (+ (car a) (* t (- (car b) (car a)))) (+ (cdr a) (* t (- (cdr b) (cdr a)))))))
         (iota (+ steps 1)))))
 
+  (define (line-samples positions)
+    "Returns POSITIONS with the positions between them, along the straight lines, 0.05 degrees apart at most."
+    (if (or (null? positions) (null? (cdr positions)))
+        positions
+        (let loop ([rest positions])
+          (if (null? (cdr rest))
+              '()
+              (append (%between (car rest) (cadr rest)) (loop (cdr rest)))))))
+
   (define (tiles-of-line positions)
     "Returns the names of the areas that the straight lines through POSITIONS cross."
-    (%unique
-      (map tile-name
-        (if (or (null? positions) (null? (cdr positions)))
-            positions
-            (let loop ([rest positions])
-              (if (null? (cdr rest))
-                  '()
-                  (append (%between (car rest) (cadr rest)) (loop (cdr rest)))))))))
+    (%unique (map tile-name (line-samples positions))))
 
   ;; BRouter answers from the areas it has: near an edge, a way through the
   ;; area beside it is passed over without a word.
