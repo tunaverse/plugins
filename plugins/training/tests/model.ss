@@ -111,8 +111,10 @@
     (check-equal? #f (of more 'replaced-by))
     (let ([day (car (training/model:days (date 5) (date 5)))])
       (check-near (of more 'load) (cdr (assq 'load day))))
-    (after-change (lambda () (activities/store:delete! (activities/store:activity more))))
-    (check-equal? #f (of fewer 'replaced-by))
+    (activities/store:delete! (activities/store:activity more))
+    ;; The reading just done may still be about to tell of itself, so a
+    ;; change is not yet a sign of the deletion.
+    (test-runner:wait-until (lambda () (not (of fewer 'replaced-by))))
     (check-equal? #f (training/model:workout more))))
 
 (test "a week's totals are the sum of its workouts"
