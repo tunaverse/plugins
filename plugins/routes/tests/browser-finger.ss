@@ -112,3 +112,11 @@
     (tap-button! "More")
     (tap-button! "Reverse")
     (test-runner:wait-until (lambda () (equal? (reverse before) (positions))))))
+
+(test "on a phone the list keeps each route's name readable and leaves out what does not fit"
+  (test-browser:press! page "M-x")
+  (test-browser:type! page "routes:show")
+  (test-browser:press! page "RET")
+  (applied!)
+  (wait "document.querySelector('.routes-row .routes-title')?.getBoundingClientRect().width > 80")
+  (check-equal? "none" (js "getComputedStyle(document.querySelector('.routes-row .routes-sport')).display")))
