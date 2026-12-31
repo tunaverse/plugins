@@ -1,6 +1,6 @@
 #!tuna
 (plugin (routes model))
-(import (brouter) (options) (hooks) (saved)
+(import (brouter) (options) (hooks) (saved) (activities text)
         (routes state) (routes figures) (routes geometry) (routes coordinates) (routes gpx)
         (routes store) (routes terrain) (routes search))
 
@@ -578,8 +578,8 @@
       [(and first last (not (string=? first last))) (string-append first " to " last)]
       [(or first last (exists point-name points))
        => (lambda (name) (format "~a by ~a" (cdr (assq (state-sport state) %sport-labels)) name))]
-      [else (format "~a of ~,1f km" (cdr (assq (state-sport state) %sport-labels))
-              (/ (fold-left (lambda (sum r) (+ sum (%length-of r))) 0.0 results) 1000))])))
+      [else (format "~a of ~a" (cdr (assq (state-sport state) %sport-labels))
+              (activities/text:distance (fold-left (lambda (sum r) (+ sum (%length-of r))) 0.0 results)))])))
 
 ;; Saving is no gesture: the draft, and every state undo can return to,
 ;; learn the id it was saved under.

@@ -369,8 +369,13 @@
   (routes/model:set-name! name))
 
 (define (%gpx-path title)
-  (let ([path (files:expanded-path (ask:new-file-name (format "Export ~a as GPX to: " title)))])
-    (if (string=? "" (path-extension path)) (string-append path ".gpx") path)))
+  (let* ([name (string-append (list->string (map (lambda (c) (if (char=? c #\/) #\- c)) (string->list title))) ".gpx")]
+         [path (files:expanded-path (ask:new-file-name (format "Export ~a as GPX to: " title) (files:directory) name))])
+    (cond
+      [(file-directory? path)
+       (string-append path (if (char=? #\/ (string-ref path (- (string-length path) 1))) "" "/") name)]
+      [(string=? "" (path-extension path)) (string-append path ".gpx")]
+      [else path])))
 
 (define (%export! id title)
   (let ([path (%gpx-path title)])
