@@ -69,7 +69,7 @@
      minibuffer:%reject-y-or-n-answer minibuffer:answer-no minibuffer:answer-multiple-choice chat/questions:answer-by-key transient:press
      chat/tree:search-typed isearch:printing-char isearch:delete-char flash:type flash:delete-char completion:narrow completion:widen replace:skip calendar:%page-n)
     ("It asks a question."
-     mail:change-password denote:new)
+     mail:change-password denote:new routes:name-point)
     ("The program in the terminal shows what it makes of the key."
      terminal:send-key)
     ("It changes which buffer or part is shown or selected."
@@ -92,7 +92,8 @@
      dired:unmark-backward proced:unmark-backward ui:tree-unmark-backward denote/list:unmark-backward calendar:delete training:give-effort)
     ("It opens or closes a branch, whose rows only Tuna has, or selects a row of a list, which is no text to put a cursor in."
      ui:tree-expand ui:tree-collapse ui:next-row ui:previous-row top:next-process top:previous-process top:previous-page
-     calendar:%next-row calendar:%previous-row training:next-row training:previous-row)
+     calendar:%next-row calendar:%previous-row training:next-row training:previous-row
+     routes:next-point routes:previous-point routes:find-next routes:find-previous)
     ("It marks a place on a drawing, which has no text."
      activities:cursor-forward activities:cursor-backward activities:next-lap activities:previous-lap
      training:cursor-forward training:cursor-backward)
