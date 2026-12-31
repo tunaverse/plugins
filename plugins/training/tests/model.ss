@@ -2,7 +2,6 @@
 (import (tuna) (test) (test-runner) (tables) (hooks) (activities store) (training model) (training figures)
         (plugins) (sqlite))
 
-;; The made-up format .lst holds a recording as a datum.
 (tables:set! activities/store:formats "lst"
   (activities/store:file-format (lambda (bytes) (read (open-input-string (utf8->string bytes)))) 1))
 
@@ -12,8 +11,6 @@
 
 (define %files 0)
 
-;; SECONDS of SPORT from HOUR o'clock AGO days ago, a sample a second, each of
-;; MEASURED a series' name and its value, or for distance its metres a second.
 (define (record! sport ago hour seconds . measured)
   (set! %files (+ %files 1))
   (let ([path (format "~a/~a.lst" (getenv "HOME") %files)]
@@ -22,8 +19,8 @@
                         (list->vector
                           (map (lambda (t)
                                  (cond
-                                   [(eq? (car entry) 'distance) (* (cdr entry) t)]
                                    [(procedure? (cdr entry)) ((cdr entry) t)]
+                                   [(eq? (car entry) 'distance) (* (cdr entry) t)]
                                    [else (cdr entry)]))
                             (iota (+ seconds 1))))))])
     (call-with-output-file path
@@ -140,7 +137,6 @@
     (check-near (* load (- 1 (exp (/ -1 7)))) (cdr (assq 'fatigue first)))
     (check-near (- (cdr (assq 'fitness first)) (cdr (assq 'fatigue first))) (cdr (assq 'form first)))))
 
-;; Made-up series and the values other programs give for them.
 (test "fitness and fatigue agree with GoldenCheetah's"
   (let* ([loads (list->vector
                   (append '(60 80 0 100 60 150 0 66 88 0 110 66 165 0 72 96 0 120 72 180 0 36 48 0 60 36 90 0 60 80 0 100 60 150 0 66 88 0 110 66 165 0)
@@ -203,7 +199,6 @@
                 (check-equal? (length (filter (lambda (w) (eq? (or (cdr (assq 'method w)) 'none) (car entry))) its)) (cdr entry)))
       used)))
 
-;; Seconds and metres a second of the work, in reach-windows.
 (define (work . watts) (map (lambda (w s) (and w (* w s))) watts reach-windows))
 
 (test "power is estimated from hard efforts of 3 to 20 minutes, never past 95% of the longest of them"
@@ -233,6 +228,76 @@
         (check-equal? (vector (activities/store:activity-hash second) (activities/store:activity-place second) 4)
           (sqlite-row db "select original, place, effort from effort where effort = 4"))
         (sqlite-close db)))))
+
+(test "an effort is of every recording of its workout"
+  (let ([first (record! 'strength 11 10 1800)])
+    (read-all!)
+    (after-change (lambda () (training/model:set-effort! first 7)))
+    (let* ([second (record! 'strength 11 10 1790 '(distance . 1))]
+           [efforts (lambda () (list (of first 'effort) (of second 'effort)))])
+      (read-all!)
+      (check-equal? second (of first 'replaced-by))
+      (check-equal? '(7 7) (efforts))
+      (after-change (lambda () (training/model:set-effort! second #f)))
+      (check-equal? '(#f #f) (efforts))
+      (after-change (lambda () (training/model:set-effort! first 3)))
+      (check-equal? '(3 3) (efforts))
+      (let ([db (sqlite-open (string-append (plugins:data-folder) "/training/training.sqlite") (sqlite-open-options read-only))])
+        (check-equal? (vector 2) (sqlite-row db "select count(*) from effort where effort = 3"))
+        (sqlite-close db)))))
+
+(define (reaches-at-3 seconds fast?)
+  (let ([time (make-flvector (+ seconds 1) 0.0)] [distance (make-flvector (+ seconds 1) 0.0)])
+    (do ([t 1 (+ t 1)]) ((> t seconds))
+      (flvector-set! time t (inexact t))
+      (flvector-set! distance t (+ (flvector-ref distance (- t 1)) (if (fast? t) 15. 3.))))
+    (summary-reaches (summarize time #f distance #f #f 7))))
+
+(test "single steps faster than anyone runs leave the best efforts nearly as they were"
+  (for-each (lambda (clean got) (check-near clean got))
+    (reaches-at-3 2400 (lambda (t) #f))
+    (reaches-at-3 2400 (lambda (t) (= 0 (mod t 300))))))
+
+(test "no best effort reaches across 10 s faster than anyone runs"
+  ;; The window spans the 9 fast steps, which add no distance.
+  (check-near 3573. (list-ref (reaches-at-3 1800 (lambda (t) (< 900 t 910))) 3))
+  (let ([driven (reaches-at-3 1800 (lambda (t) (< 900 t 911)))])
+    (check-near 2160. (list-ref driven 2))
+    (check-equal? #f (list-ref driven 3))))
+
+(test "a drive at the end of a run changes no threshold pace and gets no load from pace"
+  (let ([drive (record! 'running 12 10 2400
+                 (cons 'distance (lambda (t) (if (<= t 1200) (* 3 t) (+ 3600 (* 15 (- t 1200)))))))])
+    (read-all!)
+    (check-near 3. (of run-by-pace 'threshold))
+    (check-near 50. (of run-by-pace 'load))
+    (check-equal? #f (of drive 'method))
+    (check-equal? #f (of drive 'load))))
+
+(define (falsely-read! ago beats seconds)
+  (record! 'running ago 10 2400 '(distance . 3)
+    (cons 'heart-rate (lambda (t) (if (< 600 t (+ 601 seconds)) beats 140)))))
+
+(test "a heart rate read high for some seconds changes no threshold, and a set highest one bounds the estimate"
+  (let ([load (of run-with-heart 'load)])
+    (falsely-read! 4 221 15)
+    (read-all!)
+    (check-near 147. (of run-with-heart 'threshold))
+    (check-near load (of run-with-heart 'load)))
+  (let ([long (falsely-read! 6 230 90)])
+    (read-all!)
+    (check-near 176. (of run-with-heart 'threshold))
+    (let* ([loads (lambda () (map (lambda (w) (cons (cdr (assq 'id w)) (cdr (assq 'load w)))) (training/model:workouts)))]
+           [before (loads)]
+           [told (training/model:threshold-changes 'any 'highest-heart-rate 185 (date 3))])
+      (after-change (lambda () (training/model:set-threshold! 'any 'highest-heart-rate 185 (date 3))))
+      (check-equal? told (length (filter (lambda (now) (not (equal? (cdr now) (cdr (assv (car now) before))))) (loads))))
+      (check (> told 0))
+      (check-near 148. (of run-with-heart 'threshold))
+      (check-near 176. (of long 'threshold))
+      (after-change (lambda () (training/model:set-threshold! 'any 'highest-heart-rate 140 (date 3))))
+      (check-near 140. (of run-with-heart 'threshold))
+      (after-change (lambda () (training/model:remove-threshold! 'any 'highest-heart-rate (date 3)))))))
 
 (test "what cannot be set is refused"
   (check-raises assertion-violation? (training/model:set-threshold! 'any 'power 200 (date 0)))

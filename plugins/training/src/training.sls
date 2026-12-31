@@ -6,7 +6,6 @@
 
 (tables:define-table effort-keymap "Keys while a workout offers efforts.")
 
-;; The share of the chart a key moves its cursor by.
 (define %cursor-step 0.01)
 
 ;; More lines than any page has, since views tells no end of a page to

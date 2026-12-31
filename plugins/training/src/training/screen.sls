@@ -2,8 +2,7 @@
 (plugin (training screen))
 (import (training model) (training figures) (activities store) (activities text) (ui graph))
 
-;; Everything the page shows, as words, shares and paths, worked out before
-;; it is drawn: a draw happens after every batch.
+;; A draw happens after every batch, so nothing is worked out in one.
 
 (define ranges
   '((3-months "3 months" 91) (6-months "6 months" 182) (1-year "1 year" 365) (2-years "2 years" 730) (all "All" #f)))
@@ -25,6 +24,9 @@
 (define (%get alist key) (cdr (assq key alist)))
 
 (define (%round v) (exact (round v)))
+
+;; Of the fitness and fatigue as shown, so that the three numbers add up.
+(define (%form day) (- (%round (%get day 'fitness)) (%round (%get day 'fatigue))))
 
 (define (%year date) (string->number (substring date 0 4) 10))
 (define (%month date) (- (string->number (substring date 5 7) 10) 1))
@@ -96,9 +98,13 @@
   (map (lambda (l) (cons (car l) (let ([t (cdr l)]) (if (char=? #\+ (string-ref t 0)) (substring t 1 (string-length t)) t)))) levels))
 
 (define (%month-ticks from count)
-  (let* ([every (let ([months (/ count 30)]) (cond [(> months 40) 12] [(> months 18) 3] [(> months 7) 2] [else 1]))]
+  (let* ([months (/ count 30)]
+         [every (cond [(> months 40) 12] [(> months 18) 3] [(> months 7) 2] [else 1])]
          ;; More years than about eight do not fit side by side.
          [years (max 1 (exact (ceiling (/ count 365 8))))]
+         ;; A narrow page has room for about six labels.
+         [apart (let fit ([apart (if (= every 12) (* 12 years) every)])
+                  (if (> (/ months apart) 13/2) (fit (* 2 apart)) apart))]
          [last (max 1 (- count 1))])
     (let loop ([year (%year (day->date from))] [month (%month (day->date from))] [out '()])
       (let* ([day (civil->day year (+ month 1) 1)] [x (/ (- day from) last)]
@@ -107,7 +113,9 @@
           [(>= x 0.97) (reverse out)]
           [(and (>= day from) (= 0 (mod month every)) (or (< every 12) (= 0 (mod year years))))
            (loop next-year next-month
-             (cons (list (inexact x) (if (= month 0) (number->string year) (vector-ref %month-names month)) (= month 0)) out))]
+             (cons (list (inexact x) (if (= month 0) (number->string year) (vector-ref %month-names month)) (= month 0)
+                     (not (= 0 (mod (+ (* 12 year) month) apart))))
+               out))]
           [else (loop next-year next-month out)])))))
 
 ;; Rounded to whole units of the drawing's box, which keeps the screen small.
@@ -170,16 +178,15 @@
           (%load-paths periods from count weekly? load-top) zero
           (%unsigned (%positive-levels (%levels 0 top))) (%levels low high) (%unsigned (%positive-levels (%levels 0 load-top)))
           (%month-ticks from count)
-          (format "~a" (%round (%get newest 'fitness))) (format "~a" (%round (%get newest 'fatigue))) (signed (%round (%get newest 'form)))
+          (format "~a" (%round (%get newest 'fitness))) (format "~a" (%round (%get newest 'fatigue))) (signed (%form newest))
           (format "~a" (%round (if weekly? (%get (car (reverse periods)) 'load) (%get newest 'load))))
           weekly?
           (let ([column (lambda (proc) (list->vector (map proc its)))])
             (list (cons "date" (column (lambda (d) (date-text (%get d 'date) #t))))
                   (cons "fit" (column (lambda (d) (format "~a" (%round (%get d 'fitness))))))
                   (cons "fat" (column (lambda (d) (format "~a" (%round (%get d 'fatigue))))))
-                  (cons "frm" (column (lambda (d) (signed (%round (%get d 'form))))))
+                  (cons "frm" (column (lambda (d) (signed (%form d)))))
                   (cons "load" (column (lambda (d) (format "~a" (%round (load-at d))))))
-                  ;; Where each value stands across, in thousandths.
                   (cons "at" (list->vector (map (lambda (i) (%round (* 1000 (/ i (max 1 (- count 1)))))) places))))))))))
 
 ;; ---- the weeks
@@ -212,11 +219,13 @@
     [(%get workout 'replaced-by) "second recording, not counted"]
     [(%get workout 'pending) "not worked out yet"]
     [(not (%get workout 'load)) #f]
-    [else (string-append "from "
-            (case (%get workout 'method)
-              [(effort) (format "effort ~a" (%get workout 'effort))]
-              [(power) "power"] [(heart-rate) "heart rate"] [(pace) "pace"])
-            (if (%get workout 'estimated) ", estimated threshold" ""))]))
+    [else (let ([method (%get workout 'method)] [effort (%get workout 'effort)])
+            (string-append "from "
+              (case method
+                [(effort) (format "effort ~a" effort)]
+                [(power) "power"] [(heart-rate) "heart rate"] [(pace) "pace"])
+              (if (%get workout 'estimated) ", estimated threshold" "")
+              (if (and effort (not (eq? method 'effort))) (format "; effort ~a" effort) "")))]))
 
 (define (%workout-row workout)
   (let ([date (%get workout 'date)] [load (%get workout 'load)] [a (%get workout 'activity)]
@@ -255,7 +264,7 @@
                    (text . ,(format "The four weeks before had a load of ~a on average (the mark on the bar)." (%round usual)))))
           '())
       (if open?
-          (let ([workouts (filter (lambda (w) (not (string>? (%get w 'date) today-date))) (training/model:workouts start end))]
+          (let ([workouts (training/model:workouts start end)]
                 [sports (%get week 'sports)])
             (append
               (if (> (length sports) 1)
@@ -278,8 +287,6 @@
 
 (define (%empty-week? week) (= 0 (%get (%get week 'total) 'count)))
 
-;; Returns the rows, whether a week shown has a workout without a load, and
-;; whether there are earlier weeks.
 (define (%weeks weeks open limit today-date)
   (let* ([all (list->vector weeks)] [total (vector-length all)]
          [before (let loop ([i 1] [sum 0.0])
@@ -390,7 +397,7 @@
                 (list (list "Fitness" (format "~a" fitness) #f
                         (if (= change 0) "as four weeks ago" (string-append (signed change) " in four weeks")))
                       (list "Fatigue" (format "~a" (%round (%get now 'fatigue))) #f "load a day, last week or so")
-                      (list "Form" (signed (- fitness (%round (%get now 'fatigue)))) #f "fitness less fatigue")
+                      (list "Form" (signed (%form now)) #f "fitness less fatigue")
                       (list "This week" (format "~a" (%round (%get total 'load))) "load"
                         (format "~a ~a, ~a" count (if (= count 1) "workout" "workouts") (hours (%get total 'time)))))))
           chart rows without? more?

@@ -13,8 +13,6 @@
 
 (define %name "*Set a threshold*")
 
-;; kinds is what each group of sports can have a threshold of. count is
-;; the workouts the threshold as typed would change, counted for key.
 (define-record-type %about
   (sealed #t)
   (fields kinds (mutable key) (mutable count) (mutable counting?)))
@@ -55,7 +53,6 @@
            (and (fixnum? minutes) (fixnum? seconds) (>= minutes 0) (< -1 seconds 60)
                 (let ([all (+ (* 60 minutes) seconds)]) (and (> all 0) all)))))))
 
-;; Returns the value as training/model:set-threshold! takes it, or #f.
 (define (%value form)
   (let* ([kind (%kind form)] [text (ui/form:given form (%value-field kind))])
     (and text

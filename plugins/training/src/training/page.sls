@@ -14,8 +14,6 @@
 
 (saved:define-saved chosen-range #f (lambda (v) (or (not v) (and (assq v training/screen:ranges) #t))))
 
-;; A first screen shows these weeks, and each asking for earlier ones as many
-;; again as the step.
 (define %first-weeks 26)
 (define %weeks-step 52)
 
@@ -160,8 +158,10 @@
                 (:div.training-margin)
                 (:div.training-plot
                   (map (lambda (tick)
-                         (let-values ([(x text year?) (apply values tick)])
-                           (haml (:span ([class (and year? "training-year")] [style (string-append "--training-at:" (%percent x))]) text))))
+                         (let-values ([(x text year? crowded?) (apply values tick)])
+                           (haml (:span ([class (cond [crowded? "training-narrow"] [year? "training-year"] [else #f])]
+                                         [style (string-append "--training-at:" (%percent x))])
+                                   text))))
                     (training/screen:chart-months c))
                   (:b.training-place))
                 (:div)))))))

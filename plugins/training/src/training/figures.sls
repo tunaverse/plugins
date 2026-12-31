@@ -1,6 +1,6 @@
 (library (training figures)
   (export summary-version summarize make-summary summary?
-          summary-work summary-heart20 summary-heart5 summary-reaches
+          summary-work summary-heart20 summary-heart-minute summary-reaches
           summary-heart-low summary-heart-seconds reach-windows
           date->day day->date civil->day week-start weekdays quarter
           power-load heart-load pace-load effort-load critical-rate fitness-and-fatigue
@@ -9,7 +9,7 @@
   (import (chezscheme))
 
   ;; Raised whenever summarize gives another result for the same samples.
-  (define summary-version 2)
+  (define summary-version 3)
 
   ;; GoldenCheetah's default for a new athlete.
   (define default-resting-heart-rate 60.0)
@@ -23,14 +23,11 @@
 
   (define (known? x) (not (flnan? x)))
 
-  ;; The durations whose best distances and best work critical speed and
-  ;; critical power are fitted to.
   (define reach-windows '(180 360 720 1200))
 
-  ;; WORK is the most joules in each of reach-windows, or #f.
   (define-record-type summary
     (sealed #t)
-    (fields work heart20 heart5 reaches heart-low heart-seconds))
+    (fields work heart20 heart-minute reaches heart-low heart-seconds))
 
   ;; 95% of the best 20 minutes, or more where shorter efforts say so: the
   ;; critical power of the fit over the best 3 and 6, or 3, 6 and 12 minutes,
@@ -52,9 +49,6 @@
 
   (define (stretch-at stretch i) (if stretch (flvector-ref stretch i) 0.0))
 
-  ;; The sum of V over time to each sample, a value holding until the next
-  ;; sample of its stretch; a gap between stretches and an unknown value add
-  ;; nothing.
   (define (running-sums time stretch v)
     (let* ([n (flvector-length time)] [sums (make-flvector n 0.0)] [covered (make-flvector n 0.0)])
       (do ([i 1 (fx+ i 1)]) ((fx>= i n) (values sums covered))
@@ -66,8 +60,6 @@
           (flvector-set! sums i (fl+ (flvector-ref sums a) (if (fl> dt 0.0) (fl* x dt) 0.0)))
           (flvector-set! covered i (fl+ (flvector-ref covered a) dt))))))
 
-  ;; The value of the running sum SUMS at time T, read on a straight line;
-  ;; J is at or before the sample before T.
   (define (at-time time sums t j)
     (let loop ([j j])
       (cond
@@ -81,8 +73,6 @@
                                  (fl/ (fl- t t0) (fl- t1 t0)))))
              j))])))
 
-  ;; The greatest (PICK sum-gained covered-gained) over windows of SECONDS that
-  ;; end at a sample, or #f.
   (define (best time sums covered seconds pick)
     (let ([n (flvector-length time)] [span (inexact seconds)])
       (let loop ([i 1] [j 0] [k 0] [most #f])
@@ -107,16 +97,44 @@
       (best time sums covered seconds
         (lambda (s c span) (and (fl>= c (fl* share span)) (fl/ s c))))))
 
-  ;; The most distance within one stretch for each window, a step faster than
-  ;; FASTEST counted at FASTEST, which only a fault of the receiver exceeds.
+  ;; Faster than a speed limit for this long is no fault of a receiver but,
+  ;; say, a drive with the watch left on.
+  (define driven-seconds 10.0)
+
+  (define (window-pieces time stretch distance fastest)
+    (let* ([n (flvector-length time)] [pieces (make-fxvector n 0)])
+      (define (too-fast? i)
+        (and (fx< i n)
+             (fl= (stretch-at stretch (fx- i 1)) (stretch-at stretch i))
+             (fl> (fl- (flvector-ref distance i) (flvector-ref distance (fx- i 1)))
+                  (fl* fastest (fl- (flvector-ref time i) (flvector-ref time (fx- i 1)))))))
+      (let loop ([i 1] [piece 0] [driven-to 1])
+        (if (fx>= i n)
+            pieces
+            (let* ([driven-to (if (and (fx>= i driven-to) (too-fast? i))
+                                  (let on ([j i])
+                                    (cond
+                                      [(too-fast? j) (on (fx+ j 1))]
+                                      [(fl>= (fl- (flvector-ref time (fx- j 1)) (flvector-ref time (fx- i 1))) driven-seconds) j]
+                                      [else driven-to]))
+                                  driven-to)]
+                   [piece (if (or (fx< i driven-to)
+                                  (not (fl= (stretch-at stretch (fx- i 1)) (stretch-at stretch i))))
+                              (fx+ piece 1)
+                              piece)])
+              (fxvector-set! pieces i piece)
+              (loop (fx+ i 1) piece driven-to))))))
+
   (define (reaches time stretch distance fastest)
-    (let* ([n (flvector-length time)] [along (make-flvector n 0.0)])
+    (let* ([n (flvector-length time)] [along (make-flvector n 0.0)]
+           [pieces (window-pieces time stretch distance fastest)])
       (do ([i 1 (fx+ i 1)]) ((fx>= i n))
         (let* ([a (fx- i 1)]
                [d (fl- (flvector-ref distance i) (flvector-ref distance a))]
                [dt (fl- (flvector-ref time i) (flvector-ref time a))]
-               [gained (if (and (known? d) (fl> d 0.0) (fl= (stretch-at stretch a) (stretch-at stretch i)))
-                           (flmin d (fl* fastest dt))
+               [gained (if (and (known? d) (fl> d 0.0) (fl<= d (fl* fastest dt))
+                                (fx= (fxvector-ref pieces a) (fxvector-ref pieces i)))
+                           d
                            0.0)])
           (flvector-set! along i (fl+ (flvector-ref along a) gained))))
       (map (lambda (seconds)
@@ -124,8 +142,7 @@
                (let loop ([i 1] [j 0] [from 0] [most #f])
                  (cond
                    [(fx>= i n) most]
-                   ;; A window reaches back within its stretch only.
-                   [(not (fl= (stretch-at stretch i) (stretch-at stretch from))) (loop i j i most)]
+                   [(not (fx= (fxvector-ref pieces i) (fxvector-ref pieces from))) (loop i j i most)]
                    [(fl< (fl- (flvector-ref time i) span) (flvector-ref time from)) (loop (fx+ i 1) j from most)]
                    [else
                     (let-values ([(s j) (at-time time along (fl- (flvector-ref time i) span) (fxmax j from))])
@@ -133,8 +150,6 @@
                         (loop (fx+ i 1) j from (if (or (not most) (fl> gained most)) gained most))))]))))
         reach-windows)))
 
-  ;; Seconds at each whole beat a minute, from the lowest, a sample holding
-  ;; half the step either side within its stretch.
   (define (heart-histogram time stretch heart)
     (let ([n (flvector-length time)] [seconds (make-vector 256 0.0)])
       (define (add! i dt)
@@ -163,12 +178,11 @@
           (make-summary
             (if power (best-work time stretch power) (none))
             (and heart (best-heart time stretch heart 1200 0.9))
-            (and heart (best-heart time stretch heart 5 0.8))
+            (and heart (best-heart time stretch heart 60 0.8))
             (if (and distance fastest) (reaches time stretch distance (inexact fastest)) (none))
             low seconds))
         (make-summary (none) #f #f (none) #f #f)))
 
-  ;; An hour at THRESHOLD is 100.
   (define (power-load seconds watts threshold)
     (* 100 (/ seconds 3600) (expt (/ watts threshold) 2)))
 
@@ -195,8 +209,7 @@
   (define (effort-load seconds effort)
     (* (/ seconds 3600) (vector-ref effort-rates (- effort 1))))
 
-  ;; Distance = D' + critical speed × time, or work = W' + critical power ×
-  ;; time, by least squares over POINTS, each (seconds . metres or joules).
+  ;; Monod and Scherrer's critical power model.
   (define (critical-rate points)
     (and (fx>= (length points) 2)
          (let* ([n (length points)]
@@ -206,9 +219,6 @@
                 [slope (and (> spread 0) (/ (apply + (map (lambda (p) (* (- (car p) t) (- (cdr p) d))) points)) spread))])
            (and slope (> slope 0) (inexact slope)))))
 
-  ;; Exponential means of each day's load, from a fitness and fatigue of 0
-  ;; before the first of LOADS, a vector of loads a day apart. Each result is a
-  ;; pair of fitness and fatigue.
   (define (fitness-and-fatigue loads fitness-days fatigue-days)
     (let ([n (vector-length loads)]
           [a (- 1 (exp (/ -1 fitness-days)))]
@@ -247,7 +257,6 @@
       (define (two k) (if (< k 10) (format "0~a" k) (number->string k)))
       (format "~a-~a-~a" y (two m) (two d))))
 
-  ;; Returns the day of TEXT, a date as YYYY-MM-DD, or #f.
   (define (date->day text)
     (define (number from to)
       (let ([part (substring text from to)])

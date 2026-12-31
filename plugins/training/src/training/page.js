@@ -12,10 +12,9 @@ function nearest(values, sought) {
   return low > 0 && sought - values[low - 1] < values[low] - sought ? low - 1 : low;
 }
 
-// The server draws the whole page, and this adds what follows the pointer:
-// where the cursor of the chart is, and the values there. It says them as
-// custom properties of a box around the page, which what is inside inherits,
-// so a screen that arrives meanwhile has nothing to put back.
+// What follows the pointer is said as custom properties of a box around the
+// page, which what is inside inherits, so a screen that arrives meanwhile has
+// nothing to put back.
 customElements.define("tuna-training", class extends HTMLElement {
   static observedAttributes = ["src", "at"];
   #box = null;
