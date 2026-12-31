@@ -389,7 +389,9 @@
 (commands:define-command (export-gpx)
   "Writes the route on the page to a GPX file."
   (%on-page 'routes:export-gpx)
-  (%export! (routes/page:viewing) (%get (routes/page:summary) 'title)))
+  (if (null? (routes/page:stretches))
+      (ask:message "Nothing to export")
+      (%export! (routes/page:viewing) (%get (routes/page:summary) 'title))))
 
 (define (%import-path)
   (files:expanded-path (ask:file-name "Import GPX: ")))

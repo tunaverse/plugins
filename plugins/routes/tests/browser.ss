@@ -180,4 +180,10 @@
     (test-browser:press! page "e")
     (test-runner:wait-until (lambda () (equal? saved (positions))))))
 
+(test "an emptied route offers no GPX to download"
+  (wait "Boolean(document.querySelector('.routes-acts a[download]'))")
+  (routes/model:clear!)
+  (applied!)
+  (wait "!document.querySelector('.routes-acts a[download]') && Boolean(document.querySelector('.routes-acts button[disabled]'))"))
+
 (stand-in-stop! server)

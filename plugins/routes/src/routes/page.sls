@@ -146,7 +146,7 @@
       (haml (:a.routes-button ([href %gpx-source] [download (string-append (%get %summary 'title) ".gpx")]
                                [title "Download the route as GPX  x writes it to a file"])
               "Export GPX" (%key "x")))
-      (haml (:button.routes-button ([type "button"] [tabindex "-1"] [disabled] [title "Some stretches have no way yet"])
+      (haml (:button.routes-button ([type "button"] [tabindex "-1"] [disabled] [title "There is no whole line to export yet"])
               "Export GPX"))))
 
 (define (%draw-head)
@@ -585,7 +585,7 @@
         (set! %picture (routes/screen:profile-picture line points))
         (when (and %selected (>= %selected (length points))) (set! %selected #f))
         (%publish-data! (and %picture (routes/screen:cursor-data line lines)))
-        (%publish-gpx! gpx (%get summary 'title))
+        (%publish-gpx! (and (pair? stretches) gpx) (%get summary 'title))
         (%show-on-map! line points)
         (when (or %refit? (and (pair? positions) (%elsewhere? positions)))
           (set! %refit? #f)
