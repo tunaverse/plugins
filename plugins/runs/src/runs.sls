@@ -564,6 +564,11 @@
   (let ([r (check-run-buffer 'runs:run-again buffer)])
     (start (buffers:name buffer) (run-command r) (options buffer) (run-mode r))))
 
+(define (%kill-query b)
+  (let ([r (run-of b)])
+    (or (not r) (not (going? r)) (not (run-query-on-exit? r))
+        (ask:y-or-n? (format "A run is going in ~a; stop it and kill the buffer? " (buffers:name b))))))
+
 (define (tell-end buffer end)
   (unless (run-killed? (check-run-buffer 'runs:tell-end buffer))
     (ask:message (string-append (buffers:name buffer) " " (end-words end)))))
@@ -653,6 +658,7 @@
 
 (hooks:add! mode-hook %set-local-options)
 (hooks:add! ended tell-end)
+(hooks:add! buffers:kill-queries %kill-query)
 (hooks:add! buffers:killed forget-killed!)
 (hooks:add! files:directory-finders %run-directory)
 (keys:bind! keymap "C-c C-k" stop)

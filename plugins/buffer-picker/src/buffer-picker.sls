@@ -1,6 +1,6 @@
 #!tuna
 (plugin buffer-picker)
-(import (completion) (buffers) (commands) (editing) (keys) (views) (layout) (files) (ask) (hooks) (options) (saved) (tables))
+(import (completion) (minibuffer) (buffers) (commands) (editing) (keys) (views) (layout) (files) (ask) (hooks) (options) (saved) (tables))
 
 (saved:define-saved buffer-history '() (lambda (v) (and (list? v) (for-all string? v))))
 
@@ -135,6 +135,62 @@
   "Kills BUFFER."
   (buffers:kill! buffer)
   (void))
+
+(commands:define-command (kill-current-buffer)
+  "Kills the selected view's buffer without asking which; at a prompt, quits the prompt."
+  (let ([b (%current-buffer)])
+    (cond
+      [(not b) (error 'buffer-picker:kill-current-buffer "This view shows no buffer")]
+      [(minibuffer:buffer? b) (minibuffer:abort)]
+      [else (buffers:kill! b) (void)])))
+
+(options:define-option spared-names '("*Messages*" "*scratch*") (lambda (v) (and (list? v) (for-all string? v)))
+  "Names of buffers that a command killing many buffers leaves, as Emacs's desktop-clear-preserve-buffers.")
+
+(define (%spared? b) (or (%excluded? b) (member (buffers:name b) (spared-names))))
+
+(define (%count-text n) (if (= n 1) "1 buffer" (format "~a buffers" n)))
+
+;; Least recently used first, so a view whose buffer goes seldom shows
+;; another that is about to go. Killing one buffer may kill others.
+(define (%kill-all! offered)
+  (for-each (lambda (b) (when (buffers:live? b) (buffers:kill! b))) (reverse offered)))
+
+(define (%tell-killed! offered)
+  (let* ([kept (length (filter buffers:live? offered))] [killed (%count-text (- (length offered) kept))])
+    (ask:message (if (= kept 0) (format "Killed ~a" killed) (format "Killed ~a, kept ~a" killed kept)))))
+
+(define (kill-buffers! offered question)
+  (unless (and (list? offered) (for-all buffers:buffer? offered))
+    (assertion-violation 'buffer-picker:kill-buffers! "not a list of buffers" offered))
+  (unless (procedure? question)
+    (assertion-violation 'buffer-picker:kill-buffers! "not a procedure" question))
+  (let ([offered (filter (lambda (b) (and (buffers:live? b) (not (%spared? b)))) offered)])
+    (cond
+      [(null? offered) (ask:message "No buffers to kill")]
+      [(ask:y-or-n? (question (%count-text (length offered))))
+       (%kill-all! offered)
+       (%tell-killed! offered)])))
+
+(commands:define-command (kill-other-buffers)
+  "Kills every buffer but the selected view's, asking once first, and then about each buffer whose kill asks."
+  (let ([current (%current-buffer)])
+    (kill-buffers! (remq current (buffers:all))
+      (lambda (count) (if current (format "Kill ~a, all but ~a? " count (buffers:name current)) (format "Kill ~a? " count))))))
+
+(define (%unsaved? b)
+  (and (buffers:modified? b) (or (files:path b) (buffers:with-buffer b (files:offer-save?)))))
+
+(define (%answer-no . question) #f)
+
+;; undo-log keeps a file's unsaved edits, so files kills such a buffer
+;; without a question; the check here keeps it.
+(commands:define-command (kill-unneeded-buffers)
+  "Kills every buffer whose kill asks nothing, but those a view of the layout shows and those with unsaved text."
+  (let ([offered (remp %spared? (buffers:all))])
+    (options:with ([ask:y-or-n-reader %answer-no] [ask:yes-or-no-reader %answer-no] [ask:multiple-choice-reader %answer-no])
+      (%kill-all! (remp (lambda (b) (or (layout:find-view b) (%unsaved? b))) offered)))
+    (%tell-killed! offered)))
 
 ;; The buffer is read first, as Embark's embark-rename-buffer reads it,
 ;; so an action on a buffer chosen anywhere renames that buffer.

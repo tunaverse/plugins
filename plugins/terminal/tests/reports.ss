@@ -99,3 +99,11 @@
     (options:set! ask:y-or-n-reader (lambda (question) #t))
     (check-equal? #t (buffers:kill! killed))
     (options:unset! ask:y-or-n-reader)))
+
+(test "killing the terminal of a program started without a shell asks while it runs"
+  (let ([t (terminal:start '("sh" "-c" "sleep 30") #f "*program*")] [asked '()])
+    (options:with ([ask:y-or-n-reader (lambda (question) (set! asked (cons question asked)) #f)])
+      (check-equal? #f (buffers:kill! t)))
+    (check-equal? '("*program* is running; kill it? ") asked)
+    (options:with ([ask:y-or-n-reader (lambda (question) #t)])
+      (check-equal? #t (buffers:kill! t)))))

@@ -1741,6 +1741,9 @@
          (cond
            [(eq? group 'silence)
             (ask:y-or-n? (format "~a does not answer; kill ~a and what it runs? " (paths:computer-name (%terminal-directory t)) (buffers:name buffer)))]
+           [(%ended? t) #t]
+           ;; A program started without a shell is itself the group in front.
+           [(%terminal-command t) (ask:y-or-n? (format "~a is running; kill it? " (buffers:name buffer)))]
            [else
             (let ([pid (processes:pid (%terminal-process t))])
               (or (not group) (not pid) (= group pid)

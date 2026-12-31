@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (test-user) (options) (keys) (commands) (web) (buffers) (document) (views) (layout) (files)
+(import (tuna) (test) (test-runner) (test-user) (ask) (options) (keys) (commands) (web) (buffers) (document) (views) (layout) (files)
         (completion) (completion-list) (file-picker) (buffer-picker) (command-picker) (dired) (runs) (shell-commands)
         (projects) (jobs) (project-commands) (completion-test sessions) (completion-test picking) (shell-commands-test) (projects-test trees))
 
@@ -24,8 +24,8 @@
 (test "C-x p is project-commands:keymap, whose keys run the project commands"
   (for-each
     (lambda (key command) (check (eq? command (keys:lookup (test-user:client) (string-append "C-x p " key)))))
-    '("f" "b" "c" "!" "&" "x" "d" "D" "r")
-    (list project-commands:find-file project-commands:switch-to-buffer project-commands:compile
+    '("f" "b" "k" "c" "!" "&" "x" "d" "D" "r")
+    (list project-commands:find-file project-commands:switch-to-buffer project-commands:kill-buffers project-commands:compile
           project-commands:shell-command project-commands:async-shell-command project-commands:execute-extended-command
           project-commands:find-folder project-commands:visit-root project-commands:query-replace-regexp))
   (check (eq? project-commands:keymap (keys:lookup (test-user:client) "C-x p"))))
@@ -304,3 +304,17 @@
   (test-user:type! "p.txt")
   (completion-test/picking:press-until-ended! "RET" project-commands:switch-to-buffer)
   (check-equal? (path "notes/proj/p.txt") (shown-path)))
+
+(test "C-x p k kills the project's buffers once told yes, and no other project's"
+  (let ([outside (files:visit (path "notes/n.txt"))] [a (files:visit (path "src/app/lib/a.ss"))] [b (files:visit (path "src/app/lib/deep/b.ss"))])
+    (define (kill-answering! answer)
+      (let ([asked '()])
+        (options:with ([ask:y-or-n-reader (lambda (question) (set! asked (cons question asked)) answer)]
+                       [ask:message-writer (lambda (text) (void))])
+          (project-commands:kill-buffers (projects:find (path "src/app"))))
+        asked))
+    (let ([count (length (projects:buffers (projects:find (path "src/app"))))])
+      (check-equal? (list (format "Kill ~a buffers in app? " count)) (kill-answering! #f)))
+    (check-equal? '(#t #t) (map buffers:live? (list a b)))
+    (kill-answering! #t)
+    (check-equal? '(#f #f #t) (map buffers:live? (list a b outside)))))

@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (test-user) (options) (hooks) (keys) (commands) (jobs) (buffers) (views) (layout) (layout-split)
+(import (tuna) (test) (test-runner) (ask) (test-user) (options) (hooks) (keys) (commands) (jobs) (buffers) (views) (layout) (layout-split)
         (files) (minibuffer) (completion) (completion-list) (buffer-picker) (completion-test sessions) (minibuffer-test reading) (minibuffer-test screen) (completion-test picking))
 
 (define (check-eq? a b) (check (eq? a b)))
@@ -244,6 +244,107 @@
     (check-equal? '(" hidden") (completion-test/picking:choices))
     (test-user:press! "RET")
     (check (not (buffers:live? internal)))))
+
+(define said '())
+
+(define asked '())
+
+(define (names) (sort string<? (order)))
+
+;; Runs COMMAND by a key with every question answered by ANSWER; asked and
+;; said then hold the questions and the messages.
+(define (run-answering! command answer)
+  (set! said '())
+  (set! asked '())
+  (options:set! ask:y-or-n-reader (lambda (question) (set! asked (append asked (list question))) (answer question))
+                ask:message-writer (lambda (text) (set! said (append said (list text)))))
+  (keys:bind! keys:global "C-c q" command)
+  (test-user:press! "C-c q")
+  (keys:unbind! keys:global "C-c q")
+  (options:unset! ask:y-or-n-reader)
+  (options:unset! ask:message-writer))
+
+(define (yes question) #t)
+
+(define (guarded? b) (string=? "guarded" (buffers:name b)))
+
+(define (guard-query b) (or (not (guarded? b)) (ask:y-or-n? "Kill guarded? ")))
+
+(test "buffer-picker:kill-current-buffer kills the selected view's buffer and reads nothing"
+  (only! "notes" "other")
+  (layout:switch-to-buffer (buffers:find "notes"))
+  (run-answering! buffer-picker:kill-current-buffer yes)
+  (check-equal? '(("other") ()) (list (names) asked)))
+
+(test "buffer-picker:kill-current-buffer at a prompt quits the prompt, as Emacs's does"
+  (only! "notes")
+  (layout:switch-to-buffer (buffers:find "notes"))
+  (keys:bind! keys:global "C-c q" buffer-picker:kill-current-buffer)
+  (let ([r (minibuffer-test/reading:start! (lambda () (minibuffer:read "Name: ")))])
+    (test-user:press! "C-c q")
+    (check-equal? 'cancelled (guard (c [(cancelled? c) 'cancelled]) (minibuffer-test/reading:result r))))
+  (keys:unbind! keys:global "C-c q")
+  (check-equal? '("notes") (names)))
+
+(test "buffer-picker:kill-other-buffers asks once with the count, then about a buffer whose kill asks, and leaves the current and the excluded ones"
+  (only! "notes" "one" "two" "guarded")
+  (internal!)
+  (hooks:add! buffers:kill-queries guard-query)
+  (layout:switch-to-buffer (buffers:find "notes"))
+  (run-answering! buffer-picker:kill-other-buffers (lambda (question) #f))
+  (check-equal? '(("guarded" "notes" "one" "two") ("Kill 3 buffers, all but notes? ") ()) (list (names) asked said))
+  (run-answering! buffer-picker:kill-other-buffers (lambda (question) (not (string=? question "Kill guarded? "))))
+  (check-equal? '(("guarded" "notes") ("Kill 3 buffers, all but notes? " "Kill guarded? ") ("Killed 2 buffers, kept 1"))
+                (list (names) asked said))
+  (check (buffers:find " hidden"))
+  (run-answering! buffer-picker:kill-other-buffers yes)
+  (check-equal? '(("notes") ("Killed 1 buffer")) (list (names) said))
+  (run-answering! buffer-picker:kill-other-buffers yes)
+  (check-equal? '(() ("No buffers to kill")) (list asked said))
+  (hooks:remove! buffers:kill-queries guard-query))
+
+(test "buffer-picker:kill-unneeded-buffers asks nothing, and keeps a buffer whose kill would ask, one a view shows and one with unsaved text"
+  (only! "notes" "one" "two" "guarded")
+  (internal!)
+  (let ([unsaved (files:visit (home-file "unsaved.txt" "u\n"))] [saved (files:visit (home-file "saved.txt" "s\n"))]
+        [kept? (lambda (b) #t)])
+    (buffers:set-modified! unsaved #t)
+    (hooks:add! files:unsaved-kept kept?)
+    (hooks:add! buffers:kill-queries guard-query)
+    (layout:switch-to-buffer (buffers:find "notes"))
+    (run-answering! buffer-picker:kill-unneeded-buffers yes)
+    (check-equal? '(("guarded" "notes" "unsaved.txt") () ("Killed 3 buffers, kept 3")) (list (names) asked said))
+    (check (buffers:find " hidden"))
+    (hooks:remove! buffers:kill-queries guard-query)
+    (buffers:set-modified! unsaved #f)
+    (run-answering! buffer-picker:kill-unneeded-buffers yes)
+    (check-equal? '(("notes") ("Killed 2 buffers, kept 1")) (list (names) said))
+    (hooks:remove! files:unsaved-kept kept?)))
+
+(test "buffer-picker:kill-unneeded-buffers keeps a modified buffer that visits no file"
+  (only! "notes" "jots")
+  (layout:switch-to-buffer (buffers:find "notes"))
+  (buffers:set-modified! (buffers:find "jots") #t)
+  (run-answering! buffer-picker:kill-unneeded-buffers yes)
+  (check-equal? '("jots" "notes") (names))
+  (buffers:set-modified! (buffers:find "jots") #f))
+
+(test "the buffers buffer-picker:spared-names names are neither killed nor counted; *Messages* and *scratch* by default"
+  (only! "notes" "one" "*scratch*")
+  (or (buffers:find "*Messages*") (buffers:make "*Messages*" "said\n"))
+  (layout:switch-to-buffer (buffers:find "notes"))
+  (run-answering! buffer-picker:kill-other-buffers yes)
+  (check-equal? '(("*scratch*" "notes") ("Killed 1 buffer")) (list (names) said))
+  (run-answering! buffer-picker:kill-unneeded-buffers yes)
+  (check (and (buffers:find "*Messages*") (buffers:find "*scratch*") #t))
+  (options:set! buffer-picker:spared-names '("*Messages*"))
+  (run-answering! buffer-picker:kill-unneeded-buffers yes)
+  (options:unset! buffer-picker:spared-names)
+  (check-equal? '("notes") (names)))
+
+(test "buffer-picker:kill-buffers! checks its arguments"
+  (check-raises assertion-violation? (buffer-picker:kill-buffers! (list "notes") values))
+  (check-raises assertion-violation? (buffer-picker:kill-buffers! '() "Kill? ")))
 
 (test "buffer-picker:read-buffer returns the buffer chosen, its default first"
   (let* ([bs (only! "notes" "other")]

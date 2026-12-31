@@ -148,6 +148,12 @@
   (%check-project 'project-commands:visit-root project)
   (layout:switch-to-buffer (files:visit (projects:root project))))
 
+(commands:define-command (kill-buffers [project (%current-project)])
+  "Kills PROJECT's buffers, asking once first, and then about each buffer whose kill asks."
+  (%check-project 'project-commands:kill-buffers project)
+  (buffer-picker:kill-buffers! (projects:buffers project)
+    (lambda (count) (format "Kill ~a in ~a? " count (projects:name project)))))
+
 (commands:define-command (compile [project (%current-project)])
   "Runs shell-commands:compile in PROJECT's root, in the buffer project-commands:compile-buffer-name names for it when set."
   (%in-root 'project-commands:compile project
@@ -222,6 +228,7 @@
 (keys:bind! keys:global "C-x p" keymap)
 (keys:bind! keymap "f" find-file)
 (keys:bind! keymap "b" switch-to-buffer)
+(keys:bind! keymap "k" kill-buffers)
 (keys:bind! keymap "c" compile)
 (keys:bind! keymap "!" shell-command)
 (keys:bind! keymap "&" async-shell-command)

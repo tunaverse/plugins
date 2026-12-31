@@ -176,13 +176,23 @@
     (check-equal? '(("*long*" stopped stopped) ("*long*" 0 0)) (taken-ends))
     (runs-test:take-said!)))
 
-(test "killing a going run's buffer stops it without asking; its entries get the end and nothing is said"
-  (let ([doomed (runs:start "*doomed*" "sleep 30" home)] [asked #f])
-    (options:set! ask:yes-or-no-reader (lambda (q) (set! asked q) #f))
-    (buffers:kill! doomed)
-    (options:unset! ask:yes-or-no-reader)
-    (check-equal? '(#f #f (("*doomed*" stopped stopped)) ()) (list (buffers:live? doomed) asked (taken-ends) (runs-test:take-said!)))
-))
+(test "killing a going run's buffer asks; a no keeps it going, and a yes stops it, whose entries get the end, and nothing is said"
+  (let ([doomed (runs:start "*doomed*" "sleep 30" home)] [asked '()])
+    (define (kill-answering! answer)
+      (options:with ([ask:y-or-n-reader (lambda (q) (set! asked (cons q asked)) answer)])
+        (buffers:kill! doomed)))
+    (check-equal? '(#f #t #f) (list (kill-answering! #f) (buffers:live? doomed) (runs:status doomed)))
+    (check-equal? '("A run is going in *doomed*; stop it and kill the buffer? ") asked)
+    (kill-answering! #t)
+    (check-equal? '(#f (("*doomed*" stopped stopped)) ()) (list (buffers:live? doomed) (taken-ends) (runs-test:take-said!)))))
+
+(test "killing the buffer of a run that has ended, or was started with query-on-exit off, asks nothing"
+  (let ([over (runs:start "*over*" "true" home)]
+        [quiet (runs:start "*quiet*" "sleep 30" (processes:options [directory "~/"] [query-on-exit #f]))])
+    (runs-test:ended over)
+    (check-equal? '(#t #t) (map buffers:kill! (list over quiet)))
+    (taken-ends)
+    (runs-test:take-said!)))
 
 (test "the buffer refuses the user's edits and stays silent and unmodified, an output-written entry's splice included"
   (let ([mark (lambda (b start end) (buffers:splice! b end end (document:from-datum "!")))] [written '()])
