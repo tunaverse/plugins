@@ -155,7 +155,7 @@
           (:p.routes-muted
             (cond [(and %viewing %changed-at) (string-append "Saved on " (%date-text %changed-at))]
                   [else "Draft, kept as you go"]))
-          (:div.routes-acts
+          (:div.routes-acts ([data-viewing (and %viewing "true")])
             (if %viewing
                 (list (%button "routes-button" "change" "Change it  e" "Change it" (%key "e"))
                       (%draw-export)

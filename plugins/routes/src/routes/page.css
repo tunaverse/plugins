@@ -351,7 +351,10 @@
     .routes-foot { order: 5; flex: none; border: 0; padding: 0.625rem 0.75rem 0.25rem; }
     .routes-side > .routes-head { order: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 0.5rem; }
     .routes-head .routes-acts { grid-area: 1 / 2 / 3 / 3; margin: 0; flex-wrap: nowrap; }
-    .routes-head .routes-acts > .routes-button:nth-child(n + 2) { display: none; }
+    .routes-head > :is(h1, p) { grid-column: 1; }
+    .routes-head .routes-acts:not([data-viewing]) > .routes-button:nth-child(n + 2) { display: none; }
+    /* A saved route is downloaded to the phone and copied from here alone. */
+    .routes-head .routes-acts[data-viewing] { grid-area: 3 / 1 / 4 / 3; flex-wrap: wrap; margin-block-start: 0.5rem; }
     .routes-plan h1 { font-size: var(--tuna-font-size-4); }
     .routes-side > .routes-form { order: 1; margin: 0.25rem 0.75rem; padding: 0.625rem 0.75rem 0.75rem; border: var(--tuna-border-width) solid var(--tuna-border-strong); }
     .routes-foot { order: 2; padding-inline-end: 2.75rem; }
