@@ -1,6 +1,6 @@
 # brouter
 
-Finds the way between two points along mapped roads and trails, with [BRouter](https://github.com/abrensch/brouter) running on this computer. It asks for nothing until `brouter:needs` is answered yes: BRouter from GitHub, a Java runtime from Adoptium where the `PATH` has none of 11 or newer, and the 5-degree map areas a way needs, from [brouter.de](https://brouter.de), which volunteers run. After that, ways in those areas need no network. Unpacking needs `unzip`.
+Finds the way between two points along mapped roads and trails, with [BRouter](https://github.com/abrensch/brouter) running on this computer. It asks for nothing until `brouter:needs` is answered yes: BRouter from GitHub, a Java runtime from Adoptium where the `PATH` has none of 11 or newer, and the 5-degree map areas a way needs, from [brouter.de](https://brouter.de), which volunteers run. After that, ways in those areas need no network. Unpacking needs `unzip`, and `tar` for the Java runtime.
 
 ```scheme
 (brouter:needs '((-105.2797 . 40.015) (-105.293 . 40.03)))

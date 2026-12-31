@@ -21,24 +21,17 @@
   [any (downloads:file "https://github.com/abrensch/brouter/releases/download/v1.7.11/brouter-1.7.11.zip"
          "d90c0849020d93bec4e0c194f5904b65b768db7a1af72cac3390d9cde7b2693e" 6950159 "brouter.zip")])
 
-(define (%temurin name sha256 size unpacked inside)
-  (downloads:archive
+(define (%temurin name sha256 size)
+  (downloads:file
     (string-append "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_"
       name "_hotspot_21.0.13.1_2.tar.gz")
-    sha256 size unpacked inside))
-
-(define %linux-java "jdk-21.0.13.1+2-jre/bin/java")
-(define %mac-java "jdk-21.0.13.1+2-jre/Contents/Home/bin/java")
+    sha256 size "jre.tar.gz"))
 
 (downloads:define-artifact java "Java, which runs BRouter" "21.0.13.1+2"
-  [linux-x86_64 (%temurin "x64_linux" "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0"
-                  52190567 165606637 %linux-java)]
-  [linux-aarch64 (%temurin "aarch64_linux" "52bc58323d9266538a6361a3cf8365fc1186dd9510d7f33f623681c4aabb7e72"
-                   51283573 165373721 %linux-java)]
-  [macos-x86_64 (%temurin "x64_mac" "10cee6ba4cd83fd4613a3f0bb3ef9dddd68c68d5f3ccfcc7e456707c9e1eafe0"
-                  41907486 132019015 %mac-java)]
-  [macos-aarch64 (%temurin "aarch64_mac" "848feb1906c7de79de4f8391636042193fbd46eff86e26299506c4656f62c260"
-                   47946379 157357904 %mac-java)])
+  [linux-x86_64 (%temurin "x64_linux" "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0" 52190567)]
+  [linux-aarch64 (%temurin "aarch64_linux" "52bc58323d9266538a6361a3cf8365fc1186dd9510d7f33f623681c4aabb7e72" 51283573)]
+  [macos-x86_64 (%temurin "x64_mac" "10cee6ba4cd83fd4613a3f0bb3ef9dddd68c68d5f3ccfcc7e456707c9e1eafe0" 41907486)]
+  [macos-aarch64 (%temurin "aarch64_mac" "848feb1906c7de79de4f8391636042193fbd46eff86e26299506c4656f62c260" 47946379)])
 
 (define (%java-size)
   (case (downloads:platform)
@@ -73,6 +66,10 @@
 (define (%modified-file name) (%folder "areas" (string-append name ".modified")))
 (define (%engine-folder) (%folder "engine-1.7.11"))
 (define (%jar) (%folder "engine-1.7.11" "brouter-1.7.11" "brouter-1.7.11-all.jar"))
+(define (%java-folder) (%folder "java-21.0.13.1+2"))
+(define (%unpacked-java)
+  (%folder "java-21.0.13.1+2" "jdk-21.0.13.1+2-jre"
+    (if (memq (downloads:platform) '(macos-x86_64 macos-aarch64)) "Contents/Home/bin/java" "bin/java")))
 (define (%lookups) (%folder "engine-1.7.11" "brouter-1.7.11" "profiles2" "lookups.dat"))
 
 (define (%check-area who name)
@@ -227,24 +224,36 @@
   (or %java-found
       (let* ([found (processes:program-path "java")]
              [version (and found (%java-version found))]
-             [program (if (and version (>= version 11)) found (downloads:path 'brouter:java))])
+             [program (cond
+                        [(and version (>= version 11)) found]
+                        [(file-exists? (%unpacked-java)) (%unpacked-java)]
+                        [else #f])])
         (set! %java-found program)
         program)))
 
+(define (%unpack! folder program arguments what)
+  (let ([temporary (string-append folder ".new")])
+    (unless (processes:program-path program)
+      (%fail 'engine #f (format "Unpacking ~a needs ~a, which is not on the PATH" what program)))
+    (make-folders! temporary)
+    (let-values ([(status output errors) (processes:run program (arguments temporary))])
+      (unless (eqv? status 0)
+        (%fail 'engine #f (format "~a could not be unpacked: ~a" what (utf8->string output)))))
+    (rename-file temporary folder)))
+
 (define (%extract!)
   (unless (file-exists? (%jar))
-    (let ([zip (downloads:path 'brouter:engine)]
-          [temporary (string-append (%engine-folder) ".new")])
-      (unless (processes:program-path "unzip")
-        (%fail 'engine #f "Unpacking BRouter needs unzip, which is not on the PATH"))
-      (make-folders! temporary)
-      (let-values ([(status output errors)
-                    (processes:run "unzip"
-                      (list "-q" "-o" zip "brouter-1.7.11/brouter-1.7.11-all.jar" "brouter-1.7.11/profiles2/lookups.dat"
-                            "-d" temporary))])
-        (unless (eqv? status 0)
-          (%fail 'engine #f (string-append "BRouter could not be unpacked: " (utf8->string output)))))
-      (rename-file temporary (%engine-folder)))))
+    (%unpack! (%engine-folder) "unzip"
+      (lambda (into)
+        (list "-q" "-o" (downloads:path 'brouter:engine) "brouter-1.7.11/brouter-1.7.11-all.jar"
+              "brouter-1.7.11/profiles2/lookups.dat" "-d" into))
+      "BRouter"))
+  ;; Java splits its own folder's name at each colon, which an artifact's
+  ;; folder has, so it is unpacked into one of ours.
+  (unless (%java)
+    (%unpack! (%java-folder) "tar"
+      (lambda (into) (list "-xzf" (downloads:path 'brouter:java) "-C" into))
+      "Java")))
 
 ;;; The server
 
@@ -345,7 +354,7 @@
         (if (or (file-exists? (%jar)) (downloads:path 'brouter:engine))
             '()
             (list (%make-need 'engine "engine" (downloads:artifact-title 'brouter:engine) 6950159 "github.com")))
-        (if (%java)
+        (if (or (%java) (downloads:path 'brouter:java))
             '()
             (list (%make-need 'java "java" (downloads:artifact-title 'brouter:java) (%java-size) "github.com")))
         (area-needs (tiles:tiles-of-line positions)))))
@@ -359,8 +368,7 @@
       (case (need-kind need)
         [(engine) (options:with ([downloads:when-missing (downloads:missing always)]) (downloads:fetch! 'brouter:engine))]
         [(java)
-         (options:with ([downloads:when-missing (downloads:missing always)]) (downloads:fetch! 'brouter:java))
-         (set! %java-found #f)]
+         (options:with ([downloads:when-missing (downloads:missing always)]) (downloads:fetch! 'brouter:java))]
         [(area) (%download-area! (need-name need))]))
     needs))
 
