@@ -318,10 +318,12 @@
                  (lambda (restore)
                    (activities-garmin/on-thread:after
                      (lambda ()
+                       ;; The task may start after another run! was asked.
                        (let loop ([force force])
-                         (set! %again #f)
-                         (guard (c [(not (or (cancelled? c) (warning-only? c))) (report c)])
-                           (%run-once! force))
+                         (let ([force (if %again (%stronger force (car %again)) force)])
+                           (set! %again #f)
+                           (guard (c [(not (or (cancelled? c) (warning-only? c))) (report c)])
+                             (%run-once! force)))
                          (when %again (loop (car %again)))))
                      (lambda () (set! %running #f)))
                    (state-changed)))))))]))
