@@ -173,7 +173,7 @@
 (define (arrived db n)
   "Returns the N activities held that arrived last, each an association list."
   (map %row->entry
-    (sqlite-rows db (string-append %entry-columns "where state = 'held' order by at desc, start desc limit ?") n)))
+    (sqlite-rows db (string-append %entry-columns "where state = 'held' order by at desc, start limit ?") n)))
 
 (define (failures db)
   "Returns the activities that failed, each an association list."
