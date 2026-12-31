@@ -100,9 +100,10 @@
     (check-equal? '("self does not answer; kill *sh* and what it runs? ") (kill!))
     (check (buffers:live? t))
     (tables:remove! jobs:computer-states "test")
-    (check-equal? '() (kill!))
-    (check-equal? #f (buffers:live? t))
-    (options:unset! ask:y-or-n-reader)))
+    (check-equal? '("*sh* is running; kill it? ") (kill!))
+    (options:unset! ask:y-or-n-reader)
+    (kill!)
+    (check-equal? #f (buffers:live? t))))
 
 (define (lines! path n) (call-with-output-file path (lambda (p) (for-each (lambda (i) (fprintf p "line ~a\n" (+ i 1))) (iota n)))))
 

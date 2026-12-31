@@ -1,6 +1,6 @@
 #!tuna
 (plugin terminal-test)
-(import (test-runner) (test-user) (options) (buffers) (document) (views) (layout) (web) (processes) (terminal))
+(import (test-runner) (test-user) (ask) (options) (buffers) (document) (views) (layout) (web) (processes) (terminal))
 
 (define (home-file name) (string-append (getenv "HOME") "/" name))
 
@@ -109,3 +109,7 @@
     (let ([read (read-by t)])
       (buffers:kill! t)
       read)))
+
+;; A test kills the terminals it started, and one whose program runs
+;; without a shell asks first.
+(options:set! ask:y-or-n-reader (lambda (question) #t))
