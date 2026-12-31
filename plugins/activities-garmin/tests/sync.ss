@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-runner) (processes) (plugins) (buffers) (document)
-        (activities store) (activities-fit) (activities-gpx) (echo-area)
+        (activities store) (activities-fit) (activities-gpx) (echo-area) (keys)
         (activities-garmin) (activities-garmin sync) (activities-garmin ledger)
         (activities-garmin-test server))
 
@@ -224,6 +224,10 @@
     (let ([wait (- (status 'wait-until) (time-second (current-time 'time-utc)))])
       (check-equal? #t (<= 55 wait 60)))
     (check-equal? "Garmin answered 500" (status 'wait-text))
+    (fault! "download" '("status" . 500))
+    (go!)
+    (let ([wait (- (status 'wait-until) (time-second (current-time 'time-utc)))])
+      (check-equal? #t (<= 115 wait 120)))
     (go!)
     (check-equal? #t (and (named "After 500") #t))
     (check-equal? #f (status 'wait-until))))
@@ -321,6 +325,10 @@
   (control! "delay" '("value" . 0.0))
   (check-equal? '() (activities-garmin-test/server:requests other))
   (check-equal? #t (and (named "While two run") #t)))
+
+(test "a key pasted at the page, not at the prompt, is kept nowhere"
+  (activities-garmin:show)
+  (check-equal? #t (buffers:with-buffer (buffers:find "*Garmin*") (keys:secret?))))
 
 (test "the key is in its own file alone, of mode 600, and in no other file, message or database"
   (let* ([file (string-append (plugins:data-folder) "/activities-garmin/key")]

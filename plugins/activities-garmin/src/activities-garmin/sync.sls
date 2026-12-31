@@ -49,9 +49,12 @@
 (define (%new-generation! db)
   (activities-garmin/ledger:set-meta! db "key" (+ 1 (or (activities-garmin/ledger:meta-number db "key") 0))))
 
+(define (%clear-wait! db)
+  (for-each (lambda (name) (activities-garmin/ledger:set-meta! db name #f)) '("wait-until" "wait-text" "wait-asked")))
+
 (define (%clear-faults! db)
-  (for-each (lambda (name) (activities-garmin/ledger:set-meta! db name #f))
-    '("wait-until" "wait-text" "wait-asked" "faults")))
+  (%clear-wait! db)
+  (activities-garmin/ledger:set-meta! db "faults" #f))
 
 (define (%drop-connection!)
   (when %connection
@@ -98,7 +101,6 @@
             (for-each (lambda (w) (hashtable-set! seen (activities-garmin/listing:workout-id w) #t)) fresh)
             (%ledger (lambda (db)
                        (activities-garmin/ledger:note-listed! db workouts stamp)
-                       (activities-garmin/ledger:set-meta! db "faults" #f)
                        (activities-garmin/ledger:set-meta! db "phase-at" (%now))))
             (state-changed)
             ;; A page with nothing new ends the list, as an empty one does.
@@ -282,6 +284,7 @@
          (%retry-at! left)]
         [else
          (guard (c [(not (or (cancelled? c) (warning-only? c))) (%failed! c)])
+           (%ledger %clear-wait!)
            (%sync! force)
            (%ledger %clear-faults!))]))))
 

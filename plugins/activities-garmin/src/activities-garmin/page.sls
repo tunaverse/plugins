@@ -2,7 +2,7 @@
 (plugin (activities-garmin page))
 (import (activities-garmin sync) (activities-garmin requests) (activities-garmin key) (activities-garmin on-thread)
         (activities store) (activities text) (activities) (buffers) (document) (views) (modes) (keys) (layout) (commands) (ask)
-        (browse-url) (ui) (icons) (haml) (tables) (hooks) (timers) (web))
+        (browse-url) (options) (ui) (icons) (haml) (tables) (hooks) (timers) (web))
 
 (define %self (current-owner))
 
@@ -197,6 +197,8 @@
             (format "Garmin lists ~:d: ~:d in Tuna, ~:d deleted here, ~:d failed, ~:d to fetch."
               listed (get 'held) (get 'deleted) (get 'failed) (get 'wanted)))))))
 
+(define %most-failures 50)
+
 (define (%failures-datum failures count)
   (if (null? failures)
       '()
@@ -210,7 +212,10 @@
                        (%name-of entry) " " (format "· ~a" (%day (cdr (assq 'local entry)))) " "
                        (%button (list (cons 'key (format "retry-~a" id)) (cons 'part "retry") (cons 'activity id)) "Try again"))
                      (%text (format "reason-~a" id) "activities-garmin-muted" (cdr (assq 'reason entry))))))
-            (if (> (length failures) 50) (list-head failures 50) failures)))
+            (if (> count %most-failures) (list-head failures %most-failures) failures)))
+        (if (> count %most-failures)
+            (list (%text "more-failed" "activities-garmin-muted" (format "and ~:d more" (- count %most-failures))))
+            '())
         (list (%buttons "retry" (%action "retry" "Try all again  t"))))))
 
 (define (%arrived-datum arrived)
@@ -236,7 +241,7 @@
     (%text "step-1" "activities-garmin-step"
       "1. Make a key on Garmin Connect's Personal API page, and choose to keep it for one year.")
     (%text "open" "activities-garmin-open" (%anchor-datum "Open the key page") " (o)")
-    (%text "step-2" "activities-garmin-step" "2. Garmin shows the key once: copy it, and paste it here.")
+    (%text "step-2" "activities-garmin-step" "2. Garmin shows the key once: copy it, press k here, and paste it.")
     (%buttons "buttons" (%action "key" "Paste the key  k"))
     (if %trying? (%state 'loading "working" "state" "Trying the key…") "")))
 
@@ -250,7 +255,7 @@
            (%buttons "buttons" (%action "key" "Paste the new key  k") (%action "forget" "Forget the key  D")))]
         [else
          (list (%buttons "buttons" (%action "check" "Check now  g")
-                 (%action "pause" (if (get 'paused) "Go on  p" "Pause  p"))
+                 (%action "pause" (if (get 'paused) "Go on  P" "Pause  P"))
                  (%action "key" "Replace the key  k") (%action "forget" "Forget the key  D")))])
       (%history-datum status)
       (%failures-datum (get 'failures) (get 'failed))
@@ -350,6 +355,9 @@
     (buffers:set-silent! b #t)
     (modes:set-major-mode mode b)
     (buffers:set-read-only! b #t)
+    ;; A key pasted at the page itself, and not at the prompt, would go on the
+    ;; kill ring, which is kept on disk.
+    (buffers:with-buffer b (options:set-local! keys:secret? #t))
     b))
 
 (define (show!)

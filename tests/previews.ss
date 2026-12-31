@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-runner)
-        (acp) (actions) (activities) (activities-fit) (activities-gpx) (activities-tcx) (agent-list) (agent-picker) (agents) (ansi-colors) (ask)
+        (acp) (actions) (activities) (activities-fit) (activities-garmin) (activities-gpx) (activities-tcx) (agent-list) (agent-picker) (agents) (ansi-colors) (ask)
         (askpass) (at-syntax) (auto-mode) (auto-revert) (automation-list) (automations) (breadcrumb) (browse-url) (buffer-picker) (buffers) (c) (calendar)
         (chai) (chat) (chez-scheme) (chez-scheme-completion)
         (clipboard) (clojure) (codicons) (command-line) (command-picker) (commands) (comment) (comment-syntax)
@@ -85,6 +85,7 @@
      chat:next-message chat:previous-message mail:next-message mail:previous-message conflicts:next conflicts:previous conflicts:merge-next conflicts:merge-previous
      diff-mode:hunk-next diff-mode:hunk-previous git-blame:next-chunk git-blame:previous-chunk
      git-mode:next-reference git-mode:previous-reference sexp:forward-list sexp:backward-list
+     activities-garmin:%next activities-garmin:%previous
      calendar:previous-day calendar:next-day calendar:previous-event calendar:next-event calendar:previous-in-day calendar:next-in-day)
     ("It changes the buffer or a row's mark."
      diff-gutter:revert-hunk editing:indent-rigidly-left editing:indent-rigidly-right

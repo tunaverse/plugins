@@ -43,9 +43,9 @@
   (activities-garmin/page:step! (views:command-view 'activities-garmin:%previous) (- n)))
 
 (for-each (lambda (binding) (keys:bind! activities-garmin/page:keymap (car binding) (cdr binding)))
-  (list (cons "g" sync) (cons "p" toggle-pause) (cons "k" paste-key) (cons "D" forget-key) (cons "t" retry)
+  (list (cons "g" sync) (cons "P" toggle-pause) (cons "k" paste-key) (cons "D" forget-key) (cons "t" retry)
         (cons "o" open-key-page) (cons "n" %next) (cons "TAB" %next) (cons "<down>" %next)
-        (cons "N" %previous) (cons "S-TAB" %previous) (cons "<backtab>" %previous) (cons "<up>" %previous)))
+        (cons "p" %previous) (cons "S-TAB" %previous) (cons "<backtab>" %previous) (cons "<up>" %previous)))
 
 (hooks:add! activities-garmin/sync:refused
   (lambda ()
