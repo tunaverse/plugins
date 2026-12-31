@@ -1,0 +1,155 @@
+#!tuna
+(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (options) (brouter) (buffers) (views)
+        (layout) (minibuffer) (command-picker) (echo-area) (map) (routes) (routes model) (routes page)
+        (routes-test server))
+
+(define server (start-stand-in))
+(options:set! brouter:server-address (stand-in-url server))
+(options:set! routes/terrain:address (string-append (stand-in-url server) "/terrain/{z}/{x}/{y}.png"))
+(options:set! routes/search:address (string-append (stand-in-url server) "/"))
+
+(define (field key alist) (cdr (assq key alist)))
+(define (positions) (map (lambda (p) (field 'position p)) (routes/model:points)))
+(define (states) (map (lambda (s) (field 'state s)) (routes/model:stretches)))
+(define (asked) (stand-in-asked server))
+
+(define a '(-105.28 . 40.015))
+(define b '(-105.29 . 40.03))
+
+;; The background map is stood in for, so no test uses the network.
+(define stand-in-ground
+  "{ const real = window.fetch;
+     window.fetch = (address, options) => {
+       if (!String(address?.url ?? address).startsWith('https://tiles.openfreemap.org/')) return real(address, options);
+       const style = { version: 8, sources: {}, layers: [], glyphs: 'https://tiles.openfreemap.org/{fontstack}/{range}.pbf' };
+       return Promise.resolve(new Response(JSON.stringify(style)));
+     }; }")
+
+(define page (test-browser:open (page-options [width 1440] [height 900]) stand-in-ground))
+
+(define (cdp method parameters)
+  (test-browser:call (lambda () (cdp-call (page-session page) method parameters))))
+
+(cdp "Network.setBlockedURLs" (list (cons "urls" (vector "*openfreemap*" "*arcgisonline*"))))
+
+(define (result alist name)
+  (cond [(assoc name alist) => cdr] [else #f]))
+
+(define (js expression)
+  (let ([answer (cdp "Runtime.evaluate" (list (cons "expression" expression) (cons "returnByValue" #t)))])
+    (when (result answer "exceptionDetails")
+      (error 'js "the page raised" expression (result answer "exceptionDetails")))
+    (result (result answer "result") "value")))
+
+(define (wait expression)
+  (test-runner:wait-until (lambda () (eq? #t (js expression)))))
+
+(define (applied!)
+  (test-user:settle)
+  (test-browser:wait-for-applied page))
+
+;; The middle of the pin with the number TEXT.
+(define (pin text)
+  (let ([at (js (format "(() => { const b = [...document.querySelectorAll('.map-point')].find((e) => e.textContent === '~a').getBoundingClientRect();
+                                   return [b.x + b.width / 2, b.y + b.height / 2]; })()" text))])
+    (values (vector-ref at 0) (vector-ref at 1))))
+
+;; A pin is drawn before the camera has reached it.
+(define (pins-settled)
+  (let loop ([last (let-values ([(x y) (pin "1")]) (list x y))])
+    (js "new Promise((done) => setTimeout(done, 300))")
+    (cdp "Runtime.evaluate" (list (cons "expression" "new Promise((done) => setTimeout(() => done(true), 300))")
+                                  (cons "awaitPromise" #t)))
+    (let ([now (let-values ([(x y) (pin "1")]) (list x y))])
+      (unless (equal? last now) (loop now)))))
+
+(define (mouse type x y buttons)
+  (cdp "Input.dispatchMouseEvent"
+    (list (cons "type" type) (cons "x" (inexact x)) (cons "y" (inexact y))
+          (cons "button" (if (and (= buttons 0) (string=? type "mouseMoved")) "none" "left"))
+          (cons "buttons" buttons) (cons "clickCount" 1))))
+
+(define (drag! x y dx dy)
+  (mouse "mouseMoved" x y 0)
+  (mouse "mousePressed" x y 1)
+  (do ([i 1 (+ i 1)]) ((> i 8))
+    (mouse "mouseMoved" (+ x (* dx (/ i 8))) (+ y (* dy (/ i 8))) 1))
+  (mouse "mouseReleased" (+ x dx) (+ y dy) 0))
+
+(define (click-at! x y)
+  (drag! x y 0 0))
+
+(define (button text)
+  (find (lambda (e) (string=? text (element-text e)))
+    (test-browser:call (lambda () (page-query page ".routes-side button")))))
+
+(define (drawn!)
+  (applied!)
+  (wait "Boolean(document.querySelector('tuna-map .maplibregl-canvas')) && document.querySelectorAll('.map-point').length >= 2")
+  (pins-settled))
+
+(define (title) (js "document.querySelector('.routes-head h1')?.textContent ?? null"))
+
+(routes/model:plan! (list a b) 'hiking)
+(routes/model:wait)
+(asked)
+
+(test-browser:press! page "M-x")
+(test-browser:type! page "routes:plan")
+(test-browser:press! page "RET")
+
+(test "a press on the ground adds a point at the end, worked out by the engine"
+  (drawn!)
+  (let-values ([(x y) (pin "1")])
+    (click-at! (+ x 200) y))
+  (test-runner:wait-until (lambda () (= 3 (length (positions)))))
+  (routes/model:wait)
+  (check-equal? '(done done) (states))
+  (check (> (car (caddr (positions))) (car a)))
+  (check-equal? 1 (length (asked))))
+
+(test "a drag moves a point, and one undo takes it back"
+  (drawn!)
+  (let ([before (positions)])
+    (let-values ([(x y) (pin "1")])
+      (drag! x y 0 60))
+    (test-runner:wait-until (lambda () (not (equal? before (positions)))))
+    (routes/model:wait)
+    (check (< (cdar (positions)) (cdar before)))
+    (check-equal? (cdr before) (cdr (positions)))
+    (applied!)
+    (test-browser:press! page "C-/")
+    (test-runner:wait-until (lambda () (equal? before (positions))))))
+
+(test "choosing a sport works the route out again"
+  (drawn!)
+  (asked)
+  (test-browser:press! page "o")
+  (test-runner:wait-until (lambda () (button "Gravel")))
+  (test-browser:click! page (button "Gravel"))
+  (test-runner:wait-until (lambda () (eq? 'gravel (field 'sport (routes/model:summary)))))
+  (routes/model:wait)
+  (check-equal? '("tuna-gravel-best-any") (list (car (car (asked))))))
+
+(test "a route saved is listed, and opens again as it was saved, where a press adds nothing"
+  (let ([saved (positions)])
+    (test-browser:press! page "C-x C-s")
+    (test-runner:wait-until (lambda () (= 1 (length (routes/model:saved)))))
+    (routes/model:clear!)
+    (test-browser:press! page "M-x")
+    (test-browser:type! page "routes:show")
+    (test-browser:press! page "RET")
+    (applied!)
+    (wait "document.querySelectorAll('.routes-list ul > *').length > 0")
+    (test-browser:press! page "RET")
+    (drawn!)
+    (check-equal? #f (button "Change"))
+    (let-values ([(x y) (pin "1")])
+      (click-at! (+ x 200) (+ y 100)))
+    (applied!)
+    (check-equal? saved (map (lambda (p) (field 'position p)) (routes/model:points (field 'id (car (routes/model:saved))))))
+    (check-equal? '() (positions))
+    (test-browser:press! page "e")
+    (test-runner:wait-until (lambda () (equal? saved (positions))))))
+
+(stand-in-stop! server)

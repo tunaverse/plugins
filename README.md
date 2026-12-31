@@ -15,6 +15,7 @@ Some plugins need other programs installed:
 | Plugin | Needs |
 |---|---|
 | ansi-colors, terminal | Zig 0.16.x (macOS 13) |
+| brouter, routes | unzip, tar; make, CMake 3.18, a C compiler, pkg-config, OpenSSL, zlib, brotli and zstd development files (macOS: Homebrew's cmake, pkg-config, openssl@3, brotli, zstd; on an Intel Mac, MacPorts' cmake, pkgconfig, openssl, brotli, zstd) |
 | calendar | make, CMake 3.18, a C compiler, pkg-config, OpenSSL, zlib, brotli and zstd development files (macOS: Homebrew's cmake, pkg-config, openssl@3, brotli, zstd; on an Intel Mac, MacPorts' cmake, pkgconfig, openssl, brotli, zstd) |
 | database | a C compiler, make, pkg-config, OpenSSL development files (macOS: Homebrew's openssl@3; on an Intel Mac, MacPorts' openssl), curl; ssh, and docker or podman, for the connections that go through them |
 | denote, grep | rg |
