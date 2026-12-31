@@ -558,6 +558,7 @@
       [(pair? tracks)
        (let ([m (or m (map:make b))])
          (map:set-tracks! m tracks)
+         (map:refit! m)
          (map:set-points! m (reading-marks reading))
          (buffers:with-buffer b (options:set-local! map:units (activities/text:units)))
          (map:set-ground! m (and (not (%virtual? (%page-activity p))) 'streets))

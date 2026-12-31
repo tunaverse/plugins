@@ -438,8 +438,8 @@
          [other? (not (and %home (= (houses/store:home-zpid %home) (houses/store:home-zpid h))))])
     (set! %home h)
     (set! %next (%next-of h))
-    ;; Setting the tracks fits the map again, which a hand may have moved.
-    (when other? (map:set-tracks! %map '()))
+    ;; Another home's map is fitted to it, though a hand moved the last one's.
+    (when other? (map:refit! %map))
     (%write! b)
     (when other? (%top! b))
     b))

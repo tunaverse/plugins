@@ -1,7 +1,69 @@
 # map
 
-A map in any buffer: tracks, points, a marker and layers of shapes, over OpenFreeMap's streets or Esri's World Imagery, which see which area is looked at. `+`, `-` and `0` zoom in, zoom out and fit with point at the map.
+A map in any buffer: tracks, lines, points, a marker and layers of shapes, over OpenFreeMap's streets, Esri's World Imagery or a background of your own. Each service sees which area is looked at, as does the server of the heights once shading or contours are on. `+`, `-` and `0` zoom in, zoom out and fit with point at the map; `v` changes the ground, `l` shows or hides a layer, `h` shading, `c` contours, and `.` finds the device.
 
-A point without room for its label is a dot. A plugin gives a point a key to have `map:point-pressed` say when it is pressed, to select it with `map:select-point!`, and to have an element of the page whose `data-map-point` is the key outline it while the pointer is over it. A map given layers with `map:set-layers!`, an empty list included, has buttons for them and for its ground, and `map:switched` says when they are pressed. With point at such a map `v` switches between streets and aerial photos and `l` shows or hides a layer. A theme colours a layer's paint with `--map-layer-NAME-HUE-color`, such as `--map-layer-flood-blue-color`.
+`(map:make buffer)` makes a map and `(map:atom m)` is its content. A place is a `(longitude . latitude)`.
 
-The page draws it with MapLibre GL JS, BSD-3-Clause (`src/map/vendor/LICENSE.txt`). Its `dist/maplibre-gl.mjs`, `maplibre-gl-worker.mjs`, `maplibre-gl.css` and licence are copied unmodified from the npm package `maplibre-gl` 6.23.1, built from `github.com/maplibre/maplibre-gl-js`, tag `v6.23.1`, commit `4598385389ccba024dff049ff39e7925ae555e29`.
+## Lines and points
+
+| Procedure | |
+|---|---|
+| `(map:set-tracks! m tracks)` | Recorded tracks, each `(map:track stretches)`, a list of lists of places |
+| `(map:set-stretches! m stretches)` | Lines, each `(map:stretch from to kind places)`: `from` and `to` are the keys of the points it joins, or `#f`; `kind` is a kind's name, `'waiting` (dashed), `'failed` (red) or `#f` |
+| `(map:set-kinds! m kinds)` | The hue of each kind, such as `'(("Gravel" . amber) ("Unknown" . none))` |
+| `(map:bring-out! m kind)` | Dims the stretches of every other kind; `#f` none |
+| `(map:set-line-details! m details)` | A list of `arrows` and `distances` |
+| `(map:set-points! m points)` | Each `(longitude latitude text)`, `(longitude latitude text key)` or `(map:pin longitude latitude text key name look)`, a numbered pin; `name` and `look` (`first`, `last`, `failed` or `#f`) may be left out |
+| `(map:select-point! m key)` | `#f` none |
+| `(map:set-marker! m place)` | `#f` none |
+
+A map fits everything when first drawn. Changing its lines or points then leaves the camera where it is, unless `(map:set-follows! m #t)`; `(map:refit! m)` fits everything and `(map:fit-places! m places)` some places.
+
+A page's own component moves the marker with `mark` of `map/map.js`, and hears `map-pointer` with the index of the place under the pointer, counting the places of the tracks and then of the stretches; `shade` and `highlight` colour tracks alone.
+
+A point without a key and without room for its label is a dot. An element of the page whose `data-map-point` is a point's key outlines it while the pointer is over it.
+
+## Presses and drags
+
+`(map:set-gestures! m gestures)` takes a list of `press` (a press on the ground or a line is told), `drag` (points with keys are moved, and a line gives a new point out of it, by mouse or finger) and `scroll` (the wheel and one finger move the map, for a page that does not scroll).
+
+| Hook | Arguments |
+|---|---|
+| `map:point-pressed` | map, key |
+| `map:ground-pressed` | map, place, modifiers (a list of `control`, `alt`, `shift`, `super`) |
+| `map:line-pressed` | map, from, to, place, modifiers |
+| `map:point-dragged` | map, key, place |
+| `map:line-dragged` | map, from, to, place |
+| `map:located` | map, place, accuracy in metres |
+| `map:switched` | map, after a button or key changed its ground, terrain or layers |
+
+A dragged point goes back to where the map has it unless the hook's plugin sets the points and lines again.
+
+## Ground and terrain
+
+`(map:set-ground! m ground)` is `'streets`, `'aerial`, `#f` for none, or the name of a background, which a line in `init.ss` adds:
+
+```scheme
+(tables:set! map:backgrounds 'topo
+  (map:background "OpenTopoMap" "https://a.tile.opentopomap.org/{z}/{x}/{y}.png" "OpenTopoMap, CC-BY-SA"))
+```
+
+`(map:set-terrain! m shown)` takes a list of `shading` (over streets only), `contours` and `peaks`; `(map:terrain m)` returns it. The heights are read from `map:terrain-address`. `map:units` (`metric` or `imperial`) sets the scale, the distance marks, the contours and the heights.
+
+`(map:set-layers! m layers)`, with `map:layer` and `map:paint`, adds layers of shapes and buttons for them and the ground; `map:show-layers!` and `map:shown-layers` say which are on.
+
+## Buttons and space
+
+`(map:set-buttons! m buttons)` draws a list of `ground`, `shading`, `contours`, `zoom`, `fit` and `locate` over the map. `(map:locate! m)`, from a command, asks the page where its device is; a browser says only to a page served over HTTPS or from localhost.
+
+To fill its place, draw the map's node inside an element of class `map-place`. An element of class `map-controls` beside it holds the plugin's own buttons at the top left.
+
+## Colours
+
+A theme sets `--map-track-color`, `--map-casing-color`, `--map-failed-color`, `--map-kind-HUE-color`, `--map-contour-color`, `--map-path`, `--map-here-color` and a layer's `--map-layer-NAME-HUE-color`.
+
+## Vendored code
+
+The page draws with MapLibre GL JS, BSD-3-Clause (`src/map/vendor/LICENSE.txt`). Its `dist/maplibre-gl.mjs`, `maplibre-gl-worker.mjs`, `maplibre-gl.css` and licence are copied unmodified from the npm package `maplibre-gl` 6.23.1, built from `github.com/maplibre/maplibre-gl-js`, tag `v6.23.1`, commit `4598385389ccba024dff049ff39e7925ae555e29`.
+
+Contour lines and the shading's tiles come from maplibre-contour, BSD-3-Clause (`src/map/vendor/maplibre-contour-LICENSE.txt`). `maplibre-contour.mjs` is the `dist/index.mjs` of the npm package `maplibre-contour` 0.2.0, copied unmodified, built from `github.com/onthegomap/maplibre-contour`, commit `5aa0468700be5e0a4a745fcdbdec338e1cdbc131`; the repository has no tag for that version.

@@ -9,7 +9,7 @@
   (aliases
     (region square) (tabs app-window) (floats layers-2) (layout panels-top-left)
     (split-horizontal columns-2) (split-vertical rows-2)
-    (close x) (add plus) (remove minus) (discard undo-2) (refresh rotate-cw) (sync refresh-cw)
+    (close x) (add plus) (remove minus) (location locate) (discard undo-2) (refresh rotate-cw) (sync refresh-cw)
     (go-to-file file-symlink) (new-file file-plus) (new-folder folder-plus) (collapse-all copy-minus) (list-flat list)
     (source-control git-branch) (repo-fetch cloud-download) (repo-push arrow-up-from-line) (repo-pull arrow-down-to-line)
     (diff-multiple file-stack) (filter funnel) (robot bot)

@@ -1,22 +1,43 @@
 #!tuna
 (plugin map)
-(import (ask) (buffers) (document) (views) (web) (haml) (keys) (commands) (options) (tables) (hooks) (json))
+(import (ask) (buffers) (document) (views) (web) (haml) (keys) (commands) (options) (tables) (hooks) (json) (ui))
 
 (define-record-type (%track %make-track %track?)
   (sealed #t)
   (fields bytes bounds))
 
 ;; The camera's changes are counted, so a page sees one that puts back a
-;; value it already had.
+;; value it already had. A camera is #f, which fits everything, a vector of
+;; a longitude, a latitude and a zoom, or a vector of the bounds to fit.
 (define-record-type (%map %make-map %map?)
   (sealed #t)
   (fields number buffer
           (mutable paths) (mutable track-bounds)
+          (mutable stretch-path) (mutable stretch-bounds) (mutable kinds) (mutable brought-out)
           (mutable points) (mutable point-bounds) (mutable selected)
-          (mutable marker)
-          (mutable camera) (mutable changes) (mutable by)
+          (mutable marker) (mutable here)
+          (mutable camera) (mutable changes) (mutable by) (mutable follows)
           (mutable ground) (mutable layers) (mutable shown) (mutable titles)
-          (mutable last-report) reports))
+          (mutable gestures) (mutable line-details) (mutable terrain) (mutable buttons)
+          (mutable drags)
+          (mutable last-report) reports)
+  (protocol
+    (lambda (new)
+      (lambda (number buffer)
+        (new number buffer '() #f #f #f '() #f '#() #f #f #f #f #f 0 #f #t 'streets #f '() '() '() '() '() '()
+          0 #f (make-weak-eq-hashtable))))))
+
+(define-record-type (%stretch %make-stretch %stretch?)
+  (sealed #t)
+  (fields from to kind coordinates))
+
+(define-record-type (%pin %make-pin %pin?)
+  (sealed #t)
+  (fields longitude latitude text key name look))
+
+(define-record-type (%background %make-background %background?)
+  (sealed #t)
+  (fields label address credit))
 
 (define-record-type (%paint %make-paint %paint?)
   (sealed #t)
@@ -33,7 +54,26 @@
 
 (hooks:define-hook point-pressed "Called with a map and a point's key when the point is pressed.")
 
-(hooks:define-hook switched "Called with a map after its buttons changed its ground or the layers it shows.")
+(hooks:define-hook ground-pressed
+  "Called with a map that takes presses, the (longitude . latitude) of a press on its ground and the modifiers held, a list of control, alt, shift and super.")
+
+(hooks:define-hook line-pressed
+  "Called with a map that takes presses, the from and to of the stretch pressed, the (longitude . latitude) on it and the modifiers held.")
+
+(hooks:define-hook point-dragged
+  "Called with a map, a point's key and the (longitude . latitude) it was dragged to. The point stays where it was until the plugin sets the points.")
+
+(hooks:define-hook line-dragged
+  "Called with a map, the from and to of a stretch and the (longitude . latitude) a new point was pulled out of it to.")
+
+(hooks:define-hook located
+  "Called with a map, the (longitude . latitude) of the device and its accuracy in metres, after map:locate!.")
+
+(hooks:define-hook switched
+  "Called with a map after its buttons changed its ground, its terrain or the layers it shows.")
+
+(tables:define-table backgrounds
+  "Maps a ground's name to a background map:background makes, which a map offers beside streets and aerial.")
 
 (define %main-thread (get-thread-id))
 
@@ -48,7 +88,10 @@
 (tables:define-table keymap "Keys on a map.")
 
 (options:define-option units 'metric (lambda (v) (and (memq v '(metric imperial)) #t))
-  "What the scale in a map's corner is told in, metric or imperial, read in the view.")
+  "What the scale, the distance marks, the contours and the heights of peaks are told in, metric or imperial, read in the view.")
+
+(options:define-option terrain-address "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png" string?
+  "Where the heights that shade a map and draw its contours come from: the address of tiles in the terrarium encoding, with {z}, {x} and {y}.")
 
 (define %max-zoom 22)
 
@@ -63,6 +106,13 @@
 
 (define (%coordinates place)
   (vector (%round (car place)) (%round (cdr place))))
+
+(define (%key? v)
+  (or (string? v) (and (integer? v) (exact? v))))
+
+(define (%check-subset who message value allowed)
+  (unless (and (list? value) (for-all (lambda (v) (memq v allowed)) value))
+    (assertion-violation who message value)))
 
 (define (%union a b)
   (cond
@@ -114,7 +164,7 @@
   (%check-buffer 'map:make buffer)
   (%check-main-thread 'map:make)
   (set! %number (+ %number 1))
-  (let ([m (%make-map %number buffer '() #f '#() #f #f #f #f 0 #f 'streets #f '() '() #f (make-weak-eq-hashtable))])
+  (let ([m (%make-map %number buffer)])
     (hashtable-set! %maps %number m)
     m))
 
@@ -130,24 +180,95 @@
   (let ([old (%map-paths m)])
     (%map-paths-set! m (map (lambda (t) (web:publish! (%track-bytes t) "application/geo+json" #f)) tracks))
     (%map-track-bounds-set! m (fold-left (lambda (bounds t) (%union bounds (%track-bounds t))) #f tracks))
-    (for-each web:withdraw! old)
-    (%camera-changed! m #f #f)))
-
-(define (%key? v)
-  (or (string? v) (and (integer? v) (exact? v))))
+    (for-each web:withdraw! old)))
 
 (define (%point? v)
-  (and (list? v) (<= 3 (length v) 4) (%in? (car v) 180) (%in? (cadr v) 90) (string? (caddr v))
-       (or (null? (cdddr v)) (%key? (cadddr v)))))
+  (or (%pin? v)
+      (and (list? v) (<= 3 (length v) 4) (%in? (car v) 180) (%in? (cadr v) 90) (string? (caddr v))
+           (or (null? (cdddr v)) (%key? (cadddr v))))))
+
+(define %looks '(#f first last failed))
+
+(define pin
+  (case-lambda
+    [(longitude latitude text key) (pin longitude latitude text key #f #f)]
+    [(longitude latitude text key name) (pin longitude latitude text key name #f)]
+    [(longitude latitude text key name look)
+     (unless (%place? (cons longitude latitude))
+       (assertion-violation 'map:pin "not a longitude and a latitude" longitude latitude))
+     (unless (string? text) (assertion-violation 'map:pin "not a string" text))
+     (unless (%key? key) (assertion-violation 'map:pin "not a point's key" key))
+     (unless (or (not name) (string? name)) (assertion-violation 'map:pin "not a name or #f" name))
+     (unless (memq look %looks) (assertion-violation 'map:pin "not a look: first, last, failed or #f" look))
+     (%make-pin longitude latitude text key name look)]))
+
+;; A page tells a pin from a label by the length of its vector.
+(define (%point-vector p coordinate)
+  (if (%pin? p)
+      (vector (vector-ref coordinate 0) (vector-ref coordinate 1) (%pin-text p) (%pin-key p)
+        (or (%pin-name p) 'null) (if (%pin-look p) (symbol->string (%pin-look p)) 'null))
+      (apply vector (vector-ref coordinate 0) (vector-ref coordinate 1) (cddr p))))
 
 (define (set-points! m points)
   (%check-map 'map:set-points! m)
   (unless (and (list? points) (for-all %point? points))
-    (assertion-violation 'map:set-points! "not a list of (longitude latitude text) or (longitude latitude text key)" points))
-  (let ([coordinates (map (lambda (p) (%coordinates (cons (car p) (cadr p)))) points)])
-    (%map-points-set! m (list->vector (map (lambda (c p) (apply vector (vector-ref c 0) (vector-ref c 1) (cddr p)))
-                                           coordinates points)))
+    (assertion-violation 'map:set-points!
+      "not a list of (longitude latitude text), (longitude latitude text key) or pins map:pin made" points))
+  (let ([coordinates (map (lambda (p)
+                            (%coordinates (if (%pin? p) (cons (%pin-longitude p) (%pin-latitude p)) (cons (car p) (cadr p)))))
+                       points)])
+    (%map-points-set! m (list->vector (map %point-vector points coordinates)))
     (%map-point-bounds-set! m (%bounds coordinates))))
+
+(define %states '(waiting failed))
+
+(define (stretch from to kind places)
+  (unless (and (or (not from) (%key? from)) (or (not to) (%key? to)))
+    (assertion-violation 'map:stretch "not a point's key or #f" from to))
+  (unless (or (not kind) (string? kind) (memq kind %states))
+    (assertion-violation 'map:stretch "not a kind's name, waiting, failed or #f" kind))
+  (unless (and (list? places) (>= (length places) 2) (for-all %place? places))
+    (assertion-violation 'map:stretch "not two or more (longitude . latitude)" places))
+  (%make-stretch from to kind (map %coordinates places)))
+
+(define (%stretch-json s)
+  (let ([kind (%stretch-kind s)])
+    (list (cons "type" "Feature")
+          (cons "properties"
+            (list (cons "from" (or (%stretch-from s) 'null))
+                  (cons "to" (or (%stretch-to s) 'null))
+                  (cons "kind" (if (string? kind) kind 'null))
+                  (cons "state" (if (symbol? kind) (symbol->string kind) 'null))))
+          (cons "geometry"
+            (list (cons "type" "LineString")
+                  (cons "coordinates" (list->vector (%stretch-coordinates s))))))))
+
+(define (set-stretches! m stretches)
+  (%check-map 'map:set-stretches! m)
+  (unless (and (list? stretches) (for-all %stretch? stretches))
+    (assertion-violation 'map:set-stretches! "not a list of stretches map:stretch made" stretches))
+  (let ([old (%map-stretch-path m)])
+    (%map-stretch-path-set! m
+      (and (pair? stretches)
+           (web:publish!
+             (json->bytevector (list (cons "type" "FeatureCollection")
+                                     (cons "features" (list->vector (map %stretch-json stretches)))))
+             "application/geo+json" #f)))
+    (%map-stretch-bounds-set! m
+      (fold-left (lambda (bounds s) (%union bounds (%bounds (%stretch-coordinates s)))) #f stretches))
+    (when old (web:withdraw! old))))
+
+(define (set-kinds! m kinds)
+  (%check-map 'map:set-kinds! m)
+  (unless (and (list? kinds) (for-all (lambda (k) (and (pair? k) (string? (car k)) (symbol? (cdr k)))) kinds))
+    (assertion-violation 'map:set-kinds! "not an alist of a kind's name and its hue" kinds))
+  (%map-kinds-set! m kinds))
+
+(define (bring-out! m kind)
+  (%check-map 'map:bring-out! m)
+  (unless (or (not kind) (string? kind))
+    (assertion-violation 'map:bring-out! "not a kind's name or #f" kind))
+  (%map-brought-out-set! m kind))
 
 (define (select-point! m key)
   (%check-map 'map:select-point! m)
@@ -161,10 +282,12 @@
     (assertion-violation 'map:set-marker! "not a (longitude . latitude) or #f" place))
   (%map-marker-set! m (and place (%coordinates place))))
 
+;; A name no background has is drawn as streets: a saved choice may outlive
+;; the line that added its background.
 (define (set-ground! m ground)
   (%check-map 'map:set-ground! m)
-  (unless (or (not ground) (memq ground %grounds))
-    (assertion-violation 'map:set-ground! "not streets, aerial or #f" ground))
+  (unless (or (not ground) (symbol? ground))
+    (assertion-violation 'map:set-ground! "not streets, aerial, a background's name or #f" ground))
   (%map-ground-set! m ground))
 
 (define (ground m)
@@ -207,28 +330,88 @@
   (%check-map 'map:shown-layers m)
   (%map-shown m))
 
+(define (background label address credit)
+  (unless (and (string? label) (string? address) (string? credit))
+    (assertion-violation 'map:background "not a label, an address and a credit" label address credit))
+  (%make-background label address credit))
+
+(define (%backgrounds)
+  (filter (lambda (entry) (%background? (cdr entry))) (tables:entries backgrounds)))
+
+(define %gesture-names '(press drag scroll))
+
+(define (set-gestures! m gestures)
+  (%check-map 'map:set-gestures! m)
+  (%check-subset 'map:set-gestures! "not a list of press, drag and scroll" gestures %gesture-names)
+  (%map-gestures-set! m gestures))
+
+(define (set-line-details! m details)
+  (%check-map 'map:set-line-details! m)
+  (%check-subset 'map:set-line-details! "not a list of arrows and distances" details '(arrows distances))
+  (%map-line-details-set! m details))
+
+(define %terrains '(shading contours peaks))
+
+(define (set-terrain! m shown)
+  (%check-map 'map:set-terrain! m)
+  (%check-subset 'map:set-terrain! "not a list of shading, contours and peaks" shown %terrains)
+  (%map-terrain-set! m shown))
+
+(define (terrain m)
+  (%check-map 'map:terrain m)
+  (%map-terrain m))
+
+(define %button-names '(ground shading contours zoom fit locate))
+
+(define (set-buttons! m buttons)
+  (%check-map 'map:set-buttons! m)
+  (%check-subset 'map:set-buttons! "not a list of ground, shading, contours, zoom, fit and locate" buttons %button-names)
+  (%map-buttons-set! m buttons))
+
+(define (set-follows! m follows?)
+  (%check-map 'map:set-follows! m)
+  (unless (boolean? follows?)
+    (assertion-violation 'map:set-follows! "not a boolean" follows?))
+  (%map-follows-set! m follows?))
+
 (define (refit! m)
   (%check-map 'map:refit! m)
   (%camera-changed! m #f #f))
 
+(define (fit-places! m places)
+  (%check-map 'map:fit-places! m)
+  (unless (and (list? places) (pair? places) (for-all %place? places))
+    (assertion-violation 'map:fit-places! "not a list of (longitude . latitude) with one at least" places))
+  (%camera-changed! m (%bounds (map %coordinates places)) #f))
+
+(define (locate! m)
+  "Asks the page of the client whose command runs where its device is, and fits M on it. The hook located says where it is."
+  (%check-map 'map:locate! m)
+  (let ([client (web:current-client)])
+    (unless client
+      (errorf 'map:locate! "no page asked"))
+    (web:call-page! client "mapLocate" (%map-number m))))
+
 (define (%check-switchable who m)
   (%check-map who m)
-  (unless (%map-layers m)
+  (unless (or (%map-layers m) (memq 'ground (%map-buttons m)))
     (errorf who "this map has no ground or layers to switch")))
 
 (define (%toggle-layer! m name)
   (%map-shown-set! m (if (memq name (%map-shown m)) (remq name (%map-shown m)) (cons name (%map-shown m)))))
 
 (define (switch-ground! m)
-  "Switches M, a map given layers, between streets and photos from above, as its buttons do."
+  "Gives M, a map with buttons for its ground, the ground after the one it has, as v does: streets, aerial, then each background."
   (%check-switchable 'map:switch-ground! m)
-  (%map-ground-set! m (if (eq? (%map-ground m) 'streets) 'aerial 'streets))
+  (let* ([grounds (append %grounds (map car (%backgrounds)))]
+         [rest (memq (%map-ground m) grounds)])
+    (%map-ground-set! m (if (and rest (pair? (cdr rest))) (cadr rest) (car grounds))))
   (switched m))
 
 (define (choose-layer! m)
   "Asks for a layer of M, and shows or hides it, as its button does."
   (%check-switchable 'map:choose-layer! m)
-  (let ([layers (%map-layers m)])
+  (let ([layers (or (%map-layers m) '())])
     (when (null? layers)
       (errorf 'map:choose-layer! "this map has no layers"))
     (%toggle-layer! m
@@ -248,10 +431,11 @@
   (let ([camera (%map-camera m)])
     (cons* (cons "n" (%map-changes m))
            (cons "by" (or (%map-by m) 'null))
-           (if camera
-               (list (cons "center" (vector (vector-ref camera 0) (vector-ref camera 1)))
-                     (cons "zoom" (vector-ref camera 2)))
-               (list (cons "fit" #t))))))
+           (cond
+             [(not camera) (list (cons "fit" #t))]
+             [(= (vector-length camera) 4) (list (cons "box" camera))]
+             [else (list (cons "center" (vector (vector-ref camera 0) (vector-ref camera 1)))
+                         (cons "zoom" (vector-ref camera 2)))]))))
 
 (define (%layer-json l)
   (list (cons "name" (symbol->string (%layer-name l)))
@@ -267,34 +451,71 @@
                                       (cons "values" (if (%paint-values p) (list->vector (%paint-values p)) 'null))))
                            (%layer-paints l))))))
 
+(define (%background-json entry)
+  (let ([b (cdr entry)])
+    (list (cons "name" (symbol->string (car entry)))
+          (cons "label" (%background-label b))
+          (cons "address" (%background-address b))
+          (cons "credit" (%background-credit b)))))
+
+(define (%symbols-json symbols)
+  (web:attribute-json (list->vector (map symbol->string symbols))))
+
 ;; Each button's tooltip ends in its keys.
 (define (%titles m)
   (define (title name text keys)
     (cons (symbol->string name)
       (string-append (cond [(assq name (%map-titles m)) => cdr] [else text]) "  " keys)))
   (cons* (title 'streets "Streets" "v") (title 'aerial "Aerial" "v")
+         (title 'shading "Shading of the hills" "h") (title 'contours "Contour lines" "c")
     (let loop ([layers (or (%map-layers m) '())] [i 1])
       (if (null? layers)
           '()
           (cons (title (%layer-name (car layers)) (%layer-label (car layers)) (format "l ~a" i))
             (loop (cdr layers) (+ i 1)))))))
 
+(define (%draw-host m view)
+  (haml (:tuna-map ([id (element-id m view)]
+                    ["tracks" (web:attribute-json (list->vector (%map-paths m)))]
+                    ["stretches" (or (%map-stretch-path m) "")]
+                    ["kinds" (web:attribute-json (map (lambda (k) (cons (car k) (symbol->string (cdr k)))) (%map-kinds m)))]
+                    ["out" (or (%map-brought-out m) "")]
+                    ["bounds" (web:attribute-json (or (%union (%union (%map-track-bounds m) (%map-stretch-bounds m))
+                                                        (%map-point-bounds m))
+                                                      '#()))]
+                    ["points" (web:attribute-json (%map-points m))]
+                    ["selected" (web:attribute-json (if (%map-selected m) (vector (%map-selected m)) '#()))]
+                    ["marker" (web:attribute-json (or (%map-marker m) '#()))]
+                    ["here" (web:attribute-json (or (%map-here m) '#()))]
+                    ["camera" (web:attribute-json (%camera-json m))]
+                    ["follows" (if (%map-follows m) "yes" "")]
+                    ["ground" (if (%map-ground m) (symbol->string (%map-ground m)) "")]
+                    ["backgrounds" (web:attribute-json (list->vector (map %background-json (%backgrounds))))]
+                    ["switches" (if (%map-layers m) "yes" "")]
+                    ["layers" (web:attribute-json (list->vector (map %layer-json (or (%map-layers m) '()))))]
+                    ["shown" (web:attribute-json (list->vector (map symbol->string (%map-shown m))))]
+                    ["titles" (web:attribute-json (%titles m))]
+                    ["gestures" (%symbols-json (%map-gestures m))]
+                    ["details" (%symbols-json (%map-line-details m))]
+                    ["terrain" (%symbols-json (%map-terrain m))]
+                    ["heights" (terrain-address)]
+                    ["buttons" (%symbols-json (%map-buttons m))]
+                    ["drags" (%map-drags m)]
+                    ["units" (symbol->string (units))]))))
+
+(define (%tool-actions m)
+  (let ([has? (lambda (button) (memq button (%map-buttons m)))])
+    (append (if (has? 'zoom) (list closer farther) '())
+            (if (has? 'fit) (list whole) '())
+            (if (has? 'locate) (list here) '()))))
+
 (define (%draw node view)
   (let ([m (hashtable-ref %maps (document:node-attribute node 'map #f) #f)])
     (if m
-        (haml (:tuna-map ([id (element-id m view)]
-                          ["tracks" (web:attribute-json (list->vector (%map-paths m)))]
-                          ["bounds" (web:attribute-json (or (%union (%map-track-bounds m) (%map-point-bounds m)) '#()))]
-                          ["points" (web:attribute-json (%map-points m))]
-                          ["selected" (web:attribute-json (if (%map-selected m) (vector (%map-selected m)) '#()))]
-                          ["marker" (web:attribute-json (or (%map-marker m) '#()))]
-                          ["camera" (web:attribute-json (%camera-json m))]
-                          ["ground" (if (%map-ground m) (symbol->string (%map-ground m)) "")]
-                          ["switches" (if (%map-layers m) "yes" "")]
-                          ["layers" (web:attribute-json (list->vector (map %layer-json (or (%map-layers m) '()))))]
-                          ["shown" (web:attribute-json (list->vector (map symbol->string (%map-shown m))))]
-                          ["titles" (web:attribute-json (%titles m))]
-                          ["units" (symbol->string (units))])))
+        (let ([tools (%tool-actions m)])
+          (if (null? tools)
+              (%draw-host m view)
+              (haml (:div.map-frame (%draw-host m view) (:div.map-tools (ui:draw-actions view tools))))))
         (haml (:span.map-gone "Map gone")))))
 
 (buffers:define-kind %place (content atom) (draw %draw) (keymap keymap))
@@ -305,24 +526,36 @@
   (%check-map 'map:atom m)
   (%place (list (cons 'map (%map-number m)))))
 
+(define (%map-on view p)
+  (let* ([doc (buffers:document (views:buffer view))]
+         [t (and p (< p (document:length doc)) (document:token doc p))])
+    (and (document:node? t) (document:atom? t) (eq? (document:node-kind t) %kind)
+         (hashtable-ref %maps (document:node-attribute t 'map #f) #f))))
+
+;; A button drawn over a map is clicked with point anywhere, maybe on another
+;; map, so the click says which map it is.
 (define (%map-at-point who view)
-  (let* ([b (views:buffer view)]
-         [doc (buffers:document b)]
-         [p (views:point view)]
-         [t (and (< p (document:length doc)) (document:token doc p))])
-    (or (and (document:node? t) (document:atom? t) (eq? (document:node-kind t) %kind)
-             (hashtable-ref %maps (document:node-attribute t 'map #f) #f))
+  (let ([b (views:buffer view)]
+        [event (keys:command-event)])
+    (or (and (keys:event? event)
+             (let ([posn (keys:event-start event)])
+               (and (eq? (views:posn-view posn) view) (%map-on view (views:posn-point posn)))))
+        (%map-on view (views:point view))
         (let ([own (filter (lambda (m) (eq? (%map-buffer m) b)) (vector->list (hashtable-values %maps)))])
           (and (= (length own) 1) (car own)))
         (errorf who "no map at point"))))
 
 ;; A fitted map's camera differs from page to page, so the zoom starts
 ;; from what the client that asked for it sees.
+(define (%camera-seen m)
+  (let ([camera (%map-camera m)])
+    (or (and camera (= (vector-length camera) 3) camera)
+        (eq-hashtable-ref (%map-reports m) (web:current-client) #f)
+        (%map-last-report m))))
+
 (define (%zoom! who step)
   (let* ([m (%map-at-point who (views:command-view who))]
-         [from (or (%map-camera m)
-                   (eq-hashtable-ref (%map-reports m) (web:current-client) #f)
-                   (%map-last-report m))])
+         [from (%camera-seen m)])
     (unless from
       (errorf who "no page has drawn the map yet"))
     (%camera-changed! m
@@ -338,7 +571,7 @@
   (%zoom! 'map:zoom-out -1))
 
 (commands:define-command (fit)
-  "Fits the map at point, or the buffer's only map, to its tracks and points."
+  "Fits the map at point, or the buffer's only map, to its tracks, stretches and points."
   (%camera-changed! (%map-at-point 'map:fit (views:command-view 'map:fit)) #f #f))
 
 (commands:define-command (switch-ground)
@@ -348,6 +581,28 @@
 (commands:define-command (toggle-layer)
   "Shows or hides a layer of the map at point, or of the buffer's only map."
   (choose-layer! (%map-at-point 'map:toggle-layer (views:command-view 'map:toggle-layer))))
+
+(define (%toggle-terrain! who name)
+  (let ([m (%map-at-point who (views:command-view who))])
+    (%map-terrain-set! m (if (memq name (%map-terrain m)) (remq name (%map-terrain m)) (cons name (%map-terrain m))))
+    (switched m)))
+
+(commands:define-command (toggle-shading)
+  "Shades or stops shading the hills of the map at point, or of the buffer's only map."
+  (%toggle-terrain! 'map:toggle-shading 'shading))
+
+(commands:define-command (toggle-contours)
+  "Shows or hides the contour lines of the map at point, or of the buffer's only map."
+  (%toggle-terrain! 'map:toggle-contours 'contours))
+
+(commands:define-command (locate)
+  "Centres the map at point, or the buffer's only map, on where this device is."
+  (locate! (%map-at-point 'map:locate (views:command-view 'map:locate))))
+
+(ui:define-action closer (title "Closer") (icon 'add "+") (command zoom-in))
+(ui:define-action farther (title "Farther") (icon 'remove "−") (command zoom-out))
+(ui:define-action whole (title "The whole map") (icon 'screen-full "□") (command fit))
+(ui:define-action here (title "Where this device is") (icon 'location "◎") (command locate))
 
 (define (%camera-reported client item)
   (define (field name) (cond [(assoc name item) => cdr] [else #f]))
@@ -365,27 +620,98 @@
            (%map-last-report-set! m camera)
            (when hand (%camera-changed! m camera by))))])))
 
+(define (%item-field item name)
+  (cond [(assoc name item) => cdr] [else #f]))
+
 (define (%item-map item)
-  (hashtable-ref %maps (cond [(assoc "map" item) => cdr] [else #f]) #f))
+  (hashtable-ref %maps (%item-field item "map") #f))
+
+(define (%item-place item)
+  (let ([v (%item-field item "place")])
+    (and (vector? v) (= (vector-length v) 2)
+         (let ([place (cons (vector-ref v 0) (vector-ref v 1))])
+           (and (%place? place) place)))))
+
+(define (%item-key item name)
+  (let ([v (%item-field item name)])
+    (cond [(%key? v) v] [else #f])))
+
+(define (%item-modifiers item)
+  (let ([held (%item-field item "mods")])
+    (if (vector? held)
+        (filter (lambda (name) (member (symbol->string name) (vector->list held))) '(control alt shift super))
+        '())))
 
 (define (%point-pressed client item)
-  (let ([m (%item-map item)] [key (cond [(assoc "key" item) => cdr] [else #f])])
+  (let ([m (%item-map item)] [key (%item-field item "key")])
     (unless (%key? key)
       (assertion-violation 'map "not a press on a point" item))
     (when m (point-pressed m key))))
 
+(define (%pressed client item)
+  (let ([m (%item-map item)] [place (%item-place item)])
+    (unless place
+      (assertion-violation 'map "not a press on a map" item))
+    (when m
+      (if (%item-field item "line")
+          (line-pressed m (%item-key item "from") (%item-key item "to") place (%item-modifiers item))
+          (ground-pressed m place (%item-modifiers item))))))
+
+;; A drag is counted though no plugin moves anything, so that the next screen
+;; differs and the page puts back what it moved.
+(define (%dragged client item)
+  (let ([m (%item-map item)] [place (%item-place item)] [key (%item-key item "key")])
+    (unless (and place (or key (%item-field item "line")))
+      (assertion-violation 'map "not a drag on a map" item))
+    (when m
+      (%map-drags-set! m (+ (%map-drags m) 1))
+      (if key
+          (point-dragged m key place)
+          (line-dragged m (%item-key item "from") (%item-key item "to") place)))))
+
+(define (%location-refusal reason)
+  (cond
+    [(equal? reason "insecure") "it needs a page served over HTTPS or from localhost"]
+    [(equal? reason "denied") "the browser refused it"]
+    [(equal? reason "timeout") "the device did not say in time"]
+    [else "the device does not know where it is"]))
+
+(define (%device-located client item)
+  (let ([m (%item-map item)]
+        [refused (%item-field item "error")])
+    (if refused
+        (ask:message (format "No position of this device: ~a" (%location-refusal refused)))
+        (let ([place (%item-place item)]
+              [accuracy (%item-field item "accuracy")])
+          (unless (and place (real? accuracy))
+            (assertion-violation 'map "not a device's position" item))
+          (when m
+            (let ([from (%camera-seen m)])
+              (%map-here-set! m (%coordinates place))
+              (%camera-changed! m
+                (vector (car place) (cdr place) (max 14 (if from (vector-ref from 2) 0)))
+                #f))
+            (located m place accuracy))))))
+
 (define (%switch client item)
   (let ([m (%item-map item)]
-        [ground (cond [(assoc "ground" item) => cdr] [else #f])]
-        [name (cond [(assoc "layer" item) => cdr] [else #f])])
-    (unless (if ground (member ground '("streets" "aerial")) (string? name))
+        [ground (%item-field item "ground")]
+        [shown (%item-field item "terrain")]
+        [name (%item-field item "layer")])
+    (unless (cond
+              [ground (member ground (map symbol->string (append %grounds (map car (%backgrounds)))))]
+              [shown (member shown '("shading" "contours"))]
+              [else (string? name)])
       (assertion-violation 'map "not a map's switch" item))
     (when m
-      (if ground
-          (%map-ground-set! m (string->symbol ground))
-          (let ([layer (find (lambda (l) (string=? name (symbol->string (%layer-name l)))) (or (%map-layers m) '()))])
-            (when layer
-              (%toggle-layer! m (%layer-name layer)))))
+      (cond
+        [ground (%map-ground-set! m (string->symbol ground))]
+        [shown (let ([name (string->symbol shown)])
+                 (%map-terrain-set! m (if (memq name (%map-terrain m)) (remq name (%map-terrain m)) (cons name (%map-terrain m)))))]
+        [else
+         (let ([layer (find (lambda (l) (string=? name (symbol->string (%layer-name l)))) (or (%map-layers m) '()))])
+           (when layer
+             (%toggle-layer! m (%layer-name layer))))])
       (switched m))))
 
 (define (%killed b)
@@ -393,6 +719,7 @@
     (lambda (m)
       (when (eq? (%map-buffer m) b)
         (for-each web:withdraw! (%map-paths m))
+        (when (%map-stretch-path m) (web:withdraw! (%map-stretch-path m)))
         (hashtable-delete! %maps (%map-number m))))
     (hashtable-values %maps)))
 
@@ -400,13 +727,19 @@
 (tables:set! web:input-handlers "map-camera" %camera-reported)
 (tables:set! web:input-handlers "map-point" %point-pressed)
 (tables:set! web:input-handlers "map-switch" %switch)
+(tables:set! web:input-handlers "map-press" %pressed)
+(tables:set! web:input-handlers "map-drag" %dragged)
+(tables:set! web:input-handlers "map-located" %device-located)
 (tables:set! web:stylesheets 'map "map/map.css")
 (tables:set! web:scripts 'map "map/map.js")
 ;; M-x cannot tell a buffer with a map given layers from any other.
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
-  (list switch-ground toggle-layer))
+  (list switch-ground toggle-layer toggle-shading toggle-contours locate))
 (keys:bind! keymap "+" zoom-in)
 (keys:bind! keymap "-" zoom-out)
 (keys:bind! keymap "0" fit)
 (keys:bind! keymap "v" switch-ground)
 (keys:bind! keymap "l" toggle-layer)
+(keys:bind! keymap "h" toggle-shading)
+(keys:bind! keymap "c" toggle-contours)
+(keys:bind! keymap "." locate)

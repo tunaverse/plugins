@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-runner) (test-user) (web) (buffers) (document) (views) (layout) (keys) (editing) (json)
-        (ask) (options) (map) (map-test))
+        (ask) (options) (hooks) (tables) (map) (map-test))
 
 (define client (test-user:client))
 
@@ -33,6 +33,33 @@
     (list '("type" . "map-camera") (cons "map" (number-of host)) (cons "center" center) (cons "zoom" zoom)
           '("by" . "a page") (cons "hand" hand)))
   (test-user:settle))
+
+(define (post! type . fields)
+  (web:post-report! client (cons* (cons "type" type) (cons "map" (number-of (car (hosts)))) fields))
+  (test-user:settle))
+
+(define heard '())
+
+(define said '())
+
+(options:set! ask:message-writer (lambda (text) (set! said (cons text said))))
+
+(define (hear . what) (set! heard (append heard (list what))))
+
+(define (hearing thunk)
+  (set! heard '())
+  (thunk)
+  heard)
+
+(hooks:add! map:ground-pressed (lambda (m place mods) (hear 'ground place mods)))
+
+(hooks:add! map:line-pressed (lambda (m from to place mods) (hear 'line from to place mods)))
+
+(hooks:add! map:point-dragged (lambda (m key place) (hear 'point key place)))
+
+(hooks:add! map:line-dragged (lambda (m from to place) (hear 'pulled from to place)))
+
+(hooks:add! map:located (lambda (m place accuracy) (hear 'located place accuracy)))
 
 (define (reported thunk)
   (map (lambda (c) (list (condition-who c) (condition-message c))) (test-runner:reports-during thunk)))
@@ -164,6 +191,94 @@
                 (lambda () (report! (car (hosts)) '#(400.0 50.0) 8 #t)))))
     (check-equal? before (camera))))
 
+(test "stretches are published with their ends, kinds and states, and the ones before are withdrawn"
+  (map:set-kinds! m '(("Gravel" . amber)))
+  (map:bring-out! m "Gravel")
+  (map:set-stretches! m
+    (list (map:stretch 1 2 "Gravel" '((10 . 50) (10.01 . 50.01)))
+          (map:stretch 2 3 'failed '((10.01 . 50.01) (10.02 . 50.2)))))
+  (test-user:settle)
+  (let* ([host (car (hosts))]
+         [address (attribute host "stretches")])
+    (check (web:published? address))
+    (check-equal? "Gravel" (attribute host "out"))
+    (check-equal? '(("Gravel" . "amber")) (json-of host "kinds"))
+    (check-equal? 50.2 (vector-ref (json-of host "bounds") 3))
+    (map:set-stretches! m '())
+    (map:bring-out! m #f)
+    (test-user:settle)
+    (check-equal? "" (attribute (car (hosts)) "stretches"))
+    (check (not (web:published? address)))))
+
+(test "a pin is drawn with its name and look"
+  (map:set-points! m (list (map:pin 10 50 "1" 1 "Start" 'first) (map:pin 10.01 50 "2" 2)))
+  (test-user:settle)
+  (check-equal? '#(#(10.0 50.0 "1" 1 "Start" "first") #(10.01 50.0 "2" 2 null null)) (json-of (car (hosts)) "points")))
+
+(test "new lines and points leave the camera, which fits them or some places when asked"
+  (report! (car (hosts)) '#(10.0 50.0) 9 #t)
+  (let ([before (camera)])
+    (map:set-tracks! m (list (map-test:loop-track)))
+    (map:set-stretches! m (list (map:stretch 1 2 #f '((11 . 51) (11.1 . 51.1)))))
+    (map:set-points! m '((11 51 "w" 1)))
+    (test-user:settle)
+    (check-equal? before (camera))
+    (map:fit-places! m '((11 . 51.1) (11.1 . 51)))
+    (test-user:settle)
+    (check-equal? '#(11.0 51.0 11.1 51.1) (field (camera) "box"))
+    (map:refit! m)
+    (test-user:settle)
+    (check-equal? #t (field (camera) "fit"))
+    (map:set-stretches! m '())))
+
+(test "a press and a drag a page tells of reach their hooks, with the modifiers in one order"
+  (check-equal? '((ground (10.0 . 50.0) (control shift)) (line 1 2 (10.0 . 50.0) ()))
+    (hearing (lambda ()
+               (post! "map-press" '("place" . #(10.0 50.0)) '("mods" . #("shift" "control")))
+               (post! "map-press" '("line" . #t) '("from" . 1) '("to" . 2) '("place" . #(10.0 50.0)) '("mods" . #())))))
+  (let ([drags (string->number (attribute (car (hosts)) "drags"))])
+    (check-equal? '((point 1 (10.0 . 50.0)) (pulled 1 2 (10.0 . 50.0)))
+      (hearing (lambda ()
+                 (post! "map-drag" '("key" . 1) '("place" . #(10.0 50.0)))
+                 (post! "map-drag" '("line" . #t) '("from" . 1) '("to" . 2) '("place" . #(10.0 50.0))))))
+    (check-equal? (+ drags 2) (string->number (attribute (car (hosts)) "drags"))))
+  (check-equal? '()
+    (hearing (lambda ()
+               (test-runner:reports-during (lambda () (post! "map-press" '("place" . #(400.0 50.0)))))
+               (test-runner:reports-during (lambda () (post! "map-drag" '("place" . #(10.0 50.0)))))))))
+
+(test "a device's position is marked, centred and told, and a refusal is said"
+  (check-equal? '((located (10.5 . 50.5) 20))
+    (hearing (lambda () (post! "map-located" '("place" . #(10.5 50.5)) '("accuracy" . 20)))))
+  (check-equal? '#(10.5 50.5) (json-of (car (hosts)) "here"))
+  (check-equal? '#(10.5 50.5) (field (camera) "center"))
+  (check-equal? '() (hearing (lambda () (post! "map-located" '("error" . "denied")))))
+  (check-equal? "No position of this device: the browser refused it" (car said))
+  (check-raises error? (map:locate! m)))
+
+(test "a background of the table is a ground that v reaches and a page may switch to"
+  (tables:set! map:backgrounds 'topo (map:background "Topo" "https://example.org/{z}/{x}/{y}.png" "Made up"))
+  (map:set-buttons! m '(ground))
+  (at-map!)
+  (test-user:press! "v v")
+  (check-equal? "topo" (attribute (car (hosts)) "ground"))
+  (check-equal? '#("Topo") (vector-map (lambda (b) (field b "label")) (json-of (car (hosts)) "backgrounds")))
+  (test-user:press! "v")
+  (check-equal? "streets" (attribute (car (hosts)) "ground"))
+  (post! "map-switch" '("ground" . "topo"))
+  (check-equal? 'topo (map:ground m))
+  (map:set-buttons! m '())
+  (map:set-ground! m 'streets)
+  (tables:remove! map:backgrounds 'topo))
+
+(test "shading and contours are switched by their keys and buttons"
+  (at-map!)
+  (test-user:press! "h c")
+  (check-equal? '(contours shading) (map:terrain m))
+  (post! "map-switch" '("terrain" . "shading"))
+  (check-equal? '(contours) (map:terrain m))
+  (map:set-terrain! m '()))
+
 (test "with point off the map, the commands act on the buffer's only map, and with two, on neither"
   (map:set-tracks! m (list (map-test:loop-track)))
   (report! (car (hosts)) '#(10.0 50.0) 5 #t)
@@ -189,6 +304,15 @@
   (check-raises assertion-violation? (map:set-marker! m '(10 50)))
   (check-raises assertion-violation? (map:set-ground! m "no"))
   (check-raises assertion-violation? (map:set-ground! m #t))
+  (check-raises assertion-violation? (map:pin 200 50 "1" 1))
+  (check-raises assertion-violation? (map:pin 10 50 "1" 1 #f 'other))
+  (check-raises assertion-violation? (map:stretch 1 2 'done '((10 . 50) (11 . 51))))
+  (check-raises assertion-violation? (map:stretch 1 2 #f '((10 . 50))))
+  (check-raises assertion-violation? (map:set-stretches! m '(x)))
+  (check-raises assertion-violation? (map:set-gestures! m '(click)))
+  (check-raises assertion-violation? (map:set-buttons! m '(pan)))
+  (check-raises assertion-violation? (map:set-terrain! m '(relief)))
+  (check-raises assertion-violation? (map:fit-places! m '()))
   (check-raises assertion-violation? (map:set-points! m '((10 50 "w" 1.5))))
   (check-raises assertion-violation? (map:select-point! m '()))
   (check-raises assertion-violation? (map:paint 'blue 2 #f #f))
