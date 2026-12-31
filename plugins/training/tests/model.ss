@@ -114,12 +114,16 @@
     (check-equal? 'heart-rate (of first 'method))
     (check-near (of first 'load) (on-day 5))
     (let ([before (of first 'load)])
-      (after-change (lambda () (activities/store:choose-main! (activity first) first)))
+      (let ([key (activities/store:activity-samples-key (activity first))])
+        (activities/store:choose-main! (activity first) first)
+        (check (not (string=? key (activities/store:activity-samples-key (activity first))))))
       (read-all!)
       (check-equal? 'heart-rate (of first 'method))
       (check-near before (of first 'load)))
-    (after-change (lambda () (activities/store:delete! (activity first))))
-    (check-equal? #f (training/model:workout first))
+    (activities/store:delete! (activity first))
+    ;; The reading just done may still be about to tell of itself, so a
+    ;; change is not yet a sign of the deletion.
+    (test-runner:wait-until (lambda () (not (training/model:workout first))))
     (check-equal? 0. (on-day 5))))
 
 (test "an effort is of the workout, through a split and a join of its recordings"

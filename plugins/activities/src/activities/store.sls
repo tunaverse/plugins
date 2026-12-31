@@ -695,7 +695,6 @@
               (map (lambda (b) (cons (car b) (cadr b))) borrowed))
             (map car borrowed)))))))
 
-
 ;; The figures that rest on the series NAMES, worked out by the rules from the
 ;; SERIES as filled, for the whole and for each of the main recording's laps.
 (define (%borrowed-figures! db main series names)
