@@ -85,14 +85,15 @@
 
 ;; An activity is a workout: one recording, or several that are of it, judged
 ;; by the main one. MEMBERS are its recordings' ids, hashes and places, the
-;; one the id is named after first.
+;; one the id is named after first, and EARLIER the hashes and places of the
+;; files they were read from before.
 (define-record-type (%activity %make-activity activity?)
   (sealed #t)
   (fields (immutable id activity-id) (immutable sport activity-sport) (immutable start activity-start)
           (immutable zone activity-zone) (immutable name activity-name) (immutable notes activity-notes)
           (immutable device activity-device) (immutable file activity-file) (immutable format activity-format)
           (immutable hash activity-hash) (immutable place activity-place) (immutable figures %activity-figures)
-          (immutable members %activity-members) (immutable samples-key activity-samples-key)))
+          (immutable members %activity-members) (immutable earlier %activity-earlier) (immutable samples-key activity-samples-key)))
 
 (define-record-type (%recording %make-recording recording?)
   (sealed #t)
@@ -133,9 +134,9 @@
   (map car (%activity-members a)))
 
 (define (activity-keys a)
-  "Returns the hash and the place of each recording of A, in pairs, the one A's id is named after first."
+  "Returns the hash and the place of each recording of A, in pairs, the one A's id is named after first, then those of the files its recordings were read from before."
   (%check-activity 'activities/store:activity-keys a)
-  (map cdr (%activity-members a)))
+  (append (map cdr (%activity-members a)) (%activity-earlier a)))
 
 (define (figure a name)
   (%check-activity 'activities/store:figure a)
@@ -320,6 +321,11 @@
 
 (define (%make-tables! db)
   (sqlite-execute db "create table if not exists shape (kept integer not null, derived integer not null) strict")
+  ;; A file a recording was read from before, which stays kept and is not
+  ;; read again.
+  (sqlite-execute db "create table if not exists earlier (
+                        entry integer not null references entry, original text not null references original,
+                        place integer not null, primary key (entry, original)) strict, without rowid")
   (let ([shape (sqlite-row db "select kept, derived from shape")])
     (cond
       [(not shape)
@@ -791,7 +797,11 @@
     (and (pair? notes)
          (fold-left (lambda (all one) (string-append all "\n\n" one)) (car notes) (cdr notes)))))
 
-(define (%row->activity row others deleted donors figures)
+;; The hashes and places of the files each recording was read from before.
+(define (%earlier db)
+  (%grouped (sqlite-rows db "select entry, original, place from earlier order by entry, original") 0))
+
+(define (%row->activity row others deleted donors figures earlier)
   (let* ([n (vector-ref row 0)] [id (vector-ref row 12)]
          [main (vector id (vector-ref row 13) (vector-ref row 14) (vector-ref row 8) (vector-ref row 9))]
          [members (cons main (map (lambda (o) (vector (vector-ref o 1) (vector-ref o 2) (vector-ref o 3) (vector-ref o 4) (vector-ref o 5)))
@@ -812,6 +822,10 @@
         figures
         (map (lambda (m) (cons (vector-ref m 0) (cons (vector-ref m 3) (vector-ref m 4))))
           (append own (list-sort (lambda (a b) (< (vector-ref a 0) (vector-ref b 0))) rest)))
+        (apply append
+          (map (lambda (m)
+                 (map (lambda (e) (cons (vector-ref e 1) (vector-ref e 2))) (hashtable-ref earlier (vector-ref m 0) '())))
+            members))
         (format "~s" (list (vector-ref row 8) (vector-ref row 9) (vector-ref row 10) (vector-ref row 11)
                        (map (lambda (d) (cdr (vector->list d))) donors)))))))
 
@@ -838,13 +852,15 @@
     (let* ([rows (apply sqlite-rows db (string-append %activity-columns where " order by a.start desc, a.workout desc") arguments)]
            [others (%others db (map (lambda (row) (vector-ref row 0)) rows))]
            [donors (%donors db (map (lambda (row) (vector-ref row 12)) rows))]
-           [deleted (%deleted-texts db)])
+           [deleted (%deleted-texts db)]
+           [earlier (%earlier db)])
       (map (lambda (row)
              (%row->activity row
                (hashtable-ref others (vector-ref row 0) '())
                (hashtable-ref deleted (vector-ref row 0) '())
                (hashtable-ref donors (vector-ref row 12) '())
-               (hashtable-ref figures (vector-ref row 12) '())))
+               (hashtable-ref figures (vector-ref row 12) '())
+               earlier))
         rows))))
 
 (define (%by-id db id)
@@ -1485,6 +1501,71 @@
             [else bytes])
           entries #f)))))
 
+(define (%replace! db id hash format reader name bytes recordings)
+  (%keep! bytes hash format)
+  (let* ([place (derived-place (car (car recordings)))]
+         [changed
+          (%transaction db
+            (lambda ()
+              (let ([old (sqlite-row db "select original, place from entry where id = ?" id)])
+                (and (not (sqlite-row db "select 1 from entry where original = ? and place = ?" hash place))
+                     (%regrouping db (list id)
+                       (lambda ()
+                         (sqlite-execute db
+                           "insert into original (hash, format, name, imported, rules, reader) values (?, ?, ?, ?, ?, ?)
+                              on conflict (hash) do update
+                              set format = excluded.format, rules = excluded.rules, reader = excluded.reader, failure = null"
+                           hash format (path-last name) (* 1000 (time-second (current-time 'time-utc)))
+                           rules-version (%file-format-version reader))
+                         (sqlite-execute db "insert or ignore into earlier values (?, ?, ?)" id (vector-ref old 0) (vector-ref old 1))
+                         (sqlite-execute db "delete from earlier where entry = ? and original = ?" id hash)
+                         (sqlite-execute db "delete from activity where id = ?" id)
+                         (sqlite-execute db "update entry set original = ?, place = ? where id = ?" hash place id)
+                         (%write-recordings! db hash recordings #f)))))))])
+    (when changed (%spawn-changed! changed))
+    (%make-outcome (if changed 'added 'known) (%of-original db hash) (%entries-of-original db hash) #f)))
+
+(define (replace-bytes! id name bytes)
+  "Makes BYTES, the content of the file NAME, which holds one recording, what the recording ID was read from, as for one corrected at its source. Its id, its name and notes and what the user joined or split hold, the file it was read from before stays kept, and a deleted recording stays deleted. Returns its outcome, known when another recording already holds BYTES."
+  (unless (fixnum? id) (assertion-violation 'activities/store:replace-bytes! "not a recording's id" id))
+  (unless (string? name) (assertion-violation 'activities/store:replace-bytes! "not a string" name))
+  (unless (bytevector? bytes) (assertion-violation 'activities/store:replace-bytes! "not a bytevector" bytes))
+  (let ([entries (tables:entries formats)])
+    (%call
+      (lambda (db)
+        (let ([row (sqlite-row db "select original, deleted from entry where id = ?" id)]
+              [found (assoc (extension name) entries)]
+              [hash (%hash bytes)])
+          (unless row (assertion-violation 'activities/store:replace-bytes! "no recording of this id" id))
+          (cond
+            [(eqv? 1 (vector-ref row 1)) (%make-outcome 'deleted '() (list id) #f)]
+            [(equal? (vector-ref row 0) hash) (%make-outcome 'known (%of-original db hash) (list id) #f)]
+            [(not found) (unread "no format reads it")]
+            [else
+             (let ([recordings (%attempt (lambda () (%recordings (cdr found) bytes)))])
+               (cond
+                 [(outcome? recordings) recordings]
+                 [(pair? (cdr recordings)) (unread "holds more than one recording")]
+                 [else (%replace! db id hash (car found) (cdr found) name bytes recordings)]))]))))))
+
+(define (deleted-recordings ids)
+  "Returns those of IDS, recordings' ids, that the user deleted."
+  (unless (and (list? ids) (for-all fixnum? ids))
+    (assertion-violation 'activities/store:deleted-recordings "not a list of recordings' ids" ids))
+  (%call
+    (lambda (db)
+      (let ([deleted (make-eqv-hashtable)])
+        (for-each (lambda (id) (hashtable-set! deleted id #t)) (%column db "select id from entry where deleted = 1"))
+        (filter (lambda (id) (hashtable-ref deleted id #f)) ids)))))
+
+(define (recording-activity id)
+  "Returns the activity that the recording ID is of, or #f when it is of none, as when the user deleted it."
+  (unless (fixnum? id) (assertion-violation 'activities/store:recording-activity "not a recording's id" id))
+  (%call
+    (lambda (db)
+      (let ([row (sqlite-row db "select workout from activity where id = ?" id)])
+        (and row (%by-id db (vector-ref row 0)))))))
+
 (define (%loaded format formats)
   (let ([found (assoc format formats)])
     (and found (file-format? (cdr found)) (cdr found))))
@@ -1500,9 +1581,13 @@
                       ;; this original with no activity to show.
                       (and (= rules 0) (= (vector-ref row 4) 1)))
                   (vector-ref row 0))))
+      ;; Read again, a file that was replaced would make its recording anew.
       (sqlite-rows db "select hash, format, rules, reader,
                          exists (select 1 from entry e where e.original = hash and not e.deleted)
-                         from original order by imported, hash"))))
+                         from original
+                         where exists (select 1 from entry e where e.original = hash)
+                           or not exists (select 1 from earlier x where x.original = hash)
+                         order by imported, hash"))))
 
 (define (read-again! db hash formats)
   "Reads the kept file of HASH again, replacing its activities, or keeping them when it cannot be read; returns its file's name and an outcome."
