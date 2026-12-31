@@ -1,0 +1,14 @@
+# routes
+
+The model of a route planner: points and the stretches between them, along mapped ways by [brouter](../brouter) or straight, with distance, climb, time, surface and warnings, undo, saved routes, GPX and place search. It has no screens yet; a program or an agent plans from Scheme.
+
+```scheme
+(routes:plan! '("Girona" "41.974, 2.9085" "Girona") 'gravel '((avoid main-roads)))
+(routes:fetch!)   ; after a yes to the downloads the summary lists
+(routes:wait)
+(routes:summary)
+(routes:save-as! "Els Angels")
+(routes:export-gpx! "/tmp/els-angels.gpx")
+```
+
+Routes are kept in Tuna's data folder. Place names are searched by [Photon](https://photon.komoot.io), and only when asked for. Heights of straight stretches come from [terrain tiles on AWS](https://registry.opendata.aws/terrain-tiles/). Both addresses are options.
