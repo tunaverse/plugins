@@ -2,7 +2,7 @@
 (import (tuna) (test) (test-runner) (automations) (automations runs) (tables))
 
 (tables:set! automations:actions 'test
-  (automations:action (lambda (a) a) (lambda (a) "test") (lambda (a) #f) (lambda (run name a) (void)) (lambda (run data) #t)))
+  (automations:action (lambda (a) a) (lambda (a) "test") (lambda (a) #f) (lambda (run name a) (void)) (lambda (run data) #t) void))
 
 (define (statuses)
   (map automations/runs:run-status (automations/runs:of (automations:automation-id (car (automations:all))))))

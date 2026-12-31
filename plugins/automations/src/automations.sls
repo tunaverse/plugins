@@ -19,13 +19,13 @@
 
 (define-record-type (%action %make-action %action?)
   (sealed #t)
-  (fields check describe mark start resume))
+  (fields check describe mark start resume stop))
 
-(define (action check describe mark start resume)
-  "Returns an action. CHECK takes the arguments after the kind and returns them as they are kept, raising on wrong ones; DESCRIBE takes them and returns a line for a list, MARK a warning for it or #f. START takes a run's id, the automation's name and the arguments, and tells how the run goes with automations:set-run-status!. RESUME takes the id and data of a run that was going when Tuna stopped, and returns #t when it follows that run again."
+(define (action check describe mark start resume stop)
+  "Returns an action. CHECK takes the arguments after the kind and returns them as they are kept, raising on wrong ones; DESCRIBE takes them and returns a line for a list, MARK a warning for it or #f. START takes a run's id, the automation's name and the arguments, and tells how the run goes with automations:set-run-status!. RESUME takes the id and data of a run that was going when Tuna stopped, and returns #t when it follows that run again. STOP takes the id and data of a run that goes and ends it."
   (for-each (lambda (p) (unless (procedure? p) (assertion-violation 'automations:action "not a procedure" p)))
-    (list check describe mark start resume))
-  (%make-action check describe mark start resume))
+    (list check describe mark start resume stop))
+  (%make-action check describe mark start resume stop))
 
 (define-record-type (%automation %make-automation automation?)
   (sealed #t)
@@ -107,7 +107,7 @@
 
 (define (%checked-action who value)
   (unless (and (list? value) (pair? value) (symbol? (car value)))
-    (assertion-violation who "the action is not a list of its kind and arguments, as '(prompt \"Summarize my mail\" \"~/\") or '(command calendar:calendar)" value))
+    (assertion-violation who "the action is not a list of its kind and arguments, as '(prompt \"Summarize my mail\" \"~/\" (agent pi)) or '(command calendar:calendar)" value))
   (let ([action (or (tables:ref actions (car value) #f)
                     (assertion-violation who (format "no action of this kind is loaded; the kinds are ~{~a~^, ~}" (map car (tables:entries actions))) (car value)))])
     (cons (car value) ((%action-check action) (cdr value)))))
@@ -131,7 +131,7 @@
       [else (assertion-violation who "not a setting; the settings are name, when, action, missed and overlap" key)])))
 
 (define (add! name when action . settings)
-  "Saves an automation that does ACTION at the times of WHEN, and returns its id. NAME is a string of one line. WHEN is one of these forms: weekdays 9:00, daily 9:00, mon,thu 14:30, every 30 minutes, in 30 minutes, tomorrow 9:00, 2027-01-12 9:00; the last three run once. ACTION is '(prompt TEXT FOLDER), a prompt to a new Pi chat in FOLDER that can only read, '(prompt TEXT FOLDER full), one with all of Pi's tools, only where the user asked for that, or '(command NAME ARGUMENT ...), a command of M-x. Each of SETTINGS is '(missed run-once) or '(missed skip), for times that pass while Tuna is closed, and '(overlap skip) or '(overlap run-both), for a time that comes while the run before still goes. Example: (automations:add! \"Mail summary\" \"weekdays 9:00\" '(prompt \"Summarize my unread mail\" \"~/\"))"
+  "Saves an automation that does ACTION at the times of WHEN, and returns its id. NAME is a string of one line. WHEN is one of these forms: weekdays 9:00, daily 9:00, mon,thu 14:30, every 30 minutes, in 30 minutes, tomorrow 9:00, 2027-01-12 9:00; the last three run once. ACTION is '(prompt TEXT FOLDER (agent NAME)), a prompt to a new chat of an agent in FOLDER that can only read, or '(command NAME ARGUMENT ...), a command of M-x. The NAME of an agent is one of (map car (agents/launchers:all)), such as pi. A prompt may have further settings after its agent: (model STRING) and (thinking STRING), each as the agent itself writes it and its own default without it, which fail the run where the agent does not have them; and (access full), which gives all of the agent's tools with nobody asked, only where the user asked for that. Each of SETTINGS is '(missed run-once) or '(missed skip), for times that pass while Tuna is closed, and '(overlap skip) or '(overlap run-both), for a time that comes while the run before still goes. Example: (automations:add! \"Mail summary\" \"weekdays 9:00\" '(prompt \"Summarize my unread mail\" \"~/\" (agent pi)))"
   (let* ([who 'automations:add!]
          [name (%checked-name who name)]
          [next (%first-time who when)]
@@ -188,8 +188,8 @@
       (format "~s" c)))
 
 (define (set-run-status! run status detail)
-  "Records how the run whose id is RUN goes: running or needs-you while it goes, finished, failed or interrupted as it ends. DETAIL is a string. A run that has ended keeps how it ended."
-  (unless (memq status '(running needs-you finished failed interrupted))
+  "Records how the run whose id is RUN goes: running or needs-you while it goes, finished, failed, stopped or interrupted as it ends. DETAIL is a string. A run that has ended keeps how it ended."
+  (unless (memq status '(running needs-you finished failed stopped interrupted))
     (assertion-violation 'automations:set-run-status! "not a status of a run" status))
   (unless (string? detail)
     (assertion-violation 'automations:set-run-status! "not a string" detail))
@@ -201,20 +201,39 @@
   (automations/runs:set-data! run data)
   (changed))
 
+;; Each run whose action is starting to the task that does.
+(define %starting (make-eqv-hashtable))
+
 (define (%start! a run)
   (let ([action (%action-of a)])
     (call-as-owner %self
       (lambda ()
-        (spawn-task
-          (lambda (restore)
-            (restore
-              (lambda ()
-                (guard (c [(cancelled? c) (raise c)]
-                          [(not (warning-only? c))
-                           (set-run-status! run 'failed (%condition-text c))
-                           (report c)])
-                  ((%action-start action) run (automation-name a) (cdr (automation-action a))))))))))
+        (hashtable-set! %starting run
+          (spawn-task
+            (lambda (restore)
+              (dynamic-wind
+                void
+                (lambda ()
+                  (restore
+                    (lambda ()
+                      (guard (c [(cancelled? c) (raise c)]
+                                [(not (warning-only? c))
+                                 (set-run-status! run 'failed (%condition-text c))
+                                 (report c)])
+                        ((%action-start action) run (automation-name a) (cdr (automation-action a)))))))
+                ;; A pause leaves the winder too.
+                (lambda () (unless (memq (task-state (current-task)) '(paused woken)) (hashtable-delete! %starting run)))))))))
     (void)))
+
+(define (stop-run! id)
+  "Stops the run whose id is ID, which then reads as stopped."
+  (let ([run (automations/runs:run-of id)])
+    (unless (and run (memq (automations/runs:run-status run) '(running needs-you)))
+      (error 'automations:stop-run! "This run does not go"))
+    (let* ([a (find-automation (automations/runs:run-automation run))] [action (and a (%action-of a))] [starting (hashtable-ref %starting id #f)])
+      (set-run-status! id 'stopped "you stopped it")
+      (when starting (cancel-task starting))
+      (when action ((%action-stop action) id (automations/runs:run-data run))))))
 
 ;; The run is on disk before its action starts, and its due time is one
 ;; run's alone, so that a crash at any moment runs no action twice.
@@ -282,7 +301,7 @@
 ;; another command, whose body can catch it.
 (commands:define-command (%run-command run command arguments)
   "Runs an automation's command."
-  (guard (c [(cancelled? c) (set-run-status! run 'failed "it was quit") (raise c)]
+  (guard (c [(cancelled? c) (set-run-status! run 'stopped "it was quit") (raise c)]
             [(not (warning-only? c))
              (set-run-status! run 'failed (%condition-text c))
              (report c)])
@@ -299,6 +318,8 @@
         (or (commands:command-named (car arguments))
             (errorf 'automations "~a is no command that is loaded" (car arguments)))
         (cdr arguments)))
-    (lambda (run data) #f)))
+    (lambda (run data) #f)
+    ;; Its command runs in the task that starts it, which has been stopped.
+    void))
 
 (timers:run-after %check-seconds (lambda () (tick!)) %check-seconds)

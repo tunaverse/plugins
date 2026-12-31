@@ -2,7 +2,7 @@
 (plugin chat)
 (import (agents) (ask) (buffers) (document) (views) (layout) (keys) (commands) (modes) (files) (editing) (jump-history) (kill-ring) (rich-text) (syntax-highlighting)
         (status-line) (ui) (web) (browse-url) (hooks) (options) (tables) (transient) (completion)
-        (chat source) (chat looking) (chat moves) (chat drawing) (chat pictures) (chat conversation) (chat branches) (chat tree) (chat questions) (chat picker) (chat slash) (chat menu) (chat scrolled) (chat text))
+        (chat source) (chat looking) (chat moves) (chat drawing) (chat pictures) (chat conversation) (chat branches) (chat tree) (chat questions) (chat picker) (chat slash) (chat menu) (chat scrolled) (chat launches) (chat text))
 
 (define %self (current-owner))
 

@@ -1,6 +1,6 @@
 #!tuna
 (plugin acp)
-(import (agents) (browse-url) (completion) (layout) (keys) (commands) (modes) (faces) (jsonrpc) (web) (hooks) (options) (tables) (saved)
+(import (agents) (agents launchers) (browse-url) (completion) (layout) (keys) (commands) (modes) (faces) (jsonrpc) (web) (hooks) (options) (tables) (saved)
         (chat) (chat source) (chat conversation) (chat drawing) (chat pictures) (chat text) (acp client) (acp drawing))
 
 (options:define-option agent acp/client:claude symbol? "The agent a new chat starts, a name in acp/client:agents.")
@@ -278,6 +278,18 @@
 
 (define (%agent-of s) (if s (acp/client:session-agent s) (agent)))
 
+(define (%choices-of option)
+  (if option (map (lambda (c) (cons (acp/client:config-choice-value c) (acp/client:config-choice-name c))) (acp/client:config-option-choices option)) '()))
+
+;; The value default stands for none chosen, and names nothing.
+(define (%own-choice option)
+  (let ([value (and option (acp/client:config-option-value option))]) (and (not (equal? value "default")) value)))
+
+(define (%offered agent folder model)
+  (let-values ([(models levels) (acp/client:offered agent folder model)])
+    (agents/launchers:offers (%choices-of models) (%own-choice models)
+      (remp (lambda (level) (string=? (car level) "default")) (%choices-of levels)) (%own-choice levels))))
+
 (chat/source:define-source source
   (session
     [title %title]
@@ -323,6 +335,16 @@
   (saved-sessions
     [in-folder (lambda (s folder) (map %saved-session (acp/client:saved-sessions (%agent-of s) folder)))]
     [resume! (lambda (s folder id) (acp/client:start (%agent-of s) folder id))])
+  (launch
+    [agents (lambda () (map (lambda (e) (cons (car e) (acp/client:agent-title (car e)))) (tables:entries acp/client:agents)))]
+    [offered %offered]
+    [unheld (lambda (agent)
+              (and (not (acp/client:reads-only? agent))
+                   (string-append "Nothing keeps " (acp/client:agent-title agent) " from changing files, so it is not offered to only read.")))]
+    [start (lambda (agent folder access) (acp/client:start-unattended agent folder (eq? access 'read-only)))]
+    [ready! acp/client:choose!]
+    [send! (lambda (s text) (acp/client:send-unattended! s text) #t)]
+    [reopen (lambda (agent session folder) (acp/client:start agent folder session))])
   (status
     [fields fields]
     [doing %doing]

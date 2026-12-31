@@ -30,6 +30,18 @@
   /* Below this the columns would cut the next time. The runs under a row
      say how each ended, so there only one that needs a look is shown. */
   @container (inline-size < 52rem) {
+    .automation-list-run {
+      grid-template-columns: max-content minmax(0, 1fr);
+    }
+
+    .automation-list-detail {
+      grid-column: 1 / -1;
+    }
+
+    .automation-list-detail:empty {
+      display: none;
+    }
+
     .automation-list-row {
       grid-template-columns: max-content max-content minmax(0, 1fr) fit-content(40%);
       padding-block: var(--tuna-space-1);
@@ -67,6 +79,11 @@
     color: var(--tuna-text-muted);
   }
 
+  .automation-list-detail {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .automation-list-note {
     font-family: var(--tuna-font-ui);
     white-space: pre-wrap;
@@ -74,6 +91,7 @@
 
   .automation-list-buttons {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--tuna-space-2);
     padding-block: var(--tuna-space-2);
     font-family: var(--tuna-font-ui);

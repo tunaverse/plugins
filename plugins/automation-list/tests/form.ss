@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (eval-test caught-reports) (completion) (test-runner) (test-user) (automations) (automations runs) (automation-list) (automation-list form) (ui form)
-        (dates) (dates words) (buffers) (views) (layout) (commands) (test-pi) (file-picker) (completion-popup) (tables)
+        (dates) (dates words) (buffers) (views) (layout) (commands) (test-pi) (file-picker) (completion-popup) (tables) (pi) (hooks) (agents launchers)
         (only (datetime) plain-date-add plain-date->iso8601 span))
 
 (define ran 0)
@@ -8,6 +8,8 @@
 
 (commands:define-command (count-run) "Counts a run." (set! ran (+ ran 1)))
 (commands:define-command (take [what (error 'take "asked")] [count 1]) "Takes two values." (set! given (list what count)))
+
+(commands:define-command (take-any [value-of-it? #f]) "Takes a value." (set! given (list value-of-it?)))
 
 (define (name-of command) (symbol->string (commands:command-name command)))
 
@@ -41,18 +43,53 @@
 
 (define home (string-append (getenv "HOME") "/"))
 
+(define deep '(("id" . "deep/one") ("name" . "Deep One") ("provider" . "fake") ("contextWindow" . 1000) ("reasoning" . #t)))
+
+;; What Pi does with a request for its models: tells, waits or refuses.
+(define models 'tells)
+
+(hooks:add! test-pi:fake-started
+  (lambda (f)
+    (test-pi:answer! f "get_available_models" (lambda (r) (case models [(tells) (list (cons "models" (vector deep)))] [(waits) #f] [else 'unknown])))
+    (test-pi:answer! f "set_model" (lambda (r) (test-pi:set-state! f (list (cons "model" deep))) deep))
+    (test-pi:answer! f "get_available_thinking_levels"
+      (lambda (r) (list (cons "levels" (if (equal? "deep/one" (cdr (assoc "id" (cdr (assoc "model" (test-pi:state f)))))) '#("off" "high") '#("off" "medium"))))))))
+
+(define (listing?) (views:with-view (layout:selected-view) (and (completion:current-session) #t)))
+
+(define (choices) (texts "ui-form-choice"))
+(define (told?) (member "medium" (choices)))
+
+(define (starts-with? text start) (and (>= (string-length text) (string-length start)) (string=? start (substring text 0 (string-length start)))))
+
+(test "a form whose agent has told no models yet, or cannot, is filled in and saved"
+  (for-each
+    (lambda (does note)
+      (set! models does)
+      (new!)
+      (test-user:type! "x")
+      (test-runner:wait-until (lambda () (test-user:settle) (find (lambda (text) (starts-with? text note)) (texts "ui-form-note"))))
+      (put! '|model pi| "fake/deep/one")
+      (go-to! 'name)
+      (check-equal? '() (mistakes))
+      (test-user:press! "C-c C-c")
+      (check-equal? (list 'prompt "x" home '(agent pi) '(model "fake/deep/one")) (automations:automation-action (only))))
+    '(waits refuses)
+    '("Pi is asked for its models" "Pi did not tell its models"))
+  (set! models 'tells))
+
 (test "weekdays at 9 takes a prompt and nothing else"
   (new!)
   (test-user:type! "Summarize my unread mail")
   (test-user:press! "C-c C-c")
-  (check-equal? (list "Summarize my unread mail" "weekdays 9:00" (list 'prompt "Summarize my unread mail" home 'read-only) 'run-once 'skip)
+  (check-equal? (list "Summarize my unread mail" "weekdays 9:00" (list 'prompt "Summarize my unread mail" home '(agent pi)) 'run-once 'skip)
     (list-head (settings (only)) 5))
   (check-equal? " *Automations*" (buffers:name (views:buffer (layout:selected-view)))))
 
 (test "the rows follow the choices, and what was typed is kept"
   (new!)
   (test-user:type! "Water the plants")
-  (check-equal? '("Do" "Prompt" "Folder" "Pi may" "When" "Days" "Time" "If missed" "If still running" "Name" "") (labels))
+  (check-equal? '("Do" "Prompt" "Folder" "Agent" "Model" "Thinking" "Pi may" "When" "Days" "Time" "If missed" "If still running" "Name" "") (labels))
   (go-to! 'do)
   (test-user:press! "<right>")
   (go-to! 'when)
@@ -62,8 +99,24 @@
   (test-user:press! "<left>")
   (go-to! 'when)
   (test-user:press! "<left>")
-  (check-equal? '("Do" "Prompt" "Folder" "Pi may" "When" "Every" "If missed" "If still running" "Name" "") (labels))
+  (check-equal? '("Do" "Prompt" "Folder" "Agent" "Model" "Thinking" "Pi may" "When" "Every" "If missed" "If still running" "Name" "") (labels))
   (check-equal? "Water the plants" (value 'prompt)))
+
+(test "an agent's models are completed, and its thinking follows the model chosen"
+  (new!)
+  (test-user:type! "Think")
+  (test-runner:wait-until told?)
+  (put! '|model pi| "one")
+  (test-runner:wait-until listing?)
+  (test-user:press! "<down> TAB")
+  (check-equal? "fake/deep/one" (value '|model pi|))
+  (test-runner:wait-until (lambda () (member "high" (choices))))
+  (check-equal? '() (mistakes))
+  (check (member "Deep One" (texts "ui-form-note")))
+  (go-to! '|thinking pi|)
+  (test-user:press! "<right> <right>")
+  (test-user:press! "C-c C-c")
+  (check-equal? (list 'prompt "Think" home '(agent pi) '(model "fake/deep/one") '(thinking "high")) (automations:automation-action (only))))
 
 (test "once runs on the day and at the time typed"
   (new!)
@@ -105,15 +158,33 @@
         (test-user:press! "C-c C-c")
         (check-equal? before (settings (only)))))
     (list
-      '("Tab\there" "in 30 minutes" (prompt "Two\nlines\n\n" "~/") (missed skip))
-      '("a" "Tomorrow   9:00" (prompt "  " "~/" full) (overlap run-both))
-      '("a" "mon,mon,sun 07:05" (prompt "x" "/"))
-      '("a" "daily 23:59" (prompt "x" "/tmp/"))
-      '("a" "every 60 minutes" (prompt "x" "/"))
-      '("a" "every 100000 hours" (prompt "x" "/"))
-      '("a" "2090-02-28 0:00" (prompt "x" "/"))
+      '("Tab\there" "in 30 minutes" (prompt "Two\nlines\n\n" "~/" (agent pi) (model "fake/gone") (thinking "high")) (missed skip))
+      '("a" "Tomorrow   9:00" (prompt "  " "~/" (agent pi) (access full)) (overlap run-both))
+      '("a" "mon,mon,sun 07:05" (prompt "x" "/" (agent pi)))
+      '("a" "daily 23:59" (prompt "x" "/tmp/" (agent pi)))
+      '("a" "every 60 minutes" (prompt "x" "/" (agent pi)))
+      '("a" "every 100000 hours" (prompt "x" "/" (agent pi)))
+      '("a" "2090-02-28 0:00" (prompt "x" "/" (agent pi)))
       `("a" "every 90 minutes" (command ,(commands:command-name take) "a \"b\"\nc" (1 . #\x)))
+      `("a" "every 90 minutes" (command ,(commands:command-name take) "one"))
+      `("a" "every 90 minutes" (command ,(commands:command-name take) #f #f))
       `("a" "every 90 minutes" (command ,(commands:command-name count-run) 1 2)))))
+
+(define (value-field command i) (string->symbol (format "value ~a ~a" (name-of command) i)))
+
+(test "every value is shown as a text that stands for it, in a row named for its parameter"
+  (for-each
+    (lambda (datum text)
+      (open!)
+      (let ([id (automations:add! "a" "daily 9:00" (list 'command (commands:command-name take) datum "old"))])
+        (automation-list/form:show! id)
+        (check-equal? '("What" "Count") (list-head (cddr (labels)) 2))
+        (check-equal? text (value (value-field take 0)))
+        (put! (value-field take 1) "new")
+        (test-user:press! "C-c C-c")
+        (check-equal? (list 'command (commands:command-name take) datum "new") (automations:automation-action (only)))))
+    (list "ls -l \"a b\" | wc" "5" "" " x" "'a" "#t" "a\nb" 5 -1.5 #t #f 'inbox '(1 . #\x))
+    (list "ls -l \"a b\" | wc" "'\"5\"" "'\"\"" " x" "'\"'a\"" "'\"#t\"" "'\"a\\nb\"" "5" "-1.5" "#t" "" "'inbox" "'(1 . #\\x)")))
 
 (test "one that has run once is saved as it was, and can be given a new time"
   (open!)
@@ -132,7 +203,7 @@
 
 (test "an action of another plugin's kind is kept"
   (open!)
-  (tables:set! automations:actions 'other (automations:action values (lambda (arguments) "Something else") (lambda (arguments) #f) void void))
+  (tables:set! automations:actions 'other (automations:action values (lambda (arguments) "Something else") (lambda (arguments) #f) void void void))
   (let ([id (automations:add! "a" "daily 9:00" '(other 1))])
     (automation-list/form:show! id)
     (check (member "Something else" (texts "ui-form-note")))
@@ -140,8 +211,6 @@
     (test-user:press! "C-c C-c")
     (check-equal? '("b" (other 1)) (list (automations:automation-name (only)) (automations:automation-action (only))))
     (clean!)))
-
-(define (listing?) (views:with-view (layout:selected-view) (and (completion:current-session) #t)))
 
 (define (folder! name) (unless (file-exists? name) (mkdir name)) name)
 
@@ -157,7 +226,7 @@
   (for-each
     (lambda (way)
       (open!)
-      (let ([id (automations:add! "a" "daily 9:00" (list 'prompt "x" (string-append home "app") 'full))])
+      (let ([id (automations:add! "a" "daily 9:00" (list 'prompt "x" (string-append home "app") '(agent pi) '(access full)))])
         (delete-directory (string-append home "app"))
         (automation-list/form:show! id)
         (go-to! 'prompt)
@@ -207,11 +276,11 @@
   (for-each
     (lambda (when)
       (open!)
-      (let ([id (automations:add! "first" when '(prompt "x" "~/"))])
+      (let ([id (automations:add! "first" when '(prompt "x" "~/" (agent pi)))])
         (automation-list/form:show! id)
         (put! 'name "first renamed")
         (automations:remove! id)
-        (let ([second (automations:add! "second" "daily 9:00" '(prompt "y" "~/"))])
+        (let ([second (automations:add! "second" "daily 9:00" '(prompt "y" "~/" (agent pi)))])
           (check (not (= id second))))
         (check-equal? '("This automation was deleted. a in the list adds one") (mistakes))
         (check-equal? 1 (length (eval-test/caught-reports:during (lambda () (test-user:press! "C-c C-c")))))
@@ -221,18 +290,18 @@
 
 (test "what the user left alone in the form is saved as the automation has it by then"
   (open!)
-  (let ([id (automations:add! "a" "daily 9:00" (list 'prompt "x" "~/" 'full))])
+  (let ([id (automations:add! "a" "daily 9:00" (list 'prompt "x" "~/" '(agent pi) '(access full)))])
     (automation-list/form:show! id)
-    (automations:edit! id 'action (list 'prompt "other" "/" 'read-only))
+    (automations:edit! id 'action (list 'prompt "other" "/" '(agent pi)))
     (put! 'prompt "mine")
     (test-user:press! "C-c C-c")
-    (check-equal? '(prompt "mine" "/" read-only) (automations:automation-action (only)))
+    (check-equal? '(prompt "mine" "/" (agent pi)) (automations:automation-action (only)))
     (automation-list/form:show! id)
     (automations:edit! id 'action (list 'command (commands:command-name count-run)))
     (go-to! 'folder)
     (put! 'folder "~/")
     (test-user:press! "C-c C-c")
-    (check-equal? (list 'prompt "mine" home 'read-only) (automations:automation-action (only)))))
+    (check-equal? (list 'prompt "mine" home '(agent pi)) (automations:automation-action (only)))))
 
 (define (refused! . mistake)
   (check-equal? 1 (length (eval-test/caught-reports:during (lambda () (test-user:press! "C-c C-c")))))
@@ -241,7 +310,7 @@
 
 (test "a form with a mistake is not saved, and says what is wrong beside its field"
   (new!)
-  (refused! "Say what Pi is to do" "Give it a name")
+  (refused! "Say what it is to do" "Give it a name")
   (test-user:type! "x")
   (put! 'folder "/no/such")
   (refused! "There is no folder /no/such on this computer")
@@ -271,21 +340,44 @@
   (put! 'command "no such")
   (refused! "There is no command no such")
   (put! 'command (name-of take))
-  (go-to! 'arguments)
-  (test-user:type! "\"a")
-  (refused! "Not Scheme values: a text stands in quotes, as \"inbox\"")
-  (put! 'arguments "1")
-  (refused! "This command takes 2 values")
-  (put! 'arguments "\"a b\" 2")
+  (for-each
+    (lambda (text)
+      (put! (value-field take 0) text)
+      (refused! "One Scheme value goes after the '"))
+    '("'" "'(a" "'a b"))
+  (put! (value-field take 0) "a b")
+  (put! (value-field take 1) " 2 ")
   (test-user:press! "C-c C-c")
   (check-equal? (list 'command (commands:command-name take) "a b" 2) (automations:automation-action (only)))
   (test-user:press! "r")
   (test-runner:wait-until (lambda () given))
   (check-equal? '("a b" 2) given))
 
+(test "values all left empty are none, so that the command asks, one left empty beside another is #f, and another command has rows of its own"
+  (new!)
+  (go-to! 'do)
+  (test-user:press! "<right>")
+  (put! 'command (name-of take))
+  (put! (value-field take 0) "typed")
+  (put! 'command (name-of take-any))
+  (go-to! 'name)
+  (check-equal? '("Do" "Command" "Value of it?" "" "When") (list-head (labels) 5))
+  (check-equal? "" (value (value-field take-any 0)))
+  (test-user:press! "C-c C-c")
+  (check-equal? (list 'command (commands:command-name take-any)) (automations:automation-action (only)))
+  (test-user:press! "e")
+  (put! 'command (name-of take))
+  (put! (value-field take 1) "#t")
+  (test-user:press! "C-c C-c")
+  (check-equal? (list 'command (commands:command-name take) #f #t) (automations:automation-action (only)))
+  (test-user:press! "e")
+  (put! 'command (name-of count-run))
+  (test-user:press! "C-c C-c")
+  (check-equal? (list 'command (commands:command-name count-run)) (automations:automation-action (only))))
+
 (test "C-g closes the list, then asks before it loses what was typed"
   (new!)
-  (test-user:press! "TAB TAB TAB TAB TAB")
+  (test-user:press! "TAB TAB TAB TAB TAB TAB TAB TAB")
   (check-equal? 'time (ui/form:place (form)))
   (check (listing?))
   (test-user:press! "C-g")

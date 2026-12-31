@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-runner) (test-user) (automations) (automations runs) (automation-list)
-        (automations prompt) (pi client) (buffers) (views) (layout) (layout-split) (commands) (test-pi) (file-picker))
+        (automations prompt) (pi) (pi client) (chat conversation) (buffers) (views) (layout) (layout-split) (commands) (test-pi) (file-picker))
 
 (define ran 0)
 
@@ -82,7 +82,7 @@
 (test "the buttons above the list act on it though another view is selected"
   (clean!)
   (open!)
-  (automations:add! "Mail" "weekdays 9:00" (list 'prompt "Summarize my unread mail" "~/"))
+  (automations:add! "Mail" "weekdays 9:00" (list 'prompt "Summarize my unread mail" "~/" '(agent pi)))
   (test-user:settle)
   (let ([button (lambda (label) (find (lambda (e) (equal? label (test-user:element-text e))) (test-user:elements (test-user:screen) "automation-list-button")))]
         [title (lambda () (car (rows "ui-form-title")))])
@@ -95,26 +95,56 @@
       (test-user:click-element! (button "Edite"))
       (check-equal? "Change automation" (title))
       (test-user:press! "C-g")
-      (test-user:click-element! (button "New automationa"))
+      (test-user:click-element! (button "Newa"))
       (check-equal? "New automation" (title))
       (test-user:press! "C-g"))))
 
 (test "one whose prompt has full access is marked"
   (clean!)
   (open!)
-  (automations:add! "Mail" "weekdays 9:00" (list 'prompt "Summarize my unread mail" "~/"))
+  (automations:add! "Mail" "weekdays 9:00" (list 'prompt "Summarize my unread mail" "~/" '(agent pi)))
   (check-equal? '("") (rows "automation-list-mark"))
-  (automations:edit! (automations:automation-id (only)) 'action (list 'prompt "Summarize my unread mail" "~/" 'full))
+  (automations:edit! (automations:automation-id (only)) 'action (list 'prompt "Summarize my unread mail" "~/" '(agent pi) '(access full)))
   (check-equal? '("full access") (rows "automation-list-mark")))
 
-(test "RET shows the chat of the last run"
-  (test-user:press! "r")
-  (test-runner:wait-until
+(define (last-run) (automations/runs:last-of (automations:automation-id (only))))
+
+(define (button label) (find (lambda (e) (equal? label (test-user:element-text e))) (test-user:elements (test-user:screen) "automation-list-button")))
+
+(define (push! label) (test-user:settle) (test-user:click-element! (button label)) (test-user:settle))
+
+(define all-buttons '("Edite" "Run nowr" "PauseP" "Stopk" "Open chatRET" "Deleted"))
+
+(define (on) (test-user:settle) (filter (lambda (label) (let ([b (button label)]) (and b (not (test-user:element-attribute b "aria-disabled"))))) all-buttons))
+
+(define (shown-chat) (find (lambda (chat) (eq? (chat/conversation:buffer chat) (views:buffer (layout:selected-view)))) (pi/client:chats)))
+
+(test "the buttons run, stop, open, pause and delete the automation at point, and are off where they would do nothing"
+  (check-equal? '("Edite" "Run nowr" "PauseP" "Deleted") (on))
+  (push! "Run nowr")
+  (test-runner:wait-until (lambda () (and (last-run) (automations/runs:run-data (last-run)))))
+  (check-equal? all-buttons (on))
+  (push! "Stopk")
+  (check-equal? 'stopped (automations/runs:run-status (last-run)))
+  (check-equal? #f (and (member "Stopk" (on)) #t))
+  (push! "Open chatRET")
+  (test-runner:wait-until shown-chat)
+  (commands:run automation-list:automations)
+  (push! "PauseP")
+  (check-equal? '(#t #t) (list (automations:automation-paused? (only)) (and (button "ResumeP") #t)))
+  (push! "Deleted")
+  (test-user:type! "y")
+  (test-runner:wait-until (lambda () (null? (automations:all))))
+  (check-equal? #f (button "Deleted"))
+  (for-each pi/client:stop! (pi/client:chats)))
+
+(test "the whole error of a run that could not start is under its automation"
+  (open!)
+  (automations:add! "Mail" "weekdays 9:00" (list 'prompt "Summarize my unread mail" "~/" '(agent pi) '(model "gone")))
+  (test-user:press! "TAB")
+  (test-runner:reports-during
     (lambda ()
-      (let ([run (automations/runs:last-of (automations:automation-id (only)))])
-        (and run (automations/runs:run-data run)))))
-  (test-user:press! "RET")
-  (let ([chat (automations/prompt:run-chat (automations/runs:run-data (automations/runs:last-of (automations:automation-id (only)))))])
-    (check (not (string=? " *Automations*" (buffers:name (views:buffer (layout:selected-view))))))
-    (pi/client:stop! chat))
+      (push! "Run nowr")
+      (test-runner:wait-until (lambda () (memq (automations/runs:run-status (last-run)) '(failed))))))
+  (check-equal? '("a model of Pi's is written PROVIDER/ID, not gone") (rows "automation-list-detail"))
   (clean!))

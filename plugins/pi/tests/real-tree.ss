@@ -63,7 +63,7 @@
     [(pi/client:extension-message? i) (list (pi/client:extension-message-text i))]
     [else '(other)]))
 
-(test-runner:wait-until (lambda () (eq? 'idle (pi/client:chat-activity chat))) (lambda () (list (pi/client:chat-activity chat) (map record-of (pi/client:chat-transcript chat)))))
+(test-runner:wait-until (lambda () (and (eq? 'idle (pi/client:chat-activity chat)) (pair? (pi/client:chat-transcript chat)))) (lambda () (list (pi/client:chat-activity chat) (map record-of (pi/client:chat-transcript chat)))))
 
 (test "going to an extension's message, Pi says it again where it stood, and the conversation goes on from the copy"
   (check-equal? '("one" "reply one" "two" "reply two") (items))

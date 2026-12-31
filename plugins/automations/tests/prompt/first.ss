@@ -1,8 +1,8 @@
 #!tuna
-(import (tuna) (test-runner) (automations) (automations prompt) (processes) (pi client) (test-pi) (processes-test holding))
+(import (tuna) (test-runner) (automations) (automations prompt) (pi) (processes) (pi client) (test-pi) (processes-test holding))
 
 ;; Two runs far enough off that only run-now! starts them.
-(define id (automations:add! "job" "in 30 minutes" (list 'prompt "make a file" (getenv "HOME"))))
+(define id (automations:add! "job" "in 30 minutes" (list 'prompt "make a file" (getenv "HOME") '(agent pi))))
 
 (automations:run-now! id)
 (test-runner:wait-until (lambda () (pair? (pi/client:chats))))

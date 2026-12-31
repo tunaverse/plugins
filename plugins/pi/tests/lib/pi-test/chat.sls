@@ -4,7 +4,8 @@
 
 (define (fake chat) (test-pi:fake (pi/client:chat-process chat)))
 
-(define (idle chat) (test-runner:wait-for-value 'idle (lambda () (pi/client:chat-activity chat))))
+;; Pi says that it is idle before it tells what was said.
+(define (idle chat) (test-runner:wait-for-value '(idle #f) (lambda () (list (pi/client:chat-activity chat) (pi/client:chat-restoring? chat)))))
 
 ;; A chat asks Pi four things as it starts, and a test speaks for Pi only
 ;; once their answers are taken in.

@@ -87,6 +87,16 @@
 ;; subagents of the chat above has to tell of c, at any depth, under c's id,
 ;; as c is listed there and not on its own.
 ;;
+;; launch is for work given from code, by one of the agents of the source, each a
+;; pair of a name and a title. start gives a conversation with an access,
+;; read-only or full, before the agent may be ready. ready! pauses until it is, with
+;; the model and the level of thinking given or its own for #f, and raises
+;; where it would work with others. send! gives a prompt as it is, no command of the
+;; chat's, and returns #f when no turn follows. goes-on? tells whether
+;; what the last turn left going will begin another. read! pauses until what was
+;; said is here in a conversation that was open as Tuna stopped, for a
+;; source without restoring?.
+;;
 ;; A source's procedures are called through the expressions that name
 ;; them, so advice on a source plugin's definitions reaches every chat.
 (define-record-type (%source %make-source %source?)
@@ -116,6 +126,10 @@
           (immutable saved-sessions-in-folder saved-sessions-in-folder)
           (immutable saved-sessions-resume! saved-sessions-resume!)
           (immutable saved-sessions-beside? saved-sessions-beside?)
+          (immutable launch-agents launch-agents) (immutable launch-offered launch-offered)
+          (immutable launch-unheld launch-unheld) (immutable launch-start launch-start)
+          (immutable launch-ready! launch-ready!) (immutable launch-send! launch-send!)
+          (immutable launch-reopen launch-reopen) (immutable launch-goes-on? launch-goes-on?) (immutable launch-read! launch-read!)
           (immutable tree-nodes tree-nodes)
           (immutable tree-items-at tree-items-at) (immutable tree-node-of tree-node-of)
           (immutable tree-send-from! tree-send-from!) (immutable tree-label! tree-label!)
@@ -157,6 +171,7 @@
         (settings (entries) ())
         (actions (entries) ())
         (saved-sessions (in-folder resume!) (beside?))
+        (launch (agents offered unheld start ready! send! reopen) (goes-on? read!))
         (tree (nodes items-at node-of send-from! label!) ())
         (status () (fields doing last-turn subagents above below trouble subagent))))
     (define (group-of g)

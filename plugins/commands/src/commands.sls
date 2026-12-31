@@ -15,7 +15,7 @@
   "Maps a command that acts on each cursor's region, when it has one, to #t, so that an action runs it on its target as the region.")
 
 (module %internals
-  (check-main-thread registry register! command-entry entry-procedure entry-reader
+  (check-main-thread registry register! command-entry entry-procedure entry-parameters entry-reader
    command-name-of call-outermost call-inner running-command running-previous running-outermost
    outermost-kept?-set!)
 
@@ -34,7 +34,7 @@
   (define-record-type entry
     (nongenerative)
     (sealed #t)
-    (fields procedure reader))
+    (fields procedure parameters reader))
 
   (define (command-entry name) (tables:ref registry name #f))
 
@@ -60,10 +60,10 @@
   ;; The index is written first: a cancel landing between the two writes
   ;; leaves an index entry that command-name-of ignores, never a registry
   ;; entry run and command? refuse.
-  (define (register! procedure id reader)
+  (define (register! procedure id parameters reader)
     (let ([name (exported-name (current-owner) id)])
       (with-mutex names-mutex (eq-hashtable-set! names procedure name))
-      (tables:set! registry name (make-entry procedure reader))))
+      (tables:set! registry name (make-entry procedure parameters reader))))
 
   (define (command-name-of v)
     (let ([name (and (procedure? v)
@@ -206,7 +206,7 @@
                ;; form in a module's body.
                #'(begin
                    (define-public (id formal ...) doc body1 body2 ...)
-                   (define-values () (begin (register! id 'id reader) (values))))))))]
+                   (define-values () (begin (register! id 'id '(formal ...) reader) (values))))))))]
       [_ (syntax-violation 'commands:define-command
            "expected (commands:define-command (id parameter ...) doc-string body ...+)" x)])))
 
@@ -216,6 +216,12 @@
 (define (command-name command)
   (or (command-name-of command)
       (assertion-violation 'commands:command-name "not a command" command)))
+
+;; Every exported procedure can be advised, and what takes the advice takes
+;; any number of arguments, so procedure-arity-mask tells nothing.
+(define (command-parameters command)
+  "Returns the names of the parameters that COMMAND was defined with."
+  (entry-parameters (command-entry (command-name command))))
 
 (define (command-named name)
   (unless (symbol? name)

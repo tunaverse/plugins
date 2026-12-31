@@ -60,11 +60,11 @@ back himself.")
           (mutable asking? %asking? %asking-set!) (mutable again? %again? %again-set!)
           (mutable watched? %watched? %watched-set!) (mutable opened session-opened %opened-set!)
           (mutable busy? session-busy? %busy-set!) (mutable goes-on? session-goes-on? %goes-on-set!)
-          (mutable gone? session-gone? %gone-set!))
+          (mutable gone? session-gone? %gone-set!) (mutable tools %tools %tools-set!))
   (protocol
     (lambda (new)
       (lambda (id folder title created?)
-        (new id folder title created? #f #f #f #f #f '() (chai/records:new-log) #f #f #f #f #f (%now) #f #f #f)))))
+        (new id folder title created? #f #f #f #f #f '() (chai/records:new-log) #f #f #f #f #f (%now) #f #f #f #f)))))
 
 (define (%now) (current-time 'time-utc))
 
@@ -121,13 +121,21 @@ back himself.")
 ;; Those kept for their outbox alone, their chats closed.
 (saved:define-saved %closed-unsent '() (lambda (v) (and (list? v) (for-all string? v))))
 
+;; The tools of each session that is held to some and that Chai does not
+;; have yet, which keeps them from then on.
+(saved:define-saved %held-to '()
+  (lambda (v) (and (list? v) (for-all (lambda (e) (and (pair? e) (string? (car e)) (list? (cdr e)) (for-all string? (cdr e)))) v))))
+
 (define (%save!)
   (let* ([closed (filter (lambda (s) (and (not (session-chat? s)) (pair? (session-outbox s)))) (%all))]
          [kept (map (lambda (s)
                       (vector (session-id s) (session-folder s) (session-title s) (session-created? s) (%chosen-model s)
                               (%chosen-effort s) (session-parent-id s) (session-outbox s)))
                     (append %chats closed))]
-         [ids (map session-id closed)])
+         [ids (map session-id closed)]
+         [held-to (map (lambda (s) (cons (session-id s) (%tools s))) (filter (lambda (s) (and (%tools s) (not (session-created? s)))) (append %chats closed)))])
+    ;; Before the sessions, which are none without their limit.
+    (unless (equal? held-to (%held-to)) (saved:set! %held-to held-to))
     (unless (equal? kept (%kept)) (saved:set! %kept kept))
     (unless (equal? ids (%closed-unsent)) (saved:set! %closed-unsent ids))))
 
@@ -490,6 +498,8 @@ back himself.")
 
 (define (models-loaded?) %models-loaded?)
 
+(define (default-model) %default-model)
+
 ;; Kept by folder and asked ahead, as completion cannot wait for them.
 (define %slash-commands (make-hashtable string-hash string=?))
 
@@ -725,11 +735,46 @@ stopped, and what its subagents do. What Chai cannot have got yet goes back to t
 
 (define %no-model "no model is set; choose one with C-c C-m, or set models:model in Chai's init.ss")
 
+(define (%about-new s)
+  (append (list (cons "folder" (session-folder s)) (cons "title" (session-title s)))
+          (if (%tools s) (list (cons "tools" (list->vector (%tools s)))) '())))
+
+(define (hold-to! s tools)
+  "Lets the session S, which Chai does not have yet, use only TOOLS, a list of their names."
+  (when (session-created? s) (assertion-violation 'chai/client:hold-to! "Chai has the session already" (session-id s)))
+  (%tools-set! s tools)
+  (%save!))
+
+;; A vendor may list none of its models, and Chai then asks it for any.
+(define (%vendor-listed? model)
+  (define (vendor name)
+    (let loop ([i 0]) (cond [(fx= i (string-length name)) name] [(char=? (string-ref name i) #\/) (substring name 0 i)] [else (loop (fx+ i 1))])))
+  (exists (lambda (m) (string=? (vendor (chai/records:ref m "model")) (vendor model))) %models))
+
+(define (begin! s model effort)
+  "Pauses until Chai has the new session S, set to MODEL and EFFORT, each #f for its own. Raises where there is no such model or effort."
+  (ready!)
+  (load-models!)
+  (let* ([asked (or model %default-model (%refuse "~a" %no-model))] [entry (find (lambda (m) (equal? (chai/records:ref m "model") asked)) %models)])
+    (when (and model (not entry) (%vendor-listed? model)) (%refuse "Chai has no model ~a" model))
+    (when effort
+      (let ([efforts (chai/records:elements (chai/records:ref entry "efforts"))])
+        (unless (member effort efforts)
+          (%refuse "~a has no effort ~a; it has ~a" asked effort (if (null? efforts) "none" (format "~{~a~^, ~}" efforts)))))))
+  (%call! (list (cons "do" "create") (cons "session" (session-id s)) (cons "about" (%about-new s))) #f)
+  (%created-set! s #t)
+  (%model-set! s model)
+  (%effort-set! s effort)
+  (%save!)
+  (when (or model effort)
+    (%call! (%object (cons "do" "set") (cons "session" (session-id s)) (cons "id" (%id)) (%field "model" model) (%field "effort" effort)) #f))
+  (%watch! s))
+
 (define (%create! s)
   (unless (or (session-created? s) (hashtable-ref %creating (session-id s) #f))
     (hashtable-set! %creating (session-id s) #t)
     (%request! (list (cons "do" "create") (cons "session" (session-id s))
-                     (cons "about" (list (cons "folder" (session-folder s)) (cons "title" (session-title s)))))
+                     (cons "about" (%about-new s)))
       #f
       (lambda (m)
         (cond
@@ -963,6 +1008,7 @@ move! gives them."
       (%effort-set! s (vector-ref e 5))
       (%parent-set! s (vector-ref e 6))
       (%outbox-set! s (vector-ref e 7))
+      (%tools-set! s (cond [(assoc (vector-ref e 0) (%held-to)) => cdr] [else #f]))
       (unless (member (vector-ref e 0) (%closed-unsent))
         (%chat-set! s #t)
         (set! %chats (append %chats (list s))))))

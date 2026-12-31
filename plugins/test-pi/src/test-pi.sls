@@ -59,7 +59,7 @@
 (define (%argument-session-id f)
   (let loop ([args (arguments f)])
     (cond
-      [(or (null? args) (null? (cdr args))) #f]
+      [(or (null? args) (null? (cdr args))) (format "unsaved-~a" (%fake-pid f))]
       [(string=? (car args) "--session-id") (cadr args)]
       [else (loop (cdr args))])))
 

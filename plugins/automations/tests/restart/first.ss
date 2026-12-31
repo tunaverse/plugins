@@ -2,7 +2,7 @@
 (import (tuna) (test-runner) (automations) (automations runs) (tables))
 
 (tables:set! automations:actions 'test
-  (automations:action (lambda (a) a) (lambda (a) "test") (lambda (a) #f) (lambda (run name a) (void)) (lambda (run data) #f)))
+  (automations:action (lambda (a) a) (lambda (a) "test") (lambda (a) #f) (lambda (run name a) (void)) (lambda (run data) #f) void))
 
 (define id (automations:add! "job" "every 30 minutes" '(test)))
 

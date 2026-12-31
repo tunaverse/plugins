@@ -278,6 +278,11 @@
 
 (define (log-turn-ended log) (%log-turn-ended log))
 
+(define (log-waits? log)
+  "Whether the last turn ended while a command or a subagent it began went on, whose end begins another."
+  (let ([r (%log-turn-ended log)])
+    (and r (eq? #t (ref (ref r "body") "waits")) (not (log-move-result log (ref r "n"))))))
+
 (define (log-move-result log after)
   "What became of a move asked after record AFTER: #t, why it did not happen, or #f while it waits."
   (let ([r (%log-move log)])

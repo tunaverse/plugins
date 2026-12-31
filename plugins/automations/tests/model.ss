@@ -5,6 +5,9 @@
 ;; many rows its automation had on disk as it started.
 (define started '())
 
+;; The data of each run that was stopped.
+(define stopped '())
+
 (define (rows-on-disk name)
   (let* ([db (sqlite-open automations/runs:database-file)]
          [id (automations:automation-id (find (lambda (a) (string=? (automations:automation-name a) name)) (automations:all)))]
@@ -21,8 +24,13 @@
     (lambda (run name arguments)
       (set! started (cons (list name (rows-on-disk name)) started))
       (when (equal? arguments '("ends"))
-        (automations:set-run-status! run 'finished "")))
-    (lambda (run data) #f)))
+        (automations:set-run-status! run 'finished ""))
+      (when (equal? arguments '("waits"))
+        (automations:set-run-data! run 'waiting)
+        (suspend (lambda (resume) (void)))
+        (set! started (cons 'went-on started))))
+    (lambda (run data) #f)
+    (lambda (run data) (set! stopped (cons data stopped)))))
 
 (tables:set! automations:actions 'test test-action)
 
@@ -119,6 +127,22 @@
       ;; How it ended stays.
       (automations:set-run-status! run 'failed "late")
       (check-equal? '(finished) (statuses id)))))
+
+(test "a run that is stopped reads as stopped, whether it goes or is still starting, and its action ends it"
+  (clean!)
+  (for-each
+    (lambda (argument data)
+      (set! stopped '())
+      (let* ([id (automations:add! "job" "every 30 minutes" (list 'test argument))] [run (automations:run-now! id)])
+        (test-runner:wait-until (lambda () (equal? data (automations/runs:run-data (automations/runs:run-of run)))))
+        (test-runner:wait-for-batch)
+        (automations:stop-run! run)
+        (test-runner:wait-for-batch)
+        (check-equal? (list '(stopped) (list data)) (list (statuses id) stopped))
+        (check (not (memq 'went-on started)))
+        (check-equal? "This run does not go" (guard (c [(message-condition? c) (condition-message c)]) (automations:stop-run! run)))))
+    '("goes-on" "waits")
+    '(#f waiting)))
 
 (test "a paused automation does not run, and run now leaves its next time"
   (clean!)

@@ -1,6 +1,6 @@
 #!tuna
 (plugin chai)
-(import (agents) (ask) (buffers) (views) (commands) (keys) (modes) (hooks) (tables) (saved) (timers) (ui)
+(import (agents) (agents launchers) (ask) (buffers) (views) (commands) (keys) (modes) (hooks) (tables) (saved) (timers) (ui)
         (chat) (chat source) (chat conversation) (chat drawing) (chat questions) (chat pictures) (chat slash) (chat text)
         (chai records) (chai client) (chai drawing))
 
@@ -556,6 +556,15 @@ datums below it. A tool with none is drawn as its name, main argument and folded
   (let-values ([(copy content) (%copy! s (chai/records:log-end (%log s)))])
     copy))
 
+(define (%offered agent folder model)
+  (chai/client:ready!)
+  (chai/client:load-models!)
+  (let* ([own (chai/client:default-model)] [entry (%model-entry (or model own))])
+    (agents/launchers:offers (map (lambda (c) (cons (chat/source:choice-value c) (chat/source:choice-text c))) (%model-choices)) own
+      (map (lambda (e) (cons e e)) (chai/records:elements (chai/records:ref entry "efforts"))) #f)))
+
+(define %reading-tools '("read" "grep" "find"))
+
 (chat/source:define-source source
   (session
     [title "Chai"]
@@ -603,6 +612,19 @@ datums below it. A tool with none is drawn as its name, main argument and folded
   (saved-sessions
     [in-folder (lambda (s folder) (%saved-sessions (without-slash folder)))]
     [resume! %resume!])
+  (launch
+    [agents (lambda () '((chai . "Chai")))]
+    [offered %offered]
+    [unheld (lambda (agent) #f)]
+    [start (lambda (agent folder access)
+             (let ([s (chai/client:start (without-slash folder))])
+               (when (eq? access 'read-only) (chai/client:hold-to! s %reading-tools))
+               s))]
+    [ready! chai/client:begin!]
+    [send! (lambda (s text) (chai/client:send! s text #f '() text) #t)]
+    [goes-on? (lambda (s) (chai/records:log-waits? (%log s)))]
+    [reopen (lambda (agent session folder) (chai/client:open session (without-slash folder) ""))]
+    [read! chai/client:read!])
   (tree
     [nodes %nodes]
     [items-at (lambda (s id) (chai/records:log-items-at (%log s) id))]

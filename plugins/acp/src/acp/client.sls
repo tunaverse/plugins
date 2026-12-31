@@ -42,12 +42,16 @@
 
 (define-record-type (%agent %make-agent agent?)
   (sealed #t)
-  (fields title command environment config-options session-meta download))
+  (fields title command environment config-options session-meta reading-meta reading-options full-meta full-options download))
 
 (define (%config-options? v)
   (and (list? v) (for-all (lambda (pair) (and (pair? pair) (string? (car pair)) (string? (cdr pair)))) v)))
 
-(define (%check-and-make-agent title command environment config-options session-meta download)
+;; reading-meta is the session-meta that keeps a session from changing
+;; anything, for an agent that has one, and reading-options go with it.
+;; full-options let one use every tool without asking, and full-meta is the
+;; session-meta of one that does so with nobody there.
+(define (%check-and-make-agent title command environment config-options session-meta reading-meta reading-options full-meta full-options download)
   (define who 'acp/client:agent)
   (unless (string? title)
     (assertion-violation who "not a string" title))
@@ -55,15 +59,18 @@
     (assertion-violation who "not a list of a program and its arguments" command))
   (unless (processes:environment? environment)
     (assertion-violation who "not an association list of variable names and values" environment))
-  (unless (%config-options? config-options)
-    (assertion-violation who "not an association list of configuration option ids and values" config-options))
+  (for-each
+    (lambda (options)
+      (unless (%config-options? options)
+        (assertion-violation who "not an association list of configuration option ids and values" options)))
+    (list config-options reading-options full-options))
   (unless (or (not download) (equal? (car command) (downloads:artifact-program download)))
     (assertion-violation who "the command's program is not the artifact's program" command download))
-  (%make-agent title command environment config-options session-meta download))
+  (%make-agent title command environment config-options session-meta reading-meta reading-options full-meta full-options download))
 
 (define-syntax agent
   (lambda (x)
-    (define names '(environment config-options session-meta download))
+    (define names '(environment config-options session-meta reading-meta reading-options full-meta full-options download))
     (syntax-case x ()
       [(_ title command [name value] ...)
        (for-all identifier? #'(name ...))
@@ -82,7 +89,7 @@
                              (map (lambda (n)
                                     (cond
                                       [(assq n pairs) => cdr]
-                                      [(memq n '(session-meta download)) #'#f]
+                                      [(memq n '(session-meta reading-meta full-meta download)) #'#f]
                                       [else #''()]))
                                   names))])
               #'(%check-and-make-agent title command argument ...))]))]
@@ -107,8 +114,22 @@
        #'(define-public id (%define-agent! 'id (agent title command clause ...)))]
       [_ (syntax-violation 'acp/client:define-agent "expected (acp/client:define-agent id title-expr command-expr clause ...)" x)])))
 
-(define (claude-session-meta)
-  '(("claudeCode" . (("options" . (("thinking" . (("type" . "adaptive") ("display" . "summarized")))))))))
+(define %claude-options '(("thinking" . (("type" . "adaptive") ("display" . "summarized")))))
+
+(define (claude-session-meta) (list (cons "claudeCode" (list (cons "options" %claude-options)))))
+
+;; Tools of MCP servers are no part of tools, so none of the servers in the
+;; user's settings is taken.
+(define (claude-reading-meta)
+  (list (cons "claudeCode"
+          (list (cons "options"
+                  (append '(("tools" . #("Read" "Glob" "Grep")) ("allowedTools" . #("Read" "Glob" "Grep")) ("strictMcpConfig" . #t))
+                    %claude-options))))))
+
+;; What Claude leaves running in the background ends with its session, which
+;; is closed as its work is done.
+(define (claude-full-meta)
+  (list (cons "claudeCode" (list (cons "options" (cons '("env" . (("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" . "1"))) %claude-options))))))
 
 (downloads:define-artifact claude-adapter "Claude's ACP adapter and Claude Code" "0.114.0"
   [program "claude-agent-acp"]
@@ -119,7 +140,8 @@
    (downloads:archive "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.114.0/claude-agent-acp-linux-arm64.tar.gz"
      "bca4bd38c506ee625bb9b596c97cd943618ea242df36bd8d4a781b9c610379a0" 237010408 509850184 "claude-agent-acp")])
 
-(define-agent claude "Claude" '("claude-agent-acp") [session-meta (claude-session-meta)] [download claude-adapter])
+(define-agent claude "Claude" '("claude-agent-acp") [session-meta (claude-session-meta)] [reading-meta (claude-reading-meta)]
+  [reading-options '(("mode" . "default"))] [full-meta (claude-full-meta)] [full-options '(("mode" . "bypassPermissions"))] [download claude-adapter])
 
 (define-record-type (%mode %make-mode mode?)
   (sealed #t)
@@ -267,7 +289,8 @@
    %session-waiters %session-waiters-set! %session-cancelling? %session-cancelling?-set!
    %session-cursors %session-pending-cursors %session-pending-cursors-set! %session-steered
    %session-parent %session-announced %session-announced-set! %session-listed? %session-listed?-set!
-   %session-subagents %session-subagents-set!
+   %session-subagents %session-subagents-set! %session-reads-only? %session-reads-only?-set!
+   %session-unattended? %session-unattended?-set!
    make-prompt prompt-said
    make-entry entry-kind entry-key entry-pieces entry-pieces-set! entry-item entry-item-set!
    make-pass pass-last pass-last-set! pass-counters
@@ -292,13 +315,13 @@
             (mutable user-config) (mutable prompts) (mutable follow-ups) (mutable questions)
             (mutable entries) keys (mutable pass) (mutable loading?) (mutable cache) (mutable waiters)
             (mutable cancelling?) cursors (mutable pending-cursors) steered
-            parent (mutable announced) (mutable listed?) (mutable subagents))
+            parent (mutable announced) (mutable listed?) (mutable subagents) (mutable reads-only?) (mutable unattended?))
     (protocol
       (lambda (new)
         (lambda (agent directory id parent)
           (new agent directory id #f (activity starting) #f #f #f #f #f '() #f '() '() '() #f '() '() '() '()
                '() (make-hashtable equal-hash equal?) (make-pass) #f #f '() #f (make-hashtable equal-hash equal?) '()
-               (make-hashtable equal-hash equal?) parent '() #f '())))))
+               (make-hashtable equal-hash equal?) parent '() #f '() #f #f)))))
 
   (define (%session-stop! s stop)
     (%session-last-stop-set! s stop)
@@ -358,6 +381,18 @@
                          (%config-options? (vector-ref e 2))))
                   v))))
 
+;; A session outlives the chat that made it, so one that is loaded again
+;; gets no more access than it had: pairs of an agent's name and an id.
+(saved:define-saved %reading-sessions '()
+  (lambda (v) (and (list? v) (for-all (lambda (e) (and (pair? e) (symbol? (car e)) (string? (cdr e)))) v))))
+
+(define (%reading-session? agent-name id) (and (member (cons agent-name id) (%reading-sessions)) #t))
+
+(define (%note-reading! s)
+  (let ([e (cons (%session-agent s) (%session-id s))])
+    (when (and (%session-reads-only? s) (not (member e (%reading-sessions))))
+      (saved:set! %reading-sessions (cons e (%reading-sessions))))))
+
 (define (%check-session who v)
   (unless (session-record? v)
     (assertion-violation who "not a session" v)))
@@ -412,6 +447,7 @@
 
 (define (%save!)
   (let ([open (filter %session-id %sessions)])
+    (for-each %note-reading! open)
     (saved:set! %saved-sessions
       (map (lambda (s) (vector (%session-agent s) (%session-directory s) (%session-id s))) open))
     (%save-interrupted!)
@@ -1156,6 +1192,10 @@
         (%list! s)
         (%changed! s)))))
 
+(define (%allowing-option p)
+  (exists (lambda (kind) (find (lambda (o) (eq? (permission-option-kind o) kind)) (permission-options p)))
+    (list (permission-kind allow-once) (permission-kind allow-always))))
+
 (define (%permission! s params)
   (let* ([update (or (ref params "toolCall") '())]
          [id (or (ref update "toolCallId") "")]
@@ -1175,6 +1215,7 @@
     (cond
       [(%session-cancelling? s) %cancelled-outcome]
       [(%responder-answer s p) => %selected]
+      [(and (%session-unattended? (%root s)) (%allowing-option p)) => %selected]
       [else (%wait-for-answer! s p)])))
 
 ;;; Forms
@@ -1253,7 +1294,12 @@
   (list->vector (map (lambda (pair) (list (cons "configId" (car pair)) (cons "value" (cdr pair)))) alist)))
 
 (define (%setup-params s options)
-  (let* ([a (tables:ref agents (%session-agent s) #f)] [meta (and a (%agent-session-meta a))])
+  (let* ([a (tables:ref agents (%session-agent s) #f)]
+         [meta (and a
+                    (cond
+                      [(%session-reads-only? s) (%agent-reading-meta a)]
+                      [(and (%session-unattended? s) (%agent-full-meta a))]
+                      [else (%agent-session-meta a)]))])
     (append (list (cons "cwd" (%session-directory s)) '("mcpServers" . #()))
             (if meta (list (cons "_meta" meta)) '())
             (if (null? options) '() (list (cons "configOptions" (%json-config-options options)))))))
@@ -1293,6 +1339,7 @@
        (%apply-setup! s result)
        (%session-set-up?-set! s #t)
        (%session-loading?-set! s #f)
+       (%wake! s void)
        (%send-waiting! s)])
     (%save!)
     (%changed! s)))
@@ -1306,6 +1353,7 @@
 (define (%make-session! agent-name directory id)
   (let ([s (make-session agent-name directory id #f)])
     (when id
+      (%session-reads-only?-set! s (%reading-session? agent-name id))
       (%session-user-config-set! s (%chosen-options-of agent-name id)))
     (set! %sessions (append %sessions (list s)))
     (when (eq? (hashtable-ref %agent-logins agent-name (login unknown)) (login logged-out))
@@ -1333,6 +1381,124 @@
            (%save!)
            (%changed! s)
            s))]))
+
+;;; Work given from code
+
+(define (reads-only? agent-name)
+  "Returns whether sessions of the agent AGENT-NAME can be kept from changing anything."
+  (%check-agent-name 'acp/client:reads-only? agent-name)
+  (and (%agent-reading-meta (tables:ref agents agent-name #f)) #t))
+
+;; A download is asked for, and there may be nobody to answer.
+(define (%check-fetched who agent-name)
+  (let ([artifact (%agent-download (tables:ref agents agent-name #f))])
+    (when (and artifact (not (downloads:path artifact)))
+      (%refuse who (format "~a is not downloaded yet: open a chat with ~a once" (downloads:artifact-title artifact) (%title-of agent-name))))))
+
+(define (start-unattended agent-name directory reads-only)
+  "A new session of the agent AGENT-NAME in DIRECTORY that asks for no permission: it only reads where READS-ONLY is true, and else may use every tool."
+  (define who 'acp/client:start-unattended)
+  (%check-agent-name who agent-name)
+  (%check-directory who directory)
+  (%check-here who directory)
+  (when (and reads-only (not (reads-only? agent-name)))
+    (%refuse who (format "~a cannot be held to reading" (%title-of agent-name))))
+  (%check-fetched who agent-name)
+  (let ([s (%make-session! agent-name (files:expanded-path directory) #f)] [a (tables:ref agents agent-name #f)])
+    (%session-reads-only?-set! s (and reads-only #t))
+    (%session-unattended?-set! s (not reads-only))
+    (%session-user-config-set! s (if reads-only (%agent-reading-options a) (%agent-full-options a)))
+    (%open! s)
+    (%changed! s)
+    s))
+
+(define (%last-notice s)
+  (let loop ([entries (%session-entries s)])
+    (cond
+      [(null? entries) #f]
+      [(eq? (entry-kind (car entries)) 'notice) (notice-text (%entry-item (car entries)))]
+      [else (loop (cdr entries))])))
+
+(define (%await-set-up! who s)
+  (let ([ended (lambda () (%refuse who (or (%last-notice s) (format "~a has exited" (%title s)))))])
+    (cond
+      [(%session-exited? s) (ended)]
+      [(not (%session-set-up? s))
+       (guard (c [(refused? c) (ended)])
+         (suspend (lambda (resume) (%session-waiters-set! s (cons resume (%session-waiters s))))))
+       (%await-set-up! who s)])))
+
+(define %model-category "model")
+(define %thinking-category "thought_level")
+
+(define (%option-in options category) (find (lambda (o) (equal? (%config-option-category o) category)) options))
+
+;; An agent may take no notice of a value that it does not have.
+(define (%choose-in! who s category what value)
+  (when value
+    (let ([o (%option-in (%session-options s) category)])
+      (unless o (%refuse who (format "~a offers no ~a here" (%title s) what)))
+      (unless (find (lambda (c) (equal? (config-choice-value c) value)) (config-option-choices o))
+        (%refuse who (format "~a has no ~a ~a" (%title s) what value)))
+      (%set-config-option! s o value)
+      (let ([now (%option-in (%session-options s) category)])
+        (unless (and now (equal? (config-option-value now) value))
+          (%refuse who (format "~a did not take the ~a ~a" (%title s) what value)))))))
+
+(define (choose! s model thinking)
+  "Pauses until the session S is ready, and set to MODEL and to THINKING, each #f for the agent's own. Raises where the agent does not have them or did not take them."
+  (%check-session 'acp/client:choose! s)
+  (%await-set-up! 'acp/client:choose! s)
+  (%choose-in! 'acp/client:choose! s %model-category "model" model)
+  (%choose-in! 'acp/client:choose! s %thinking-category "level of thinking" thinking))
+
+;; An agent tells what it offers only of a session, so one is made that is
+;; closed at once and is among no chats. The hold goes where the last answer
+;; arrives, as in saved-sessions.
+(define (offered agent-name directory model)
+  "Pauses while the agent AGENT-NAME tells its models, as a configuration option or #f, and its levels of thinking with MODEL, or with its own for #f, likewise."
+  (define who 'acp/client:offered)
+  (%check-agent-name who agent-name)
+  (%check-directory who directory)
+  (%check-here who directory)
+  (%check-fetched who agent-name)
+  (let ([link (%link-for! agent-name directory)] [task (current-task)] [title (%title-of agent-name)]
+        [meta (%agent-session-meta (tables:ref agents agent-name #f))])
+    (link-holds-set! link (fx+ (link-holds link) 1))
+    (let ([told
+           (suspend
+             (lambda (resume)
+               (define (tell! thunk)
+                 (%release-hold! link)
+                 (unless (eq? (task-state task) 'done) (resume thunk)))
+               (define (refused! e)
+                 (let ([c (%refusal who (if (jsonrpc:ended? e) (format "~a has ended" title) (%message-of e)))])
+                   (tell! (lambda () (raise c)))))
+               (define (close-and-tell! id thunk)
+                 (if (and id (link-can-close? link))
+                     (%send-async! link "session/close" (list (cons "sessionId" id))
+                       (lambda (result) (tell! thunk)) (lambda (e) (tell! thunk)))
+                     (tell! thunk)))
+               (%when-ready! link
+                 (lambda ()
+                   (if (%link-running? link)
+                       (%send-async! link "session/new"
+                         (append (list (cons "cwd" directory) '("mcpServers" . #())) (if meta (list (cons "_meta" meta)) '()))
+                         (lambda (result)
+                           (let* ([id (ref result "sessionId")] [options (%options-of (ref result "configOptions"))]
+                                  [models (%option-in options %model-category)])
+                             (define (tell-with! options)
+                               (close-and-tell! id (lambda () (cons models (%option-in options %thinking-category)))))
+                             (if (and model models)
+                                 (%send-async! link "session/set_config_option"
+                                   (list (cons "sessionId" id) (cons "configId" (config-option-id models)) (cons "value" model))
+                                   (lambda (result) (tell-with! (%options-of (ref result "configOptions"))))
+                                   ;; A model it lacks has no levels to tell.
+                                   (lambda (e) (tell-with! '())))
+                                 (tell-with! options))))
+                         refused!)
+                       (tell! (lambda () (%refuse who (format "~a has exited" title)))))))))])
+      (values (car told) (cdr told)))))
 
 (define (sessions) %sessions)
 
@@ -1524,6 +1690,7 @@
   (unless (%link-running? (%session-link s))
     (%refuse 'acp/client:fork! (format "~a has exited" (%title s))))
   (let ([copy (%make-session! (%session-agent s) (%session-directory s) #f)])
+    (%session-reads-only?-set! copy (%session-reads-only? s))
     (%session-user-config-set! copy (%session-user-config s))
     (%open! copy)
     (%save!)
@@ -1537,6 +1704,7 @@
     (let* ([result (%call s 'acp/client:fork! "session/fork"
                      (append (%setup-params s '()) (list (cons "sessionId" (%session-id s))) params))]
            [copy (%make-session! (%session-agent s) (%session-directory s) (ref result "sessionId"))])
+      (%session-reads-only?-set! copy (%session-reads-only? s))
       (%session-link-set! copy link)
       (for-each (lambda (e) (%add-entry! copy (make-entry (entry-kind e) (entry-key e) (entry-pieces e) (entry-item e))))
                 (reverse entries))
@@ -1666,6 +1834,15 @@
 
 (define (send! s v)
   (%check-session 'acp/client:send! s)
+  (%session-unattended?-set! s #f)
+  (%send! s v))
+
+(define (send-unattended! s v)
+  "Says V in the session S, which goes on asking for no permission where it was started so. What the user says with send! ends that."
+  (%check-session 'acp/client:send-unattended! s)
+  (%send! s v))
+
+(define (%send! s v)
   (%check-said 'acp/client:send! v)
   (%check-live 'acp/client:send! s)
   (if (or (not (%session-set-up? s))
@@ -1678,6 +1855,7 @@
   (%check-session 'acp/client:follow-up! s)
   (%check-said 'acp/client:follow-up! v)
   (%check-live 'acp/client:follow-up! s)
+  (%session-unattended?-set! s #f)
   (if (and (%session-set-up? s) (null? (%session-prompts s)) (null? (%session-follow-ups s)))
       (%send-prompt! s v)
       (%session-follow-ups-set! s (append (%session-follow-ups s) (list v))))
@@ -1687,6 +1865,7 @@
   (%check-session 'acp/client:send-now! s)
   (%check-said 'acp/client:send-now! v)
   (%check-live 'acp/client:send-now! s)
+  (%session-unattended?-set! s #f)
   (unless (%session-set-up? s)
     (%refuse 'acp/client:send-now! (format "~a is starting" (%title s))))
   (unless (session-steers? s)
@@ -1773,6 +1952,7 @@
   (%check-session 'acp/client:set-mode! s)
   (unless (mode? m)
     (assertion-violation 'acp/client:set-mode! "not a mode" m))
+  (%session-unattended?-set! s #f)
   (%call s 'acp/client:set-mode! "session/set_mode" (list (cons "sessionId" (%session-id s)) (cons "modeId" (mode-id m))))
   (%session-mode-set! s (or (%mode-named s (mode-id m)) m))
   (let ([o (find config-option-of-modes? (%session-options s))])
@@ -1781,6 +1961,10 @@
 
 (define (set-config-option! s o value)
   (%check-session 'acp/client:set-config-option! s)
+  (%session-unattended?-set! s #f)
+  (%set-config-option! s o value))
+
+(define (%set-config-option! s o value)
   (unless (config-option? o)
     (assertion-violation 'acp/client:set-config-option! "not a configuration option" o))
   (unless (find (lambda (c) (equal? (config-choice-value c) value)) (config-option-choices o))
@@ -1801,6 +1985,7 @@
         (for-each
           (lambda (v)
             (let ([s (make-session (vector-ref v 0) (vector-ref v 1) (vector-ref v 2) #f)])
+              (%session-reads-only?-set! s (%reading-session? (vector-ref v 0) (vector-ref v 2)))
               (%session-user-config-set! s (%chosen-options-of (vector-ref v 0) (vector-ref v 2)))
               (when (member (cons (vector-ref v 0) (vector-ref v 2)) interrupted)
                 (%session-stop! s (stop interrupted)))

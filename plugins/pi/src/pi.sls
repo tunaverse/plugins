@@ -1,6 +1,6 @@
 #!tuna
 (plugin pi)
-(import (agents) (processes) (ask) (buffers) (views) (keys) (files) (commands) (modes) (hooks) (tables) (saved) (chat) (chat source) (chat conversation)
+(import (agents) (agents launchers) (processes) (ask) (buffers) (views) (keys) (files) (commands) (modes) (hooks) (tables) (saved) (chat) (chat source) (chat conversation)
         (chat drawing) (chat pictures) (chat text) (pi client) (pi drawing))
 
 (define %self (current-owner))
@@ -554,6 +554,21 @@
 ;; Pi goes on in another session itself, so the chat stays the same one.
 (define (%staying act!) (lambda (chat) (act! chat) chat))
 
+;; A model's id may have a / of its own.
+(define (%model-named name)
+  (let loop ([i 0])
+    (cond
+      [(fx= i (string-length name)) (error 'pi (string-append "a model of Pi's is written PROVIDER/ID, not " name))]
+      [(char=? (string-ref name i) #\/) (cons (substring name 0 i) (substring name (fx+ i 1) (string-length name)))]
+      [else (loop (fx+ i 1))])))
+
+(define (%model-name m) (string-append (pi/client:model-provider m) "/" (pi/client:model-id m)))
+
+(define (%offered agent folder model)
+  (let-values ([(models own levels level) (pi/client:offered folder (and model (%model-named model)))])
+    (agents/launchers:offers (map (lambda (m) (cons (%model-name m) (pi/client:model-name m))) models) (and own (%model-name own))
+      (map (lambda (level) (cons level level)) levels) level)))
+
 (chat/source:define-source source
   (session
     [title "Pi"]
@@ -610,6 +625,14 @@
     [beside? (lambda (chat s)
                (and (eq? (pi/client:chat-access chat) (pi/client:access full))
                     (pi/client:read-only-session? (pi/client:session-id s))))])
+  (launch
+    [agents (lambda () '((pi . "Pi")))]
+    [offered %offered]
+    [unheld (lambda (agent) #f)]
+    [start (lambda (agent folder access) (pi/client:start folder #f access))]
+    [ready! (lambda (chat model level) (pi/client:choose! chat (and model (%model-named model)) level))]
+    [send! pi/client:send!]
+    [reopen (lambda (agent session folder) (pi/client:start folder session))])
   (tree
     [nodes %nodes]
     [items-at pi/client:branch-transcript]

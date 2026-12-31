@@ -1067,11 +1067,18 @@
   (or (%chat-of-key key) (error 'chat "the chat has ended")))
 
 (define (%end-conversation! key)
-  (end! (cdr (%asking-chat key))))
+  (if (%put-away-of key)
+      (begin
+        (%forget-put-away! key)
+        (agents:gone! %agents key))
+      (end! (cdr (%asking-chat key)))))
 
 (define (%show-agent! key)
   (let ([p (%chat-of-key key)])
-    (and p (begin (%show-question! (car p) (cdr p)) #t))))
+    (cond
+      [p (%show-question! (car p) (cdr p)) #t]
+      [(%put-away-of key) => (lambda (v) (%show-put-away! key v) #t)]
+      [else #f])))
 
 (define (%open-subagent! key keys)
   (let ([p (%chat-of-key key)])
@@ -1107,6 +1114,7 @@
         [old
          (%forget-agent! c)
          (hashtable-set! %first-changed c (%now))])
+      (%forget-put-away! key)
       (hashtable-set! %agent-keys c key))
     key))
 
@@ -1116,7 +1124,112 @@
   (let ([key (hashtable-ref %agent-keys c #f)])
     (hashtable-delete! %agent-keys c)
     (when (and key (not (%chat-of-key key)))
-      (agents:gone! %agents key))))
+      (cond
+        [(%put-away-of key) => (lambda (v) (%tell-put-away! key v))]
+        [else (agents:gone! %agents key)]))))
+
+;;; Chats put away
+
+;; Each is an agent's key and a vector: the agent's name in its source, the
+;; folder, the title and the program told of it, how its work ended, as an
+;; outcome, milliseconds and a message, and the text shown in place of a
+;; chat that would be empty, or #f.
+(define (%put-away? v)
+  (and (pair? v) (list? (car v)) (fx>= (length (car v)) 2) (symbol? (caar v))
+       (vector? (cdr v)) (fx= (vector-length (cdr v)) 8)
+       (let-values ([(agent folder title program outcome ended message page) (apply values (vector->list (cdr v)))])
+         (and (symbol? agent) (string? folder) (string? title) (string? program) (memq outcome '(finished failed cancelled))
+              (integer? ended) (exact? ended) (or (not message) (string? message)) (or (not page) (string? page))))))
+
+(define (%put-away-with change)
+  (lambda (kept)
+    (map (lambda (v) (let ([about (vector-copy (cdr v))]) (vector-set! about 1 (change (vector-ref about 1))) (cons (car v) about))) kept)))
+
+(saved:define-saved %put-away '() (lambda (v) (and (list? v) (for-all %put-away? v)))
+  (%put-away-with files:portable-path) (%put-away-with files:expanded-path))
+
+(define (%put-away-of key) (cond [(assoc key (%put-away)) => cdr] [else #f]))
+
+(define (%forget-put-away! key)
+  (when (%put-away-of key)
+    (saved:set! %put-away (remp (lambda (v) (equal? (car v) key)) (%put-away)))))
+
+(define (%tell-put-away! key about)
+  (let-values ([(agent folder title program outcome ended message page) (apply values (vector->list about))])
+    (agents:tell! %agents key
+      (agents:facts
+        [title title]
+        [program program]
+        [folder folder]
+        [activity (agents:activity idle)]
+        [turn (agents:turn outcome (make-time 'time-utc (* 1000000 (mod ended 1000)) (div ended 1000)) message)]))))
+
+(define (%keep-put-away! key agent folder title program turn page)
+  (let ([ended (agents:turn-ended turn)])
+    (saved:set! %put-away
+      (append (remp (lambda (v) (equal? (car v) key)) (%put-away))
+        (list (cons key
+                (vector agent folder title program (agents:turn-outcome turn)
+                  (+ (* 1000 (time-second ended)) (quotient (time-nanosecond ended) 1000000)) (agents:turn-message turn) page)))))))
+
+;; Its program ends, and the agents list goes on telling of it.
+(define (put-away! c agent title turn page)
+  (let* ([entry (chat/source:check-conversation 'chat/conversation:put-away! c)] [key (%agent-key! entry c)])
+    (%keep-put-away! key agent (folder entry c) title (chat/source:title entry c) turn page)
+    (end! c)))
+
+;; For work whose agent gave no conversation at all.
+(define (put-away-unstarted! entry agent folder title program turn page)
+  (let ([key (%starting-key entry)])
+    (%keep-put-away! key agent folder title program turn page)
+    (%tell-put-away! key (%put-away-of key))))
+
+(define (%show-put-away! key about)
+  (let-values ([(agent folder title program outcome ended message page) (apply values (vector->list about))])
+    (if page
+        (%show-page! title page)
+        (%reopen! (car key) agent (cadr key) folder))))
+
+(define (%reopen! source agent session folder)
+  (show! ((chat/source:launch-reopen (tables:ref chat/source:sources source #f)) agent session folder)))
+
+(define (%show-page! title page)
+  (let* ([name (string-append "*" title "*")] [there (buffers:find name)]
+         [b (if (and there (string=? (%whole-text there) page))
+                there
+                (call-as-owner %self (lambda () (buffers:make (buffers:free-name name) page))))])
+    (buffers:with-buffer b (options:set-local! views:wrap-lines #t))
+    (let ([end (document:length (buffers:document b))])
+      (buffers:set-spans! (buffers:layer b %read-only) 0 end (list (list 0 end '()))))
+    (layout:switch-to-buffer b)))
+
+(define (%whole-text b) (let ([doc (buffers:document b)]) (document:text doc 0 (document:length doc))))
+
+;; The chat of a session that code started, wherever it is by now.
+(define (show-session! source agent session folder)
+  (unless (%show-agent! (list source session))
+    (%reopen! source agent session folder)))
+
+(define (conversation-of-session source session)
+  (let ([entry (cons source (tables:ref chat/source:sources source #f))])
+    (and (cdr entry)
+         (find (lambda (c) (equal? (chat/source:id entry c) session)) ((chat/source:session-conversations (cdr entry)))))))
+
+;; One that he has before him or has written in is his.
+(define (taken-by-user? c)
+  (let* ([entry (chat/source:check-conversation 'chat/conversation:taken-by-user? c)] [b (buffer-of entry c)])
+    (or (pair? (views:showing b))
+        (not (chat/source:empty-content? (prompt-content b)))
+        (fx> (length (own-messages entry c ((chat/source:transcript-items (cdr entry)) c))) 1))))
+
+(define (answered? c)
+  (let ([entry (chat/source:check-conversation 'chat/conversation:answered? c)])
+    (exists (lambda (item) (not (or (%drawn-as? entry c item 'chat/drawing:user-message) (%drawn-as? entry c item 'chat/drawing:notice))))
+            ((chat/source:transcript-items (cdr entry)) c))))
+
+(define (turn-of c)
+  (let ([entry (chat/source:check-conversation 'chat/conversation:turn-of c)])
+    (%turn-of entry c (%activity entry c))))
 
 (define (%datum-text d)
   (cond
@@ -2060,8 +2173,8 @@
 
 ;; What it finished is no news to one who kills the chat.
 (define (%forget-seen-agent! c)
-  (let ([a (agent-of c)])
-    (when a (agents:mark-seen! a))
+  (let ([a (agent-of c)] [key (hashtable-ref %agent-keys c #f)])
+    (when (and a (not (and key (%put-away-of key)))) (agents:mark-seen! a))
     (%forget-agent! c)))
 
 (define (%chat-buffer-killed b)
@@ -2092,6 +2205,8 @@
   (let ([entry (chat/source:entry-of c)])
     (when (and entry (chat/source:live? entry c))
       (call-as-owner %self (lambda () (spawn-task (lambda (restore) (%show-kept-place! entry c))))))))
+
+(for-each (lambda (v) (%tell-put-away! (car v) (cdr v))) (%put-away))
 
 (keys:bind! watch-keymap "q" back)
 (hooks:add! agents:changed %subagents-changed)

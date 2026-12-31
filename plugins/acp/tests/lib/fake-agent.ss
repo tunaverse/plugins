@@ -47,6 +47,9 @@
 
 (define queues-and-steers? (not (getenv "ACP_FAKE_PLAIN")))
 
+;; Levels of thinking, more with haiku than with the model it takes itself.
+(define tells-effort? (getenv "ACP_FAKE_EFFORT"))
+
 ;; A gate a new session waits for, so a client can be seen while its
 ;; session starts.
 (define start-gate (getenv "ACP_FAKE_START_GATE"))
@@ -67,7 +70,8 @@
   (send! (make-json-rpc-notification "session/update" (list (cons "sessionId" id) (cons "update" update)))))
 
 (define-record-type session
-  (fields id cwd (mutable child) (mutable mode) (mutable model) (mutable live?) (mutable turn)))
+  (fields id cwd (mutable child) (mutable mode) (mutable model) (mutable live?) (mutable turn) (mutable effort))
+  (protocol (lambda (new) (lambda (id cwd child mode model live? turn) (new id cwd child mode model live? turn "default")))))
 
 (define-record-type turn
   (fields (mutable prompts) (mutable steers) (mutable cancelled?) (mutable message)))
@@ -119,6 +123,16 @@
      (("id" . "auto") ("name" . "Auto"))))
 
 (define (config-options s)
+  (list->vector (append (if tells-effort? (list (effort-option s)) '()) (vector->list (own-options s)))))
+
+(define (effort-option s)
+  (list '("id" . "effort") '("name" . "Effort") '("category" . "thought_level") '("type" . "select") (cons "currentValue" (session-effort s))
+    (cons "options"
+      (list->vector
+        (map (lambda (level) (list (cons "value" level) (cons "name" (string-append "Level " level))))
+             (if (equal? (session-model s) "haiku") '("default" "low" "high") '("default" "low")))))))
+
+(define (own-options s)
   (vector
     (list '("id" . "model") '("name" . "Model") '("category" . "model") '("type" . "select")
           (cons "currentValue" (session-model s))
@@ -139,7 +153,9 @@
       (lambda (o)
         (let ([id (ref o "configId")] [value (ref o "value")])
           (cond
-            [(equal? id "model") (session-model-set! s value)]
+            ;; Claude's adapter says nothing of a model it does not have.
+            [(equal? id "model") (unless (equal? value "gone") (session-model-set! s value))]
+            [(equal? id "effort") (session-effort-set! s value)]
             [(equal? id "mode") (session-mode-set! s value)])))
       options)))
 

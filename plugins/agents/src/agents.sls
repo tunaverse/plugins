@@ -103,7 +103,9 @@
 
 (define-record-type (%turn %make-turn turn?)
   (sealed #t)
-  (fields outcome ended message))
+  (fields (immutable outcome turn-outcome) (immutable ended %turn-ended) (immutable message turn-message)))
+
+(define (turn-ended t) (%time (%turn-ended t)))
 
 (define turn
   (case-lambda
@@ -388,14 +390,14 @@
 
 (define (%unseen-turn a . outcomes)
   (let ([t (%agent-turn a)])
-    (and t (memq (%turn-outcome t) outcomes) (> (%turn-ended t) (max (%agent-seen a) (%agent-seen (%root a)))) t)))
+    (and t (memq (turn-outcome t) outcomes) (> (%turn-ended t) (max (%agent-seen a) (%agent-seen (%root a)))) t)))
 
 ;; Apart from what is news, which looking at its agent ends: a subagent's
 ;; own time is that of its opening alone. Once its agent has gone, nothing
 ;; is left to open it in.
 (define (%unopened-failure? a)
   (let ([t (%agent-turn a)])
-    (and (%agent-parent a) (not (%agent-gone? (%root a))) t (eq? (%turn-outcome t) (outcome failed)) (> (%turn-ended t) (%agent-seen a)))))
+    (and (%agent-parent a) (not (%agent-gone? (%root a))) t (eq? (turn-outcome t) (outcome failed)) (> (%turn-ended t) (%agent-seen a)))))
 
 (define (unopened-failure? a)
   (%check 'agents:unopened-failure? a)
@@ -405,7 +407,7 @@
 ;; end is news only through its agent.
 (define (%ended a outcome)
   (if (%agent-parent a)
-      (let ([t (%agent-turn a)]) (and t (eq? (%turn-outcome t) outcome) t))
+      (let ([t (%agent-turn a)]) (and t (eq? (turn-outcome t) outcome) t))
       (%unseen-turn a outcome)))
 
 (define (unseen? a)
@@ -563,7 +565,7 @@
     (vector (%agent-source-name a) (%agent-key a) (%agent-started a) (%agent-folder a) (%agent-project a) (%agent-worktree a)
             (%agent-name a) (%agent-program-title a) (program a) (map %agent->kept (%agent-children a))
             (map (lambda (e) (vector (%asked-id e) (%asked-heard e) (%asked-looked e) (%asked-aside? e))) (%agent-asked a))
-            (and t (vector (%turn-outcome t) (%turn-ended t) (%turn-message t)))
+            (and t (vector (turn-outcome t) (%turn-ended t) (turn-message t)))
             (and n (vector (%notification-time n) (%notification-message n)))
             (%agent-seen a) (%agent-gone? a) (%agent-known a) (%agent-known-at a))))
 
@@ -745,7 +747,7 @@
   (define (same? part) (equal? (part a) (part b)))
   (define (question-parts f) (map (lambda (q) (list (%question-id q) (%question-text q))) (%facts-questions f)))
   (define (turn-parts f)
-    (let ([t (%facts-turn f)]) (and t (list (%turn-outcome t) (%turn-ended t) (%turn-message t)))))
+    (let ([t (%facts-turn f)]) (and t (list (turn-outcome t) (%turn-ended t) (turn-message t)))))
   (define (notification-parts f)
     (let ([n (%facts-notification f)]) (and n (cons (%notification-time n) (%notification-message n)))))
   (and (eq? (%facts-activity a) (%facts-activity b)) (eq? (%facts-buffer a) (%facts-buffer b))
@@ -872,7 +874,7 @@
     [(stopped) "Stopped"]
     [else (if (%agent-gone? a) "Ended" "Idle")]))
 
-(define (%turn-text a) (let ([t (%agent-turn a)]) (and t (%turn-message t))))
+(define (%turn-text a) (let ([t (%agent-turn a)]) (and t (turn-message t))))
 
 (define (detail a)
   (%check 'agents:detail a)
@@ -1001,7 +1003,7 @@
   (fold-left
     (lambda (last a)
       (let ([t (%agent-turn a)] [n (%agent-notification a)])
-        (max last (if (and t (not (eq? (%turn-outcome t) (outcome cancelled)))) (%turn-ended t) 0) (if n (%notification-time n) 0))))
+        (max last (if (and t (not (eq? (turn-outcome t) (outcome cancelled)))) (%turn-ended t) 0) (if n (%notification-time n) 0))))
     0 (%family root)))
 
 (commands:define-command (set-aside [a (here)])

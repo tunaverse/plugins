@@ -9,4 +9,4 @@
 (when (file-exists? "hold-name")
   (hooks:add! test-pi:fake-started (lambda (f) (test-pi:hold! f "set_session_name"))))
 
-(import (automations prompt))
+(import (automations prompt) (pi))

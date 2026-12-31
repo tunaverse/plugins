@@ -5,7 +5,7 @@
 
 (tables:set! automations:actions 'test
   (automations:action (lambda (a) a) (lambda (a) "test") (lambda (a) #f)
-    (lambda (run name a) (set! started (+ started 1))) (lambda (run data) #f)))
+    (lambda (run name a) (set! started (+ started 1))) (lambda (run data) #f) void))
 
 (test "a run that Tuna stopped during is interrupted, and is not run again"
   (let ([id (automations:automation-id (car (automations:all)))] [due (call-with-input-file "due" read)])

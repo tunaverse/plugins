@@ -1544,11 +1544,13 @@
       (%exited! chat link status))))
 
 (define (%launch chat)
+  (%launch-with chat (list "--session-id" (%chat-session-id chat) "--extension" %tree-extension)
+    (processes:options [directory (%chat-directory chat)] [separate-stderr #t] [query-on-exit #f] [held (processes:held-mode drop)])))
+
+(define (%launch-with chat arguments options)
   (call-as-owner %self
     (lambda ()
       (let ([link (make-link #t 0)] [cmd (command)]
-            [options (processes:options [directory (%chat-directory chat)] [separate-stderr #t] [query-on-exit #f]
-                       [held (processes:held-mode drop)])]
             [limits (if (eq? (%chat-access chat) (access read-only))
                         (list "--tools" "read,grep,find,ls" "--no-mcp")
                         '())])
@@ -1557,7 +1559,7 @@
         (let-values ([(on-output on-exit) (%receivers chat link)])
           (link-process-set! link
             (processes:start (car cmd)
-              (append (cdr cmd) (list "--mode" "rpc" "--session-id" (%chat-session-id chat) "--extension" %tree-extension) limits)
+              (append (cdr cmd) (list "--mode" "rpc") arguments limits)
               on-output on-exit options)))
         link))))
 
@@ -2100,6 +2102,25 @@
         (%refresh-state! chat))
       (not handled?))))
 
+;; Pi takes the nearest level it has for one the model lacks, and says
+;; nothing.
+(define (choose! chat model level)
+  "Pauses until CHAT is set to MODEL, a pair of a provider and an id, and to LEVEL of thinking, each #f for Pi's own. Raises where Pi has no such model or the model no such level."
+  (%check-chat 'pi/client:choose! chat)
+  (when model (set-model! chat (car model) (cdr model)))
+  (when level
+    (let ([levels (thinking-levels chat)])
+      (unless (member level levels)
+        (%refuse 'pi/client:choose!
+          (format "~a has no level of thinking ~s; it has ~a" (if model (string-append (car model) "/" (cdr model)) "Pi's model") level
+            (if (null? levels) "none" (format "~{~a~^, ~}" levels)))))
+      (set-thinking-level! chat level)))
+  (let* ([state (%call chat 'pi/client:choose! '(("type" . "get_state")))] [now (%model-of (ref state "model"))])
+    (when (and model (not (and now (string=? (model-provider now) (car model)) (string=? (model-id now) (cdr model)))))
+      (%refuse 'pi/client:choose! (format "Pi did not take the model ~a/~a" (car model) (cdr model))))
+    (when (and level (not (equal? level (ref state "thinkingLevel"))))
+      (%refuse 'pi/client:choose! (format "Pi did not take the level of thinking ~a" level)))))
+
 ;; VALUE is plain data, by which chat-queue tells of what waits in Pi's
 ;; queue. Returns #f when Pi handled TEXT itself, so that no turn follows,
 ;; as follow-up! does.
@@ -2542,6 +2563,28 @@
   (%check-chat 'pi/client:models chat)
   (let ([ms (ref (%call chat 'pi/client:models '(("type" . "get_available_models"))) "models")])
     (if (vector? ms) (filter values (map %model-of (vector->list ms))) '())))
+
+;; Pi tells its models only once it runs, so one runs for a moment that
+;; keeps no session and is among no chats. A model has levels of thinking
+;; of its own, which Pi tells of the one it is set to.
+(define (offered directory model)
+  "Pauses while a Pi in DIRECTORY tells its models, the one it takes itself, the levels of thinking of MODEL, a pair of a provider and an id, or of its own for #f, and the level it takes itself."
+  (%check-directory 'pi/client:offered directory)
+  (when %version-refusal (error 'pi/client:offered %version-refusal))
+  (%check-here 'pi/client:offered directory)
+  (let* ([directory (files:expanded-path directory)] [chat (make-chat directory (make-session-id) (access full))]
+         [link (%launch-with chat '("--no-session")
+                 (processes:options [directory directory] [separate-stderr #t] [query-on-exit #f]))])
+    (define (ask type . more) (%call chat 'pi/client:offered (cons (cons "type" type) more)))
+    (define (end!) (unless (link-ended? link) (%end-link! link (%chat-session-id chat) "it has told what it offers")))
+    (%chat-link-set! chat link)
+    (guard (c [#t (end!) (raise c)])
+      (let* ([state (ask "get_state")] [all (models chat)]
+             [own (%model-of (ref state "model"))])
+        (when model (ask "set_model" (cons "provider" (car model)) (cons "modelId" (cdr model))))
+        (let* ([levels (thinking-levels chat)] [level (ref (ask "get_state") "thinkingLevel")])
+          (end!)
+          (values all own levels level))))))
 
 (define (set-model! chat provider id)
   (%check-chat 'pi/client:set-model! chat)

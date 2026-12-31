@@ -1,6 +1,6 @@
 #!tuna
 (plugin automation-list)
-(import (automations) (automations runs) (automations times) (automations prompt) (automation-list form) (pi) (chat conversation) (ask)
+(import (automations) (automations runs) (automations times) (automations prompt) (automation-list form) (ask)
         (ui) (header-line) (icons) (faces) (layout) (layout-tabs) (options) (buffers) (views) (modes) (commands) (keys) (hooks) (tables) (web) (haml)
         (only (datetime) make-instant instant->zoned-date-time zoned-date-time->plain-date zoned-date-time-hour
           zoned-date-time-minute local-time-zone plain-date-add plain-date=? plain-date-weekday plain-date-month
@@ -171,15 +171,17 @@
     (or (and view (eq? (views:buffer view) %tree) (ui:tree-row-at view))
         (error who "No automation at point"))))
 
-(define (%automation-here who)
-  (let* ([row (%row-here who)] [key (ui:tree-row-key row)] [value (ui:tree-row-value row)])
-    (or (automations:find-automation
-          (cond
-            [(fixnum? value) value]
-            [(automations/runs:run? value) (automations/runs:run-automation value)]
-            [(memq (car key) '(action no-runs)) (cadr key)]
-            [else #f]))
-        (error who "No automation at point"))))
+(define (%automation-of row)
+  (and row
+       (let ([key (ui:tree-row-key row)] [value (ui:tree-row-value row)])
+         (automations:find-automation
+           (cond
+             [(fixnum? value) value]
+             [(automations/runs:run? value) (automations/runs:run-automation value)]
+             [(memq (car key) '(action no-runs)) (cadr key)]
+             [else #f])))))
+
+(define (%automation-here who) (or (%automation-of (%row-here who)) (error who "No automation at point")))
 
 ;;; Commands
 
@@ -212,33 +214,62 @@
     (when (ask:y-or-n? (format "Delete ~a and its runs? " (automations:automation-name a)))
       (automations:remove! (automations:automation-id a)))))
 
+(define (%going? run) (and (memq (automations/runs:run-status run) '(running needs-you)) #t))
+
+;; The run that Stop ends: that at point, or the last that goes of the
+;; automation there.
+(define (%run-to-stop row)
+  (let ([value (and row (ui:tree-row-value row))])
+    (cond
+      [(automations/runs:run? value) (let ([run (automations/runs:run-of (automations/runs:run-id value))]) (and run (%going? run) run))]
+      [(%automation-of row) => (lambda (a) (find %going? (automations/runs:of (automations:automation-id a))))]
+      [else #f])))
+
+(commands:define-command (stop)
+  "Stops the run at point, or the last run that goes of the automation at point."
+  (let ([run (%run-to-stop (%row-here 'automation-list:stop))])
+    (unless run
+      (error 'automation-list:stop "It does not run"))
+    (automations:stop-run! (automations/runs:run-id run))))
+
+(define (%run-to-open row)
+  (let ([value (and row (ui:tree-row-value row))])
+    (cond
+      [(automations/runs:run? value) value]
+      [(%automation-of row) => (lambda (a) (automations/runs:last-of (automations:automation-id a)))]
+      [else #f])))
+
 (commands:define-command (open-chat)
   "Shows the chat of the run at point, or of the last run of the automation at point."
-  (let* ([value (ui:tree-row-value (%row-here 'automation-list:open-chat))]
-         [run (if (automations/runs:run? value)
-                  value
-                  (automations/runs:last-of (automations:automation-id (%automation-here 'automation-list:open-chat))))])
+  (let ([run (%run-to-open (%row-here 'automation-list:open-chat))])
     (unless run
       (error 'automation-list:open-chat "It has not run yet"))
-    (let ([chat (automations/prompt:run-chat (automations/runs:run-data run))])
-      (unless chat
-        (error 'automation-list:open-chat "This run made no chat"))
-      (chat/conversation:show! chat))))
+    (unless (automations/prompt:show-chat! (automations/runs:run-data run))
+      (error 'automation-list:open-chat "This run made no chat"))))
 
 ;;; Buttons
 
 (tables:define-table button-keymap "Clicks on the buttons above the list.")
 
-(define (%button command icon label key)
-  (haml (:button.ui-button.automation-list-button ([type "button"] [tabindex "-1"] [data-tuna-at (views:keymap-mark button-keymap (symbol->string (commands:command-name command)))])
+(define (%button command icon label key can?)
+  (haml (:button.ui-button.automation-list-button ([type "button"] [tabindex "-1"] [aria-disabled (and (not can?) "true")]
+                                                  [data-tuna-at (and can? (views:keymap-mark button-keymap (symbol->string (commands:command-name command))))])
           (icons:icon icon "") label (:kbd.automation-list-key key))))
 
 (ui:define-segment buttons
   (show (lambda (view)
           (and (eq? (views:buffer view) %tree)
-               (haml (:span.automation-list-buttons
-                       (%button add 'add "New automation" "a")
-                       (when (pair? (automations:all)) (%button edit 'edit "Edit" "e"))))))))
+               (let* ([row (ui:tree-row-at view)] [a (%automation-of row)] [here? (and a #t)] [last (%run-to-open row)])
+                 (haml (:span.automation-list-buttons
+                         (%button add 'add "New" "a" #t)
+                         (when (pair? (automations:all))
+                           (list
+                             (%button edit 'edit "Edit" "e" here?)
+                             (%button run-now 'play "Run now" "r" here?)
+                             (if (and a (automations:automation-paused? a)) (%button toggle-pause 'debug-continue "Resume" "P" #t) (%button toggle-pause 'debug-pause "Pause" "P" here?))
+                             (%button stop 'debug-stop "Stop" "k" (and (%run-to-stop row) #t))
+                             (%button open-chat 'comment "Open chat" "RET" (and last (automations/runs:run-data last) #t))
+                             (%button delete 'trash "Delete" "d" here?))))))))))
 
 (commands:define-command (press [event (keys:command-event)])
   "Runs the command of the button clicked, in the list it is above."
@@ -253,13 +284,13 @@
 (tables:set! header-line:segments buttons (header-line:staying 10 0))
 
 (for-each (lambda (binding) (keys:bind! keymap (car binding) (cdr binding)))
-  (list (cons "a" add) (cons "e" edit) (cons "P" toggle-pause) (cons "r" run-now) (cons "d" delete) (cons "RET" open-chat)))
+  (list (cons "a" add) (cons "e" edit) (cons "P" toggle-pause) (cons "r" run-now) (cons "k" stop) (cons "d" delete) (cons "RET" open-chat)))
 
 (tables:set! commands:command-modes automations #t)
 (tables:set! commands:command-modes press '())
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
-  (list add edit toggle-pause run-now delete open-chat))
+  (list add edit toggle-pause run-now stop delete open-chat))
 
 (tables:set! web:stylesheets 'automation-list "automation-list/automation-list.css")
 
