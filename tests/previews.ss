@@ -1,7 +1,7 @@
 #!tuna
 (import (tuna) (test) (test-runner)
         (acp) (actions) (activities) (activities-fit) (activities-garmin) (activities-gpx) (activities-tcx) (agent-list) (agent-picker) (agents) (ansi-colors) (ask)
-        (askpass) (at-syntax) (auto-mode) (auto-revert) (automation-list) (automations) (breadcrumb) (browse-url) (buffer-picker) (buffers) (c) (calendar)
+        (askpass) (at-syntax) (auto-mode) (auto-revert) (automation-list) (automations) (breadcrumb) (brouter) (browse-url) (buffer-picker) (buffers) (c) (calendar)
         (chai) (chat) (chez-scheme) (chez-scheme-completion)
         (clipboard) (clojure) (codicons) (command-line) (command-picker) (commands) (comment) (comment-syntax)
         (commit-graph) (compilation-errors) (completion) (completion-annotations) (completion-list)
@@ -22,7 +22,7 @@
         (outline-list) (outline-picker) (owned) (paths) (persist-text-scale) (pi) (plain-data)
         (plex-sans) (plugin-commands) (proced) (processes) (profiler) (profiler-commands) (profiler-report) (prog)
         (program-requests) (project-commands) (projects) (pulse) (python) (racket) (rainbow-delimiters) (recent-views) (remote)
-        (repeat) (replace) (rich-text) (ron) (runs) (rust) (sampler) (save-place) (saved) (scopes) (scratch) (scribble) (search)
+        (repeat) (replace) (rich-text) (ron) (routes) (runs) (rust) (sampler) (save-place) (saved) (scopes) (scratch) (scribble) (search)
         (sensors)
         (server) (sexp) (sh-script) (shell-commands) (show-paren) (sidebar) (sql) (ssh-config) (stardust)
         (status-bar) (status-line) (strict-balance) (swift) (syntax) (syntax-highlighting) (syntax-tree) (syntax-tree-panel)

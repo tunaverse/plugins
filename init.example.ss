@@ -267,6 +267,8 @@
 (use-plugin activities-tcx)
 (use-plugin activities-garmin)
 (use-plugin training)
+;; Plans routes to hike or ride; it asks before it downloads anything.
+(use-plugin routes)
 ;; Homes for sale in Spokane, with what you decide about them: M-x houses.
 (use-plugin houses)
 
