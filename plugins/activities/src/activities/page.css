@@ -170,7 +170,7 @@
   .activities-source dd { overflow-wrap: anywhere; }
   .activities-file { font-family: var(--tuna-font-code); }
   .activities-made { color: var(--tuna-text-muted); }
-  .activities-lent { font-size: var(--tuna-font-size-ui-tiny); line-height: 1.4; color: var(--tuna-text-muted); white-space: normal; overflow-wrap: anywhere; }
+  .activities-lent { font-size: var(--tuna-font-size-ui-tiny); line-height: 1.4; color: var(--tuna-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .activities-recordings { color: var(--tuna-text-muted); }
   .activities-recordings h2, .activities-recording-head b { color: var(--tuna-text); }
   .activities-page .activities-recordings ol { margin: var(--tuna-space-2) 0 0; padding: 0; list-style: none; }

@@ -149,17 +149,29 @@
   (let ([source (%source-of r)])
     (if (and (activities/store:recording-device r)
              (< 1 (length (filter (lambda (other) (string=? source (%source-of other))) recordings))))
-        (format "~a, ~a" source (activities/store:recording-file r))
+        (format "~a (~a)" source (activities/store:recording-file r))
         source)))
 
+(define (%labels lenders recordings)
+  (%listed (map (lambda (r) (recording-label r recordings)) lenders)))
+
+;; What is borrowed, those lending the same series told together.
+(define (%borrowings recordings)
+  (let loop ([rest (filter (lambda (r) (pair? (%lent-words r))) recordings)])
+    (if (null? rest)
+        '()
+        (let ([words (%lent-words (car rest))])
+          (let-values ([(same others) (partition (lambda (r) (equal? words (%lent-words r))) rest)])
+            (cons (format "~a from ~a" (%listed words) (%labels same recordings))
+              (loop others)))))))
+
 (define (%draw-made recordings)
-  (let ([lenders (filter (lambda (r) (pair? (%lent-words r))) recordings)])
+  (let ([borrowed (%borrowings recordings)])
     (haml (:p.activities-made
             (icons:icon 'files "") " " (format "From ~a recordings" (length recordings))
-            (if (null? lenders)
+            (if (null? borrowed)
                 ""
-                (string-append ": "
-                  (%listed (map (lambda (r) (format "~a from ~a" (%listed (%lent-words r)) (recording-label r recordings))) lenders))))
+                (fold-left (lambda (all one) (string-append all "; " one)) (string-append ": " (car borrowed)) (cdr borrowed)))
             "."))))
 
 (define (%draw-head a recordings)
@@ -222,8 +234,14 @@
                        [d (apply string-append (map (lambda (tick) (format "M~a 0V~a" (exact (round (* ui/graph:graph-width (car tick)))) ui/graph:graph-height)) marks))]))))
     ticks '("activities-many" "activities-few")))
 
-(define (%lender series recordings)
-  (find (lambda (r) (memq series (activities/store:recording-lent r))) recordings))
+(define (%lenders series recordings)
+  (filter (lambda (r) (memq series (activities/store:recording-lent r))) recordings))
+
+(define (%sources lenders)
+  (%listed (fold-left (lambda (out r)
+                        (let ([source (%source-of r)])
+                          (if (member source out) out (append out (list source)))))
+             '() lenders)))
 
 (define (%draw-graph g reading recordings axis tint name)
   (let* ([series (symbol->string (graph-series g))] [tinted? (eq? tint (graph-series g))] [id (string-append name "-" series)]
@@ -240,9 +258,10 @@
                        (icons:icon 'map "◫"))))
               (:p.activities-value (:b.activities-resting (graph-rest g)) (:b.activities-at-cursor) (:small (graph-unit g)))
               (when (graph-most g) (:p.activities-rest (graph-most g)))
-              (let ([lender (%lender (graph-series g) recordings)])
-                (when lender
-                  (:p.activities-lent ([title "The main recording has none"]) "from " (recording-label lender recordings)))))
+              (let ([lenders (%lenders (graph-series g) recordings)])
+                (when (pair? lenders)
+                  (haml (:p.activities-lent ([title (string-append "The main recording has none: from " (%labels lenders recordings))])
+                          "from " (%sources lenders))))))
             (:div.activities-plot
               (:svg ([viewBox (format "0 0 ~a ~a" ui/graph:graph-width ui/graph:graph-height)] [preserveAspectRatio "none"] [aria-hidden "true"])
                 (:defs

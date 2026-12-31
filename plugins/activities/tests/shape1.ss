@@ -14,7 +14,7 @@
   (let ([db (sqlite-open (string-append home "/.local/share/tuna/activities/activities.sqlite"))])
     (define (run . statements) (for-each (lambda (s) (sqlite-execute db s)) statements))
     (run "pragma foreign_keys = on")
-    (run "drop table borrowed_series" "drop table borrowed_figure" "drop table given" "drop table source"
+    (run "drop table borrowed_series" "drop table lender" "drop table borrowed_figure" "drop table given" "drop table source"
          "drop index activity_workout" "drop index activity_others" "drop index activity_length" "drop index entry_deleted"
          "alter table activity drop column length" "alter table activity drop column workout" "alter table activity drop column main"
          "alter table entry drop column workout" "alter table entry drop column chosen" "alter table entry drop column start"

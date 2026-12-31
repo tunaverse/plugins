@@ -100,9 +100,25 @@
     (check-equal? '("whole.fit" "half-2.fit" "half-1.fit") (files a))
     ;; The id is the first imported's.
     (check-equal? (id a) (id (of "half-1.fit")))
-    ;; A series comes from one recording, here the longer half.
-    (check-equal? 160. (figure a 'average-heart-rate))
-    (check (flnan? (flvector-ref (series a 'heart-rate) 0)))))
+    (check-equal? '(() (heart-rate) (heart-rate)) (map activities/store:recording-lent (activities/store:recordings a)))
+    ;; Each stretch from the half that recorded it, and nothing where neither did.
+    (let ([beats (series a 'heart-rate)])
+      (check-equal? '(140. 160.) (list (flvector-ref beats 0) (flvector-ref beats 360)))
+      (check (flnan? (flvector-ref beats 155)))
+      (check-equal? 352 (known beats)))
+    (check (< (abs (- (figure a 'average-heart-rate) (/ (+ (* 151 140) (* 201 160)) 352.))) 0.01))))
+
+(test "the key of what is worked from the series changes as a second lender leaves and joins"
+  (let* ([a (of "whole.fit")]
+         [both (activities/store:activity-samples-key a)])
+    (define new (activities/store:split! a (activities/store:recording-id (recording a "half-1.fit"))))
+    (let ([one (activities/store:activity-samples-key (of "whole.fit"))])
+      (check (not (string=? both one)))
+      (check-equal? 201 (known (series (of "whole.fit") 'heart-rate)))
+      (activities/store:join! (of "whole.fit") (of "half-1.fit"))
+      (check-equal? both (activities/store:activity-samples-key (of "whole.fit")))
+      (check (not (string=? one (activities/store:activity-samples-key (of "whole.fit")))))
+      (check-equal? 352 (known (series (of "whole.fit") 'heart-rate))))))
 
 (test "a device's file goes before another's, one with samples before a summary, then sensors"
   (import! "phone.lst" (made 'running 100000 1000 "Phone" (along 3) '(heart-rate . 100) '(cadence . 80) '(power . 10)))
@@ -125,6 +141,18 @@
     (check-equal? '(3000. 130.) (list (figure a 'distance) (figure a 'average-heart-rate)))
     (check-equal? 81 (known (series a 'heart-rate)))
     (check-equal? 100. (flvector-ref (series a 'time) 0))))
+
+(test "a summary chosen as main takes each time from the first that recorded it, its distance going on"
+  (import! "sum.lst" `((sport . running) (start . ,(activities-test/made:at 120000)) (figures (elapsed-time . 1000))))
+  (import! "early.fit" (made 'running 120000 400 "A" '(heart-rate . 120) (along 3)))
+  (import! "late.fit" (made 'running 120500 500 "B" '(heart-rate . 180) (along 4)))
+  (activities/store:choose-main! (of "sum.lst") (activities/store:recording-id (recording (of "sum.lst") "sum.lst")))
+  (let ([a (of "sum.lst")])
+    (check-equal? 92 (flvector-length (series a 'time)))
+    (check-equal? 92 (known (series a 'heart-rate)))
+    (check-equal? '(0. 1.) (let ([stretch (series a 'stretch)]) (list (flvector-ref stretch 0) (flvector-ref stretch 91))))
+    ;; 400 s at 3 m/s, then 500 s at 4 m/s; nothing is added for the time between.
+    (check-equal? 3200. (flvector-ref (series a 'distance) 91))))
 
 (test "the chosen main recording gives the figures, and another chosen changes them back"
   (let* ([a (of "computer.fit")] [watch (activities/store:recording-id (recording a "watch.fit"))])

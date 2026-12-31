@@ -192,9 +192,14 @@
    create index activity_length on activity (length);
    create table borrowed_series (
      activity integer not null references activity on delete cascade,
-     name text not null, donor integer not null, samples blob not null,
+     name text not null, samples blob not null,
      primary key (activity, name)
    ) strict;
+   create table lender (
+     activity integer not null references activity on delete cascade,
+     name text not null, donor integer not null,
+     primary key (activity, name, donor)
+   ) strict, without rowid;
    create table borrowed_figure (
      activity integer not null references activity on delete cascade,
      lap integer not null, name text not null, value real not null,
@@ -331,7 +336,7 @@
          [(1) (%upgrade-derived! db)]
          [else
           (sqlite-execute-script db
-            "drop table if exists borrowed_series; drop table if exists borrowed_figure;
+            "drop table if exists borrowed_series; drop table if exists lender; drop table if exists borrowed_figure;
              drop table if exists series; drop table if exists figure; drop table if exists activity;")
           (%make-derived! db)
           (sqlite-execute db "update original set rules = 0")])
@@ -467,6 +472,7 @@
             (let ([id (candidate-id c)])
               (sqlite-execute db "update activity set workout = ?, main = ? where id = ?" n (if (eq? c main) 1 0) id)
               (sqlite-execute db "delete from borrowed_series where activity = ?" id)
+              (sqlite-execute db "delete from lender where activity = ?" id)
               (sqlite-execute db "delete from borrowed_figure where activity = ?" id)))
           members)
         (unless (null? (cdr members))
@@ -487,8 +493,8 @@
           (let ([n (vector-ref row 0)])
             (hashtable-set! out n
               (list (sqlite-rows db "select id, main from activity where workout = ? order by id" n)
-                    (sqlite-rows db "select b.name, b.donor from borrowed_series b join activity a on a.id = b.activity
-                                       where a.workout = ? order by b.name" n)))))))
+                    (sqlite-rows db "select l.name, l.donor from lender l join activity a on a.id = l.activity
+                                       where a.workout = ? order by l.name, l.donor" n)))))))
     ids))
 
 (define (%workouts-of db ids)
@@ -549,36 +555,105 @@
   (map (lambda (row) (cons (string->symbol (vector-ref row 0)) (%decode (vector-ref row 1))))
     (sqlite-rows db "select name, samples from series where activity = ? order by name" id)))
 
-;; A main recording with no samples takes its times from the first that has
-;; some, within its own time.
-(define (%borrowed-times main donor series)
-  (let* ([offset (inexact (/ (- (candidate-start donor) (candidate-start main)) 1000))]
-         [time (cdr (assq 'time series))]
-         [kept (filter (lambda (i) (<= 0 (fl+ (flvector-ref time i) offset) (/ (candidate-length main) 1000.0)))
-                 (iota (flvector-length time)))]
-         [pick (lambda (v shift)
-                 (let ([out (make-flvector (length kept))])
-                   (do ([rest kept (cdr rest)] [i 0 (fx+ i 1)]) ((null? rest) out)
-                     (flvector-set! out i (fl+ (flvector-ref v (car rest)) shift)))))])
-    (and (pair? kept)
-         (list (cons 'time (pick time offset)) (cons 'stretch (pick (cdr (assq 'stretch series)) 0.0))))))
+;; DONOR's clock ahead of MAIN's, in seconds.
+(define (%offset main donor)
+  (inexact (/ (- (candidate-start donor) (candidate-start main)) 1000)))
+
+;; The samples of DONOR's SERIES within MAIN's time, each as its time on
+;; MAIN's clock, its stretch and DONOR.
+(define (%donor-times main donor series)
+  (let ([offset (%offset main donor)]
+        [time (cdr (assq 'time series))]
+        [stretch (cdr (assq 'stretch series))]
+        [length (/ (candidate-length main) 1000.0)])
+    (let loop ([i (- (flvector-length time) 1)] [out '()])
+      (if (< i 0)
+          out
+          (let ([t (fl+ (flvector-ref time i) offset)])
+            (loop (- i 1)
+              (if (<= 0 t length) (cons (vector t (flvector-ref stretch i) donor) out) out)))))))
+
+;; The first and last time of each stretch of SAMPLES, which are in order.
+(define (%spans samples)
+  (map (lambda (span) (cons (vector-ref span 1) (vector-ref span 2)))
+    (fold-left
+      (lambda (spans s)
+        (let ([stretch (vector-ref s 1)] [t (vector-ref s 0)])
+          (if (and (pair? spans) (fl= (vector-ref (car spans) 0) stretch))
+              (begin (vector-set! (car spans) 2 t) spans)
+              (cons (vector stretch t t) spans))))
+      '() samples)))
+
+;; A main recording with no samples takes its times from those that have
+;; some, each where no earlier one was recording. A stretch ends where the
+;; recording it comes from changes.
+(define (%borrowed-times main donors)
+  (let loop ([rest donors] [spans '()] [kept '()])
+    (if (pair? rest)
+        (let* ([its (%donor-times main (car (car rest)) (cdr (car rest)))]
+               [free (remp (lambda (s)
+                             (exists (lambda (span) (fl<= (car span) (vector-ref s 0) (cdr span))) spans))
+                       its)])
+          (loop (cdr rest) (append (%spans its) spans) (append kept free)))
+        (and (pair? kept)
+             (let* ([all (list->vector (list-sort (lambda (a b) (fl< (vector-ref a 0) (vector-ref b 0))) kept))]
+                    [n (vector-length all)]
+                    [time (make-flvector n)]
+                    [stretch (make-flvector n 0.0)])
+               (do ([i 0 (fx+ i 1)]) ((fx= i n))
+                 (let ([s (vector-ref all i)])
+                   (flvector-set! time i (vector-ref s 0))
+                   (when (fx> i 0)
+                     (let* ([before (vector-ref all (fx- i 1))]
+                            [same? (and (eq? (vector-ref s 2) (vector-ref before 2)) (fl= (vector-ref s 1) (vector-ref before 1)))])
+                       (flvector-set! stretch i (fl+ (flvector-ref stretch (fx- i 1)) (if same? 0.0 1.0)))))))
+               (list (cons 'time time) (cons 'stretch stretch)))))))
 
 (define (%some-known? v)
   (let loop ([i 0])
     (and (fx< i (flvector-length v))
          (or (not (flnan? (flvector-ref v i))) (loop (fx+ i 1))))))
 
-;; A distance counts from where the main recording's time begins.
-(define (%from-zero v)
-  (let loop ([i 0])
-    (if (fx= i (flvector-length v))
-        v
-        (let ([first (flvector-ref v i)])
-          (if (flnan? first)
-              (loop (fx+ i 1))
-              (let ([out (make-flvector (flvector-length v))])
-                (do ([k 0 (fx+ k 1)]) ((fx= k (flvector-length v)) out)
-                  (flvector-set! out k (fl- (flvector-ref v k) first)))))))))
+;; A distance counts from where the main recording's time begins, and goes on
+;; from where it was when another recording takes over, as each counts from
+;; its own start. FROM tells which one each of VALUES is of.
+(define (%one-distance! values from)
+  (let loop ([i 0] [last 0.0] [shift 0.0] [current #f])
+    (when (fx< i (flvector-length values))
+      (let ([lender (vector-ref from i)])
+        (if lender
+            (let* ([shift (if (eqv? lender current) shift (fl- last (flvector-ref values i)))]
+                   [value (fl+ (flvector-ref values i) shift)])
+              (flvector-set! values i value)
+              (loop (fx+ i 1) value shift lender))
+            (loop (fx+ i 1) last shift current))))))
+
+;; The series NAME at TIMES, on MAIN's clock, each sample from the first of
+;; DONORS that recorded then, followed by the ids of those any came from, or
+;; #f when none did.
+(define (%borrowed main times name donors)
+  (let* ([n (flvector-length times)]
+         [values (make-flvector n +nan.0)]
+         [from (make-vector n #f)])
+    (for-each
+      (lambda (d)
+        (cond
+          [(assq name (cdr d)) =>
+           (lambda (own)
+             (let ([theirs (line-up times (fl- 0.0 (%offset main (car d)))
+                             (cdr (assq 'time (cdr d))) (cdr (assq 'stretch (cdr d))) (cdr own)
+                             (and (memq name '(latitude longitude distance altitude)) #t))])
+               (do ([i 0 (fx+ i 1)]) ((fx= i n))
+                 (when (and (not (vector-ref from i)) (not (flnan? (flvector-ref theirs i))))
+                   (vector-set! from i (candidate-id (car d)))
+                   (flvector-set! values i (flvector-ref theirs i))))))]))
+      donors)
+    (and (%some-known? values)
+         (begin
+           (when (eq? name 'distance) (%one-distance! values from))
+           (cons values
+             (filter (lambda (id) (and (memv id (vector->list from)) #t))
+               (map (lambda (d) (candidate-id (car d))) donors)))))))
 
 (define (%borrow! db main donors)
   (let* ([own (%series db (candidate-id main))]
@@ -586,7 +661,7 @@
          [axis (cond
                  [(assq 'time own) (filter (lambda (s) (memq (car s) '(time stretch))) own)]
                  [(null? theirs) #f]
-                 [else (%borrowed-times main (car (car theirs)) (cdr (car theirs)))])]
+                 [else (%borrowed-times main theirs)])]
          [wanted (fold-left
                    (lambda (names d)
                      (fold-left (lambda (names s)
@@ -600,28 +675,26 @@
              [borrowed
               (filter values
                 (map (lambda (name)
-                       (let* ([d (find (lambda (d) (assq name (cdr d))) theirs)]
-                              [series (cdr d)]
-                              [values (line-up times (inexact (/ (- (candidate-start main) (candidate-start (car d))) 1000))
-                                        (cdr (assq 'time series)) (cdr (assq 'stretch series)) (cdr (assq name series))
-                                        (and (memq name '(latitude longitude distance altitude)) #t))])
-                         (and (%some-known? values)
-                              (list name (candidate-id (car d)) (if (eq? name 'distance) (%from-zero values) values)))))
+                       (let ([found (%borrowed main times name theirs)])
+                         (and found (cons name found))))
                   (reverse wanted)))])
         (unless (null? borrowed)
-          (for-each
-            (lambda (b)
-              (sqlite-execute db "insert into borrowed_series values (?, ?, ?, ?)"
-                (candidate-id main) (symbol->string (car b)) (cadr b) (%encode (caddr b))))
-            (append
-              (if (assq 'time own)
-                  '()
-                  (map (lambda (s) (list (car s) (candidate-id (car (car theirs))) (cdr s))) axis))
-              borrowed))
+          (let ([keep! (lambda (name samples lenders)
+                         (sqlite-execute db "insert into borrowed_series values (?, ?, ?)"
+                           (candidate-id main) (symbol->string name) (%encode samples))
+                         (for-each (lambda (donor)
+                                     (sqlite-execute db "insert into lender values (?, ?, ?)"
+                                       (candidate-id main) (symbol->string name) donor))
+                           lenders))])
+            (unless (assq 'time own)
+              (let ([lenders (map (lambda (d) (candidate-id (car d))) theirs)])
+                (for-each (lambda (s) (keep! (car s) (cdr s) lenders)) axis)))
+            (for-each (lambda (b) (keep! (car b) (cadr b) (cddr b))) borrowed))
           (%borrowed-figures! db main
             (append axis (remp (lambda (s) (memq (car s) '(time stretch))) own)
-              (map (lambda (b) (cons (car b) (caddr b))) borrowed))
+              (map (lambda (b) (cons (car b) (cadr b))) borrowed))
             (map car borrowed)))))))
+
 
 ;; The figures that rest on the series NAMES, worked out by the rules from the
 ;; SERIES as filled, for the whole and for each of the main recording's laps.
@@ -695,13 +768,13 @@
     0))
 
 (define (%donors db ids)
-  (let ([query "select b.activity, b.name, o.hash, e.place, o.rules, o.reader from borrowed_series b
-                  join entry e on e.id = b.donor join original o on o.hash = e.original "])
+  (let ([query "select l.activity, l.name, o.hash, e.place, o.rules, o.reader from lender l
+                  join entry e on e.id = l.donor join original o on o.hash = e.original "])
     (%grouped
       (if (< (length ids) %one-by-one)
           (apply append
-            (map (lambda (id) (sqlite-rows db (string-append query "where b.activity = ? order by b.name") id)) ids))
-          (sqlite-rows db (string-append query "order by b.name")))
+            (map (lambda (id) (sqlite-rows db (string-append query "where l.activity = ? order by l.name, l.donor") id)) ids))
+          (sqlite-rows db (string-append query "order by l.name, l.donor")))
       0)))
 
 ;; What the user wrote on deleted recordings of an activity is still of it.
@@ -904,7 +977,7 @@
                    (candidate-series c)
                    (eqv? (candidate-id c) main)
                    (map string->symbol
-                     (%column db "select name from borrowed_series where activity = ? and donor = ?
+                     (%column db "select name from lender where activity = ? and donor = ?
                                     and name not in ('time', 'stretch') order by name" main (candidate-id c)))
                    (%given db (candidate-id c)))))
           order)))))
