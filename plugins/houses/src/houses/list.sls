@@ -595,6 +595,7 @@
         (buffers:set-silent! b #t)
         (modes:set-major-mode map-mode b)
         (set! %map (map:make b))
+        (map:set-follows! %map #t)
         (set! %mapped-any? #f)
         (buffers:splice! b 1 1 (document:from-datum (map:atom %map)))
         (buffers:set-read-only! b #t)
