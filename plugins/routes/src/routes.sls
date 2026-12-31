@@ -679,7 +679,7 @@
 (define (%ground-pressed m place modifiers)
   (when (%pressed m)
     (routes/page:stop-find!)
-    (routes/model:add-point! place)
+    (routes/model:add-point! place #f (memq 'shift modifiers))
     (%leave-map!)))
 
 (define (%line-pressed m from to place modifiers)

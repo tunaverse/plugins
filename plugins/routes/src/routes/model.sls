@@ -392,10 +392,11 @@
   (%check-text who name)
   (point (position (car at) (cdr at)) name #f))
 
-(define (add-point! at . name)
-  "Adds a point at the (longitude . latitude) AT, named NAME, at the end of the route."
+(define (add-point! at . rest)
+  "Adds a point at the (longitude . latitude) AT at the end of the route. A name, or #f, may follow, and then whether the way to it is a straight line."
   (%ensure!)
-  (%change! (append-point %state (%point-of 'routes/model:add-point! at (and (pair? name) (car name))) #f)))
+  (%change! (append-point %state (%point-of 'routes/model:add-point! at (and (pair? rest) (car rest)))
+              (and (pair? rest) (pair? (cdr rest)) (cadr rest) #t))))
 
 (define (%distance-to-stretch at i)
   (let-values ([(from to) (stretch-ends %state i)])

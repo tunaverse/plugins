@@ -63,11 +63,18 @@
     (let ([now (let-values ([(x y) (pin "1")]) (list x y))])
       (unless (equal? last now) (loop now)))))
 
-(define (mouse type x y buttons)
+(define (mouse type x y buttons . modifiers)
   (cdp "Input.dispatchMouseEvent"
     (list (cons "type" type) (cons "x" (inexact x)) (cons "y" (inexact y))
           (cons "button" (if (and (= buttons 0) (string=? type "mouseMoved")) "none" "left"))
-          (cons "buttons" buttons) (cons "clickCount" 1))))
+          (cons "buttons" buttons) (cons "clickCount" 1)
+          (cons "modifiers" (if (pair? modifiers) (car modifiers) 0)))))
+
+;; 8 is Shift in the DevTools protocol's modifier bits.
+(define (shift-click-at! x y)
+  (mouse "mouseMoved" x y 0 8)
+  (mouse "mousePressed" x y 1 8)
+  (mouse "mouseReleased" x y 0 8))
 
 (define (drag! x y dx dy)
   (mouse "mouseMoved" x y 0)
@@ -107,6 +114,18 @@
   (check-equal? '(done done) (states))
   (check (> (car (caddr (positions))) (car a)))
   (check-equal? 1 (length (asked))))
+
+(test "a press with Shift adds a point joined by a straight line"
+  (drawn!)
+  (let-values ([(x y) (pin "1")])
+    (shift-click-at! (- x 200) y))
+  (test-runner:wait-until (lambda () (= 4 (length (positions)))))
+  (routes/model:wait)
+  (check-equal? 'straight (field 'kind (car (reverse (routes/model:stretches)))))
+  (check-equal? '() (asked))
+  (applied!)
+  (test-browser:press! page "C-/")
+  (test-runner:wait-until (lambda () (= 3 (length (positions))))))
 
 (test "a drag moves a point, and one undo takes it back"
   (drawn!)
