@@ -102,6 +102,14 @@
     (check-equal? #t (and (named "Fresh") #t))
     (check-equal? '(41 41 0 0 0) (counts))))
 
+(test "a new workout arrives by the timer, with nothing asked and no page open"
+  (options:set! activities-garmin/sync:interval 1)
+  (let ([id (add! '("title" . "On its own") (cons "start" (- (time-second (current-time 'time-utc)) 40000)))])
+    (test-runner:wait-until (lambda () (named "On its own")) (lambda () (format "~s" (counts))))
+    (options:set! activities-garmin/sync:interval 900)
+    (settle!)
+    (check-equal? '(42 42 0 0 0) (counts))))
+
 (test "a title changed on Garmin changes here, without fetching anything, unless the user named the workout"
   (let* ([id 1002] [a (named "Hill walk 1002")])
     (change! id '("title" . "A better title") '("description" . "Windy."))
