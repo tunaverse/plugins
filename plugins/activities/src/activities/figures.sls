@@ -230,8 +230,7 @@
 
   (define (flhypot x y) (flsqrt (fl+ (fl* x x) (fl* y y))))
 
-  ;; The mean of V over the samples within SPAN seconds either side of each
-  ;; sample; times never go back.
+  ;; Times never go back, so both ends of the window only move forward.
   (define (windowed-means time v span)
     (let* ([m (flvector-length v)] [out (make-flvector m)] [sums (make-flvector (fx+ m 1) 0.0)])
       (do ([k 0 (fx+ k 1)]) ((fx= k m))
@@ -287,8 +286,8 @@
                          [to (let on ([k to]) (if (and (fx< (fx+ k 1) m) (near? (fx+ k 1))) (on (fx+ k 1)) k))])
                     (loop (cdr cores) (fx+ to 1) (cons (vector from to cx cy) out)))))))))
 
-  ;; The distance at each known position of one stretch, from TOTAL. Where the
-  ;; receiver stands still only the way to that place and on from it counts.
+  ;; Where the receiver stands still only the way to that place and on from it
+  ;; counts.
   (define (distances-along! out time lat lon known total)
     (let* ([m (vector-length known)]
            [at (lambda (k) (vector-ref known k))]
@@ -425,8 +424,7 @@
       (if (null? differences) 0.0 (fl/ (median differences) (fl* 0.6745 (flsqrt 6.0))))))
 
   ;; Noisy altitude is averaged longer, and climbs by more than what is left of
-  ;; its noise, or flat ground would climb hundreds of metres. Returns the
-  ;; seconds either side to average over and the least change that counts.
+  ;; its noise, or flat ground would climb hundreds of metres.
   (define (smoothing time altitude ranges n)
     (let ([noise (altitude-noise altitude ranges)])
       (if (fl<= noise quiet-noise)
