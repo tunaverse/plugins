@@ -1199,7 +1199,11 @@ rocket("tuna-map", {
       const at = [centre.lng, Math.max(-90, Math.min(90, centre.lat))];
       const zoom = map.getZoom();
       const text = JSON.stringify([at, zoom]);
-      if (!hand && text === reported) return;
+      // A move that ends where the last one did is nobody's, whatever it says:
+      // MapLibre jumps, as a hand would, to a style's own camera when it loads
+      // a style while the camera was never set, which moves nothing and would
+      // keep a map emptied of bounds from fitting what comes.
+      if (text === reported) return;
       reported = text;
       report({ type: "map-camera", map: number, center: at, zoom, by: me, hand });
     };
