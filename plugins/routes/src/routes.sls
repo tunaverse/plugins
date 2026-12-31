@@ -619,14 +619,16 @@
             [(string=? name "sort") (routes/list:sort-by! (string->symbol rest))]))))))
 
 (commands:define-command (open-row [event (keys:command-event)])
-  "Shows the route clicked in the list of routes."
+  "Shows the route clicked in the list of routes, or what is done with it."
   (let* ([posn (keys:event-start event)] [view (views:posn-view posn)] [at (views:posn-point posn)])
     (when (and view at)
       (layout:select! view)
       (views:set-point! view at)
       (views:with-view view
-        (let ([id (routes/list:entry-at view)])
-          (when id (%open-entry! id)))))))
+        (if (equal? (views:posn-part posn) "more")
+            (commands:run show-list-menu)
+            (let ([id (routes/list:entry-at view)])
+              (when id (%open-entry! id))))))))
 
 ;;; Menus
 
@@ -739,12 +741,14 @@
   (transient:command "R" "Name it" rename)
   (transient:command "x" "Export GPX" export-gpx)
   (transient:command "i" "Import GPX" import-gpx)
-  (transient:command "e" "Change the saved route" change))
+  (transient:command "e" "Change the saved route" change)
+  (transient:shown-if (lambda () (routes/page:viewing)) (transient:command "c" "Copy" copy)))
 (transient:add! menu "Shape"
   (transient:command "/" "Find a place" find)
   (transient:command "G" "Add this device's place" add-here)
   (transient:command "P" "Add a saved place" add-saved-place)
   (transient:command "S" "Save the selected point as a place" save-place)
+  (transient:command "X" "Forget a saved place" delete-saved-place)
   (transient:command "r" "Reverse" reverse)
   (transient:command "l" "Close the loop" close-loop)
   (transient:command "b" "Out and back" out-and-back)
@@ -806,7 +810,7 @@
 (%bind! routes/page:keymap
   (list (cons "RET" activate) (cons "C-x C-s" save) (cons "C-x C-w" save-as) (cons "R" rename) (cons "x" export-gpx)
         (cons "i" import-gpx) (cons "e" change) (cons "/" find) (cons "G" add-here) (cons "P" add-saved-place)
-        (cons "S" save-place) (cons "r" reverse) (cons "l" close-loop) (cons "b" out-and-back) (cons "k" clear)
+        (cons "S" save-place) (cons "X" delete-saved-place) (cons "r" reverse) (cons "l" close-loop) (cons "b" out-and-back) (cons "k" clear)
         (cons "C-/" undo) (cons "C-_" undo) (cons "C-?" redo) (cons "<down>" next-point) (cons "<up>" previous-point)
         (cons "n" name-point) (cons "s" toggle-straight) (cons "M-<up>" move-point-earlier)
         (cons "M-<down>" move-point-later) (cons "d" delete-point) (cons "o" choices) (cons "?" show-menu)))

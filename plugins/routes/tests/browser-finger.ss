@@ -113,10 +113,15 @@
     (tap-button! "Reverse")
     (test-runner:wait-until (lambda () (equal? (reverse before) (positions))))))
 
-(test "on a phone the list keeps each route's name readable and leaves out what does not fit"
+(test "on a phone the list keeps each route's name readable, and a finger reaches what is done with a route"
+  (routes/model:save!)
+  (routes/model:clear!)
   (test-browser:press! page "M-x")
   (test-browser:type! page "routes:show")
   (test-browser:press! page "RET")
   (applied!)
   (wait "document.querySelector('.routes-row .routes-title')?.getBoundingClientRect().width > 80")
-  (check-equal? "none" (js "getComputedStyle(document.querySelector('.routes-row .routes-sport')).display")))
+  (check-equal? "none" (js "getComputedStyle(document.querySelector('.routes-row .routes-sport')).display"))
+  (tap-button! "⋯")
+  (tap-button! "Copy")
+  (test-runner:wait-until (lambda () (= 2 (length (routes/model:saved))))))

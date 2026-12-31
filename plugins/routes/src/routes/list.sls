@@ -146,7 +146,13 @@
             (:span.routes-figure (figure 'climb routes/screen:height-number))
             (:span.routes-figure.routes-time (figure 'time routes/screen:clock))
             (:span.routes-figure.routes-date.routes-muted
-              (%changed-text e))))))
+              (%changed-text e))
+            ;; A tap on the row opens it, so a finger needs another way to
+            ;; what else is done with a route.
+            (:button.routes-more ([type "button"] [tabindex "-1"] [title "What is done with this route  ?"]
+                                  [aria-label "What is done with this route"] [contenteditable %not-text]
+                                  [data-tuna-at (views:keymap-mark row-keymap "more")])
+              "⋯")))))
 
 (define (%draw-note node view) (haml (:li.routes-note.routes-muted (views:draw-children view node))))
 
