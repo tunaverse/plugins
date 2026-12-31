@@ -810,13 +810,16 @@
          [first? (lambda (m) (eqv? (vector-ref m 0) n))]
          [texts (append (map (lambda (m) (vector (vector-ref m 0) (vector-ref m 1) (vector-ref m 2))) members)
                   (map (lambda (d) (vector (vector-ref d 1) (vector-ref d 2) (vector-ref d 3))) deleted))]
+         ;; The title an activity has stays when another recording joins it.
+         [titles (list-sort (lambda (a b) (and (not (eqv? (car b) n)) (or (eqv? (car a) n) (< (car a) (car b)))))
+                   (cons (cons id (or (vector-ref row 15) (vector-ref row 4)))
+                     (map (lambda (o) (cons (vector-ref o 1) (or (vector-ref o 7) (vector-ref o 6)))) others)))]
          [texts (let-values ([(own rest) (partition first? (list-sort (lambda (a b) (< (vector-ref a 0) (vector-ref b 0))) texts))])
                   (append own rest))])
     (let-values ([(own rest) (partition first? members)])
       (%make-activity n (string->symbol (vector-ref row 1)) (%seconds (vector-ref row 2)) (vector-ref row 3)
         (or (%first-given (map (lambda (t) (vector-ref t 1)) texts))
-            (%first-given (cons (vector-ref row 15) (map (lambda (o) (vector-ref o 7)) others)))
-            (%first-given (cons (vector-ref row 4) (map (lambda (o) (vector-ref o 6)) others))))
+            (%first-given (map cdr titles)))
         (%joined-notes (map (lambda (t) (vector-ref t 2)) texts))
         (vector-ref row 5) (vector-ref row 6) (vector-ref row 7) (vector-ref row 8) (vector-ref row 9)
         figures

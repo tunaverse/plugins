@@ -257,6 +257,16 @@
     (activities/store:rename! (a) #f)
     (check-equal? "Another title" (activities/store:activity-name (a)))))
 
+(test "an activity keeps its title when a recording with another joins it"
+  (import! "titled.lst" (cons '(name . "Snow") (made 'running 170000 1000 "Old app" (along 3))))
+  (let* ([o (import! "joining.fit" (made 'running 170000 1000 "Watch" (along 3) '(heart-rate . 140)))]
+         [rid (car (activities/store:outcome-recordings o))])
+    (activities/store:set-given! rid "Service" "Town Running" #f '())
+    (check-equal? '("joining.fit" "titled.lst") (files (of "titled.lst")))
+    (check-equal? "Snow" (activities/store:activity-name (of "titled.lst")))
+    (activities/store:split! (of "titled.lst") rid)
+    (check-equal? '("Snow" "Town Running") (map (lambda (name) (activities/store:activity-name (of name))) '("titled.lst" "joining.fit")))))
+
 (define (write-expected!)
   (call-with-output-file (path "expected")
     (lambda (p) (write (list (grouping) (activities/store:source-order)
