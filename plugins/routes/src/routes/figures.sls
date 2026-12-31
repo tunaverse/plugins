@@ -1,7 +1,7 @@
 (library (routes figures)
   (export default-speeds route-profile route-figures
           slope-bands surface-groups way-groups)
-  (import (chezscheme) (routes geometry) (only (activities figures) climbed climb-step))
+  (import (chezscheme) (routes geometry) (only (activities figures) derive-recordings derived-figures))
 
   (define default-speeds
     '((hiking . 5.0) (running . 10.0) (cycling . 18.0) (road . 25.0) (gravel . 20.0) (mtb . 14.0) (hand . 5.0)))
@@ -224,42 +224,48 @@
                          (> (- (char->integer (string-ref g 1)) 48) (cdr (assq 'trail preferences)))))))
               '())))))
 
+  ;; Climb and descent are those activities would give a ride of the route
+  ;; at these times, so that a plan and its ride compare: it averages noisy
+  ;; heights before counting them.
+  (define (%ridden profile times)
+    (let ([n (vector-length (%column profile 'distance))])
+      (if (< n 2)
+          '()
+          (derived-figures
+            (car (derive-recordings
+                   (list (list (cons 'sport 'other) (cons 'start 0) (cons 'timed #t)
+                               (cons 'series
+                                 (list (cons 'time times)
+                                       (cons 'latitude (%column profile 'latitude))
+                                       (cons 'longitude (%column profile 'longitude))
+                                       (cons 'stretch (%column profile 'run))
+                                       (cons 'altitude (%column profile 'height))))))))))))
+
   (define (route-figures sport preferences speed results)
     "Returns the figures of the worked out stretches of RESULTS, at SPEED km/h on the flat: an association list in metres and seconds, climb and descent by the rule of activities."
     (let* ([profile (route-profile sport results)]
            [segments (%segments profile)]
-           [height (%column profile 'height)]
            [slope (%column profile 'slope)]
-           [run (%column profile 'run)]
-           [known (filter values (vector->list height))]
-           [flat (/ speed 3.6)])
-      (let-values ([(up down)
-                    (let loop ([i (- (vector-length height) 1)] [current '()] [up 0.0] [down 0.0])
-                      (define (ended)
-                        (if (null? current)
-                            (values up down)
-                            (let-values ([(u d) (climbed current climb-step)]) (values (+ up u) (+ down d)))))
-                      (cond
-                        [(< i 0) (ended)]
-                        [(let ([h (vector-ref height i)])
-                           (and h (or (null? current) (= (vector-ref run i) (vector-ref run (+ i 1))))))
-                         (loop (- i 1) (cons (vector-ref height i) current) up down)]
-                        [else
-                         (let-values ([(up down) (ended)])
-                           (loop (if (vector-ref height i) i (- i 1)) '() up down))]))])
-        (list
-          (cons 'distance (fold-left (lambda (sum i) (+ sum (%length profile i))) 0.0 segments))
-          (cons 'climb (and (pair? known) up))
-          (cons 'descent (and (pair? known) down))
-          (cons 'highest (and (pair? known) (apply max known)))
-          (cons 'lowest (and (pair? known) (apply min known)))
-          (cons 'time (fold-left (lambda (sum i)
-                                   (+ sum (/ (%length profile i) (%speed sport flat (or (vector-ref slope i) 0.0)))))
-                        0.0 segments))
-          (cons 'slope (%lengths profile segments slope-bands (lambda (i) (%band (vector-ref slope i)))))
-          (cons 'surface (%lengths profile segments surface-groups (lambda (i) (vector-ref (%column profile 'surface) i))))
-          (cons 'way (%lengths profile segments way-groups (lambda (i) (vector-ref (%column profile 'way) i))))
-          (cons 'grade (%lengths profile segments
-                         (append (map car (if (eq? sport 'mtb) mtb-grades foot-grades)) '("Not graded"))
-                         (lambda (i) (vector-ref (%column profile 'grade) i))))
-          (cons 'warnings (%warnings profile segments sport preferences)))))))
+           [flat (/ speed 3.6)]
+           [times (let ([times (make-vector (vector-length slope) 0.0)])
+                    (do ([i 1 (+ i 1)]) ((>= i (vector-length times)) times)
+                      (vector-set! times i
+                        (+ (vector-ref times (- i 1))
+                           (/ (- (vector-ref (%column profile 'distance) i) (vector-ref (%column profile 'distance) (- i 1)))
+                              (%speed sport flat (or (vector-ref slope i) 0.0)))))))]
+           [ridden (%ridden profile times)]
+           [ridden (lambda (name) (cond [(assq name ridden) => cdr] [else #f]))])
+      (list
+        (cons 'distance (fold-left (lambda (sum i) (+ sum (%length profile i))) 0.0 segments))
+        (cons 'climb (ridden 'climb))
+        (cons 'descent (ridden 'descent))
+        (cons 'highest (ridden 'highest))
+        (cons 'lowest (ridden 'lowest))
+        (cons 'time (if (null? segments) 0.0 (vector-ref times (- (vector-length times) 1))))
+        (cons 'slope (%lengths profile segments slope-bands (lambda (i) (%band (vector-ref slope i)))))
+        (cons 'surface (%lengths profile segments surface-groups (lambda (i) (vector-ref (%column profile 'surface) i))))
+        (cons 'way (%lengths profile segments way-groups (lambda (i) (vector-ref (%column profile 'way) i))))
+        (cons 'grade (%lengths profile segments
+                       (append (map car (if (eq? sport 'mtb) mtb-grades foot-grades)) '("Not graded"))
+                       (lambda (i) (vector-ref (%column profile 'grade) i))))
+        (cons 'warnings (%warnings profile segments sport preferences))))))

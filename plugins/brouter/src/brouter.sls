@@ -308,6 +308,7 @@
   (%extract!)
   (let try ([tries 3])
     (let* ([port (%free-port)] [url (format "http://127.0.0.1:~a/" port)])
+      (set! %port #f)
       (set! %process (%start-on! port))
       (let wait ([left 200])
         (cond
@@ -320,7 +321,7 @@
 (define (%server-url)
   (or (server-address)
       (begin
-        (unless (%running?)
+        (unless (and (%running?) %port)
           (unless (and %starting (not (eq? (task-state %starting) 'done)))
             (set! %starting
               (spawn-task (lambda (restore)

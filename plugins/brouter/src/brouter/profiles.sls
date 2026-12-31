@@ -107,9 +107,10 @@
     (let ([words (%words line)])
       (and (pair? words) (string=? (car words) "assign") (pair? (cdr words)) (cadr words))))
 
+  ;; mtb indents its context lines.
   (define (%starts? prefix line)
-    (let ([n (string-length prefix)])
-      (and (>= (string-length line) n) (string=? prefix (substring line 0 n)))))
+    (let ([words (%words line)])
+      (and (pair? words) (string=? prefix (car words)))))
 
   (define (%split lines prefix)
     (let loop ([rest lines] [before '()])

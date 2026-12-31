@@ -25,8 +25,11 @@ assign tuna_main_penalty
 assign tuna_surface_penalty
     if route=ferry then 0
     else if and tuna_paved not tuna_likely_paved then 10
-    else if and tuna_unpaved tuna_likely_paved then 2
     else 0
+
+# A share of what a paved way costs already, so that the profile still
+# chooses among paved ways as it did.
+assign tuna_paved_cost if and tuna_unpaved tuna_likely_paved then 2.5 else 1
 
 assign tuna_cycle_route
     or route_bicycle_icn=yes or route_bicycle_ncn=yes or route_bicycle_rcn=yes route_bicycle_lcn=yes
@@ -35,15 +38,15 @@ assign tuna_signed_penalty
     if or tuna_cycle_route route=ferry then 0 else tuna_signed_cost
 
 assign tuna_refused_penalty
-    add if and tuna_avoid_steps highway=steps then 300 else 0
-    if and tuna_avoid_ferries route=ferry then 100 else 0
+    add if and tuna_avoid_steps highway=steps then 500 else 0
+    if and tuna_avoid_ferries route=ferry then 3000 else 0
 
 assign tuna_penalty add tuna_main_penalty add tuna_surface_penalty add tuna_signed_penalty tuna_refused_penalty
 
 assign costfactor
     if greater costfactor 9999 then costfactor
-    else if tuna_shortest then add 1 tuna_penalty
-    else add costfactor tuna_penalty
+    else if tuna_shortest then add tuna_paved_cost tuna_penalty
+    else add multiply tuna_paved_cost costfactor tuna_penalty
 
 assign turncost if tuna_shortest then 0 else turncost
 assign initialcost
