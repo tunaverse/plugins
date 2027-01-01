@@ -179,9 +179,8 @@
 
   .routes-foot {
     grid-area: foot;
-    position: relative;
     min-inline-size: 0;
-    padding: 0.875rem 3.75rem 0.375rem 1.25rem;
+    padding: 0.875rem 4.25rem 0.375rem 1.25rem;
     border-block-start: var(--tuna-border-width) solid var(--tuna-border);
   }
 
@@ -384,10 +383,12 @@
   .routes-figures dd small { margin-inline-start: 0.1875rem; font-size: var(--tuna-font-size-ui); font-weight: var(--tuna-font-weight-regular, 400); letter-spacing: 0; color: var(--tuna-text-muted); }
   .routes-figures dt { font-size: 0.75rem; line-height: 1rem; color: var(--tuna-text-muted); white-space: nowrap; }
   .routes-plan .routes-foot .routes-figures dt button { min-block-size: 0; min-inline-size: 0; padding: 0; color: inherit; text-decoration: underline dotted; text-underline-offset: 0.1875rem; }
-  .routes-busy { position: absolute; inset: 0.75rem 1rem auto auto; }
+  .routes-busy { min-block-size: 1.25rem; margin-block-start: 0.25rem; }
 
-  .routes-plot { position: relative; block-size: 7.5rem; margin-block-start: 1rem; border-block-end: var(--tuna-border-width) solid var(--tuna-border-strong); }
-  .routes-plot.routes-empty { display: grid; place-items: center; block-size: 5rem; border: 0; }
+  .routes-plot { position: relative; block-size: 7.5rem; margin-block-start: 0.5rem; border-block-end: var(--tuna-border-width) solid var(--tuna-border-strong); }
+  /* As high as the profile and its axis, so that the map keeps its size when
+     the profile comes. */
+  .routes-plot.routes-empty { display: grid; place-items: center; block-size: calc(7.5rem + var(--tuna-border-width) + 1.125rem); border: 0; }
   .routes-plot svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
   .routes-plot path { vector-effect: non-scaling-stroke; }
   .routes-plot path[data-hue] { fill: var(--routes-hue); opacity: 0.78; }
@@ -398,7 +399,9 @@
   .routes-level {
     position: absolute;
     inset-block-start: var(--routes-at);
-    inset-inline-start: calc(100% + 6px);
+    /* Past the end flag, which stands half over the profile's end. */
+    inset-inline-start: calc(100% + 0.875rem);
+    white-space: nowrap;
     transform: translateY(-50%);
     font-size: var(--tuna-font-size-ui-tiny);
     line-height: 1;
@@ -414,7 +417,8 @@
   .routes-plot .routes-mark[data-current] { --routes-ink: var(--routes-picked); }
   .routes-gap { position: absolute; inset-block: 0; inset-inline-start: var(--routes-at); inline-size: var(--routes-width); }
   .routes-gap[data-state="waiting"] { background: repeating-linear-gradient(90deg, var(--tuna-accent) 0 8px, transparent 8px 14px) 0 70% / 100% 2px no-repeat; }
-  .routes-gap[data-state="failed"] { background-color: color-mix(in oklab, var(--routes-failed) 10%, transparent); border-block-end: 2px solid var(--routes-failed); }
+  /* It takes none of the route's length, so it is a cut of its own width. */
+  .routes-gap[data-state="failed"] { inline-size: 0.375rem; translate: -50% 0; background-color: var(--tuna-surface); border-inline: 1px dashed var(--routes-failed); }
   .routes-cursor,
   .routes-tip { display: var(--routes-pointing, none); position: absolute; }
   .routes-cursor { inset-block: 0; inset-inline-start: calc(var(--routes-cursor, 0) * 100%); border-inline-start: 1px solid var(--tuna-text); }
@@ -439,8 +443,9 @@
   .routes-tip b::before { content: var(--routes-where, ""); margin-inline-end: 0.6rem; }
   .routes-tip span::before { content: var(--routes-rest, ""); white-space: pre-wrap; }
   .routes-axis { position: relative; block-size: 1.125rem; font-size: var(--tuna-font-size-ui-tiny); color: var(--tuna-text-muted); }
-  .routes-axis span { position: absolute; inset-block-start: 3px; inset-inline-start: var(--routes-at); transform: translateX(-50%); line-height: 1; }
-  .routes-axis .routes-unit { inset-inline-start: calc(100% + 6px); transform: none; }
+  .routes-axis span { position: absolute; inset-block-start: 3px; inset-inline-start: var(--routes-at); transform: translateX(-50%); line-height: 1; white-space: nowrap; }
+  .routes-axis small { font-size: inherit; }
+  .routes-axis .routes-narrow-unit { display: none; }
 
   .routes-group {
     display: flex;
@@ -501,18 +506,19 @@
     .routes-head .routes-acts[data-viewing] { grid-area: 3 / 1 / 4 / 3; flex-wrap: wrap; margin-block-start: 0.5rem; }
     .routes-plan h1 { font-size: 1.125rem; line-height: 1.375rem; }
     .routes-side > .routes-form { order: 1; margin: 0.25rem 0.75rem; padding: 0.625rem 0.75rem 0.75rem; border: var(--tuna-border-width) solid var(--tuna-border-strong); }
-    .routes-foot { order: 2; padding-inline-end: 3.75rem; }
+    .routes-foot { order: 2; padding-inline-end: 4.25rem; }
     .routes-ask { order: 2; align-self: stretch; inline-size: auto; margin: 0.75rem; box-shadow: none; flex: none; }
     .routes-side > .routes-points { order: 3; }
     .routes-side > .routes-how { order: 4; }
     .routes-side > .routes-lengths { padding-block-end: 1.5rem; }
-    .routes-figures { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 0; margin-inline-end: -2.875rem; }
+    .routes-figures { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 0; margin-inline-end: -3.375rem; }
     .routes-figures > div:nth-child(n + 5) { display: none; }
     .routes-figures dd { font-size: 1.125rem; }
     .routes-figures dd small { font-size: 0.75rem; }
     .routes-plot { block-size: 5rem; }
-    .routes-busy { position: static; }
+    .routes-plot.routes-empty { block-size: calc(5rem + var(--tuna-border-width) + 1.125rem); }
     .routes-axis .routes-odd { display: none; }
+    .routes-axis .routes-narrow-unit { display: inline; }
     .routes-plan .map-controls :is(.routes-wide, button.routes-wide) { display: none; }
     .routes-plan .map-controls :is(.routes-narrow, button.routes-narrow) { display: inline-flex; }
     .routes-plan .map-controls > * { padding: 0; }

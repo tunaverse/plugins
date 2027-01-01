@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (options) (hooks) (timers) (brouter) (routes model) (routes store) (routes-test server))
+(import (tuna) (test) (test-runner) (options) (hooks) (timers) (brouter) (routes model) (routes screen) (routes store) (routes-test server))
 
 (define server (start-stand-in))
 (options:set! brouter:server-address (stand-in-url server))
@@ -110,6 +110,18 @@
   (routes/model:snap-point! 2)
   (routes/model:wait)
   (check-equal? '(done done) (states)))
+
+(test "a stretch with no way takes none of the profile, whose axis then ends at the route's distance"
+  (define lake '(6.55 . 46.45))
+  (let* ([summary (routes/model:plan! (list a b lake) 'hiking)]
+         [points (field 'points summary)]
+         [line (routes/screen:make-route-line 'slope (routes/model:profile) points (routes/model:stretches))]
+         [picture (routes/screen:profile-picture line points)])
+    (check-equal? 1 (field 'failed summary))
+    (check (close? (field 'distance summary) (routes/screen:line-total line)))
+    (check-equal? '("failed") (map car (routes/screen:picture-gaps picture)))
+    (check-equal? '(0 1) (map car (routes/screen:picture-stops picture))))
+  (check (not (string=? "New route" (field 'title (routes/model:plan! (list a lake) 'hiking))))))
 
 (test "a straight stretch has the heights of the ground, a climb and a time"
   (routes/model:plan! (list '(8.02 . 46.67) '(8.0 . 46.675)) 'hand)

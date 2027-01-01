@@ -661,10 +661,14 @@
       [(or first last (exists point-name points))
        => (lambda (name) (format "~a by ~a" (cdr (assq (state-sport state) %sport-labels)) name))]
       [else
-       (let ([metres (fold-left (lambda (sum r) (+ sum (%length-of r))) 0.0 results)])
-         (if (zero? metres)
-             "New route"
-             (format "~a of ~a" (cdr (assq (state-sport state) %sport-labels)) (activities/text:distance metres))))])))
+       (let ([metres (fold-left (lambda (sum r) (+ sum (%length-of r))) 0.0 results)]
+             [sport (cdr (assq (state-sport state) %sport-labels))])
+         (cond
+           [(not (zero? metres)) (format "~a of ~a" sport (activities/text:distance metres))]
+           ;; Points no way joins are a route still, not a new one.
+           [(and (for-all values results) (exists (lambda (r) (not (%done? r))) results))
+            (format "~a with no way yet" sport)]
+           [else "New route"]))])))
 
 ;; Saving is no gesture: the draft, and every state undo can return to,
 ;; learn the id it was saved under. WAS is the state as saved; a route that

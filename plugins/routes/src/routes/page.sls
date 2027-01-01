@@ -391,7 +391,10 @@
           (:dt name (when (pair? more) (car more))))))
 
 (define (%draw-figures)
-  (let* ([s %summary] [none? (not %picture)] [waiting (%get s 'waiting)] [failed (%get s 'failed)]
+  (let* ([s %summary] [waiting (%get s 'waiting)] [failed (%get s 'failed)]
+         ;; A route none of whose stretches has a way is 0 long, which says
+         ;; more than dashes.
+         [none? (and (not %picture) (or (> waiting 0) (= failed 0)))]
          [more (if (and (> waiting 0) (not none?)) " …" "")]
          ;; An ellipsis reads as loading, which only a route being worked out is.
          [missing (if (> waiting 0) "…" (haml (:span.routes-muted "–")))]
@@ -408,6 +411,8 @@
               (unless none?
                 (list (%figure "Highest" (height 'highest) (activities/text:height-unit))
                       (%figure "Lowest" (height 'lowest) (activities/text:height-unit))))))
+      ;; The row is there with nothing to say, so that a message neither
+      ;; covers the figures nor moves the map when it comes.
       (cond
         [(and (> waiting 0) (not none?))
          (haml (:p.routes-busy.routes-muted ([role "status"]) (format "Working out ~a stretch~a" waiting (if (= waiting 1) "" "es"))))]
@@ -415,12 +420,15 @@
          (haml (:p.routes-busy.routes-bad ([role "status"])
                  (format "~a stretch~a no way and ~a not counted" failed (if (= failed 1) " has" "es have")
                    (if (= failed 1) "is" "are"))))]
-        [else '()]))))
+        [else (haml (:p.routes-busy ([role "status"])))]))))
 
 (define (%draw-profile)
   (let ([p %picture])
     (if (not p)
-        (haml (:div.routes-plot.routes-empty.routes-muted "The profile comes with the first way."))
+        (haml (:div.routes-plot.routes-empty.routes-muted
+                (if (and (> (%get %summary 'failed) 0) (= (%get %summary 'waiting) 0) (not (ask-download?)))
+                    "No way between these points yet."
+                    "The profile comes with the first way.")))
         (list
           (haml (:div.routes-plot
                   (:svg ([viewBox "0 0 1000 100"] [preserveAspectRatio "none"] [aria-hidden "true"])
@@ -444,17 +452,26 @@
                            (%draw-mark look (eqv? i %selected)
                              (format "--routes-at:~a;--routes-y:~a" (%percent x) (%percent y)))))
                     (routes/screen:picture-stops p))
-                  (map (lambda (l)
-                         (haml (:span.routes-level ([style (format "--routes-at:~a" (%percent (cdr l)))]) (car l))))
-                    (routes/screen:picture-levels p))
+                  (map (lambda (l top?)
+                         (haml (:span.routes-level ([style (format "--routes-at:~a" (%percent (cdr l)))])
+                                 (car l) (when top? (string-append " " (activities/text:height-unit))))))
+                    (routes/screen:picture-levels p) (%last-only (routes/screen:picture-levels p)))
                   (:span.routes-cursor)
                   (:span.routes-tip (:b) (:span))))
           (haml (:div.routes-axis
-                  (map (lambda (tick)
+                  (map (lambda (tick i)
                          (let-values ([(text at odd?) (apply values tick)])
-                           (haml (:span ([class (and odd? "routes-odd")] [style (format "--routes-at:~a" (%percent at))]) text))))
-                    (routes/screen:picture-ticks p))
-                  (:span.routes-unit (activities/text:length-unit))))))))
+                           (haml (:span ([class (and odd? "routes-odd")] [style (format "--routes-at:~a" (%percent at))])
+                                   text
+                                   ;; A narrow view drops the odd figures, so
+                                   ;; there the second says the unit.
+                                   (when (< i 2)
+                                     (:small ([class (if (= i 0) "routes-wide-unit" "routes-narrow-unit")])
+                                       " " (activities/text:length-unit)))))))
+                    (routes/screen:picture-ticks p) (iota (length (routes/screen:picture-ticks p))))))))))
+
+(define (%last-only items)
+  (map (lambda (i) (= i (- (length items) 1))) (iota (length items))))
 
 (define (%draw-ask)
   (if (not (or (ask-download?) (ask-nearby?)))
