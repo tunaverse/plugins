@@ -1,6 +1,6 @@
 #!tuna
 (plugin (calendar store))
-(import (calendar event) (calendar merge) (calendar reconcile) (calendar words) (calendar on-thread) (calendar secrets)
+(import (calendar event) (calendar merge) (calendar reconcile) (calendar words) (on-thread) (calendar secrets)
         (sqlite) (options) (hooks) (plugins) (plugins locks) (ask)
         (only (datetime) time-zone local-time-zone time-zone-not-found-error? plain-date? plain-date-add span
               make-plain-date make-plain-date-time plain-date-time->zoned-date-time plain-date-year plain-date-month
@@ -200,7 +200,7 @@
   (and (sqlite-error? c) (memv (sqlite-error-code c) (list %disk-full %no-room-to-open)) #t))
 
 (define (%on-database thunk)
-  (calendar/on-thread:call
+  (on-thread:call
     (lambda ()
       (guard (c [(sqlite-busy-error? c) (errorf 'calendar "The calendar is in use by another Tuna; try again")]
                 [(%full? c) (errorf 'calendar "The calendar cannot be written: the disk is full")])
@@ -1537,7 +1537,7 @@
 
 (define (take-server! calendar entries removed token listed)
   "Takes what the server showed of the calendar numbered CALENDAR: ENTRIES, lists of a member's name, ETag and iCalendar data, and REMOVED, the names of members gone. What differs is merged with what is here. TOKEN, when not #f, is where the next run goes on from, and LISTED, when not #f, the seconds of this full listing. Returns whether the calendar is still there, how many events changed, the names of the entries that are no calendar, and the notes of what became of changes made here, each a pair of merged, conflict, gone-there, changed-there, kept-differently or not-kept and the event's title; changed is not called."
-  (let ([prepared (calendar/on-thread:call (lambda () (map %prepare entries)))])
+  (let ([prepared (on-thread:call (lambda () (map %prepare entries)))])
     (%in-turn
       (lambda ()
         (%catch-up!)

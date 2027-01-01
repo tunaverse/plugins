@@ -1,6 +1,6 @@
 #!tuna
 (plugin (mail send))
-(import (mail store) (mail accounts) (mail sign-in) (mail on-thread) (mail disk) (processes) (timers) (options) (hooks) (tables) (ask) (plugins)
+(import (mail store) (mail accounts) (mail sign-in) (on-thread) (mail disk) (processes) (timers) (options) (hooks) (tables) (ask) (plugins)
         (only (plugins locks) try-lock-file! unlock-file!)
         (only (mail html) clean-text)
         (only (mail address) sendable-address?))
@@ -136,7 +136,7 @@
 
 (define (%save-as! item state error filed?)
   (let ([bytes (%item->bytes item state error filed?)])
-    (mail/on-thread:call (lambda () (mail/disk:write-file! (%path item ".ss") bytes)))
+    (on-thread:call (lambda () (mail/disk:write-file! (%path item ".ss") bytes)))
     (%item-stored-set! item (list state error filed? (%item-draft-name item)))))
 
 (define (%save! item) (%save-as! item (%item-state item) (%item-error item) (%item-filed? item)))
@@ -150,7 +150,7 @@
 (define (%try-save! item) (%try-save-as! item (%item-state item) (%item-error item) (%item-filed? item)))
 
 (define (%delete-files! item)
-  (mail/on-thread:call
+  (on-thread:call
     (lambda ()
       (when (file-exists? (%path item ".eml")) (delete-file (%path item ".eml") #t))
       (for-each (lambda (extension) (delete-file (%path item extension) #f)) '(".ss" ".lock"))
@@ -161,7 +161,7 @@
 (define (make-draft-folder! name)
   (unless (%draft-name? name) (assertion-violation 'mail/send:make-draft-folder! "not a folder's name" name))
   (let ([folder (string-append drafts-folder "/" name)])
-    (mail/on-thread:call
+    (on-thread:call
       (lambda ()
         (mail/disk:make-folder! drafts-folder)
         (mkdir folder #o700)
@@ -172,7 +172,7 @@
 ;; item, deleted after it, no longer tells that it was sent.
 (define (delete-draft! draft)
   (%draft-name 'mail/send:delete-draft! draft)
-  (mail/on-thread:call
+  (on-thread:call
     (lambda ()
       (when (file-exists? draft #f)
         (mail/disk:delete-tree! draft)
@@ -203,7 +203,7 @@
 (define (renew-message-name! draft)
   (let* ([now (current-time)] [part (lambda (n) (string-downcase (number->string n 36)))]
          [name (string-append (%draft-name 'mail/send:renew-message-name! draft) "." (part (time-second now)) (part (time-nanosecond now)))])
-    (mail/on-thread:call (lambda () (mail/disk:write-file! (%message-name-file draft) (string->utf8 name))))))
+    (on-thread:call (lambda () (mail/disk:write-file! (%message-name-file draft) (string->utf8 name))))))
 
 (define (%failure-of thunk) (guard (c [(error? c) (clean-text (%condition-text c))]) (thunk) #f))
 
@@ -217,6 +217,12 @@
         (string-append "its draft, changed since, is still tied to it: " reason)
         (begin (%item-draft-name-set! item #f) #f))))
 
+;; A raise in a task is reported where it ends, and again by whoever
+;; handles it, so a task's raise is carried back to the caller as a value.
+(define (%caught thunk)
+  (guard (c [#t (cons 'raised c)])
+    (call-with-values thunk (lambda results (cons 'returned results)))))
+
 ;; A cancel that landed in the caller between a message's write and its
 ;; registration, or between a retry's write and its new state, would
 ;; leave the disk and the outbox apart; the work runs in a task of the
@@ -229,7 +235,7 @@
                  (lambda ()
                    (spawn-task
                      (lambda (restore)
-                       (set! result (mail/on-thread:caught thunk))
+                       (set! result (%caught thunk))
                        (when (and abandoned? (eq? (car result) 'raised))
                          (report (cdr result)))))))])
     (guard (c [(cancelled? c)
@@ -378,11 +384,11 @@
          (lambda ()
            (let ([item (%make-item (%new-id) name sender recipients replying-to draft-name saved
                          (time-second (current-time)) (state queued) #f #f #f)])
-             (mail/on-thread:call (lambda () (mail/disk:make-folder! %folder)))
+             (on-thread:call (lambda () (mail/disk:make-folder! %folder)))
              (let ([lock (%try-lock (%item-id item))])
                (unless lock (error who "a new message's lock is held"))
                (guard (c [#t (guard (c [(error? c) (report c)]) (%delete-files! item)) (unlock-file! lock) (raise c)])
-                 (mail/on-thread:call (lambda () (mail/disk:write-file! (%path item ".eml") bytes)))
+                 (on-thread:call (lambda () (mail/disk:write-file! (%path item ".eml") bytes)))
                  (%save! item))
                (set! %items (append %items (list item)))
                (%release! item lock))
@@ -400,7 +406,7 @@
   (let ([name (%draft-name 'mail/send:draft-item draft)])
     (%in-own-task
       (lambda ()
-        (let* ([ids (mail/on-thread:call (lambda () (%ids-of-draft name)))] [items (%filter-map %item-now ids)])
+        (let* ([ids (on-thread:call (lambda () (%ids-of-draft name)))] [items (%filter-map %item-now ids)])
           (exists (lambda (wanted) (find (lambda (item) (eq? (%item-state item) wanted)) items)) %forbidding-states))))))
 
 ;; A state that cannot be read may be this draft's, and to answer that
@@ -752,7 +758,7 @@
 (define (%copy-failure item account)
   (and (%files-copy? account)
        (guard (c [(and (error? c) (message-condition? c)) (clean-text (%condition-text c))])
-         (mail/store:insert! account (mail/store:role sent) (mail/on-thread:call (lambda () (%read-bytes (%path item ".eml"))))
+         (mail/store:insert! account (mail/store:role sent) (on-thread:call (lambda () (%read-bytes (%path item ".eml"))))
            '("+sent" "-unread"))
          #f)))
 
@@ -868,7 +874,7 @@
       (let ([lock (%try-lock id)])
         (when lock
           (guard (c [#t (unlock-file! lock) (raise c)])
-            (mail/on-thread:call
+            (on-thread:call
               (lambda ()
                 (let* ([own (filter (lambda (name) (equal? (%name-id name) id)) (%folder-names))]
                        [complete? (and (member (string-append id ".eml") own) (member (string-append id ".ss") own) #t)])

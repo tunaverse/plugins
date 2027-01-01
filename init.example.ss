@@ -267,6 +267,9 @@
 (use-plugin activities-tcx)
 (use-plugin activities-garmin)
 (use-plugin training)
+;; Health data from your phone: M-x health:pair-phone, then M-x health:show.
+(use-plugin health)
+(use-plugin health-life-dashboard)
 ;; Homes for sale in Spokane, with what you decide about them: M-x houses.
 (use-plugin houses)
 

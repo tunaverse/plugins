@@ -3,7 +3,7 @@
 (import (buffers) (document) (views) (modes) (text) (layout) (files) (undo) (editing) (completion) (commands) (faces) (web)
         (hooks) (options) (tables) (ask) (only (plugins locks) try-lock-file! unlock-file!) (only (files paths) true-path)
         (only (mime) make-message-id)
-        (mail store) (mail send) (mail accounts) (mail on-thread) (mail parts) (mail cleanup) (mail draft) (mail address) (mail html))
+        (mail store) (mail send) (mail accounts) (on-thread) (mail parts) (mail cleanup) (mail draft) (mail address) (mail html))
 
 (define %self (current-owner))
 
@@ -334,11 +334,11 @@
     [(not (file-regular? path)) "it is no file"]
     [else (guard (c [(i/o-error? c) "it cannot be read"]) (call-with-port (open-file-input-port path) file-length))]))
 
-(define (%build . arguments) (mail/on-thread:call (lambda () (apply draft->message arguments))))
+(define (%build . arguments) (on-thread:call (lambda () (apply draft->message arguments))))
 
 (define (%attached folder draft)
   (let* ([given (draft-attachments draft)] [paths (map (lambda (path) (files:expanded-path path folder)) given)]
-         [sizes (mail/on-thread:call (lambda () (map %measured paths)))])
+         [sizes (on-thread:call (lambda () (map %measured paths)))])
     (for-each (lambda (path size) (when (string? size) (%refuse (format "Cannot attach ~a: ~a" (clean-text path) size)))) given sizes)
     (let ([size (apply + sizes)])
       (%check-size size)

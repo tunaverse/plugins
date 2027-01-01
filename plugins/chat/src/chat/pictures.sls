@@ -1,7 +1,7 @@
 #!tuna
 (plugin (chat pictures))
 (import (commands) (files) (hooks) (rich-text) (rich-text picture) (ui) (web) (saved) (base64) (plugins) (only (plugins files) make-folders!)
-        (chat source) (chat looking) (chat moves) (chat drawing) (chat text))
+        (on-thread) (chat source) (chat looking) (chat moves) (chat drawing) (chat text))
 
 (hooks:define-hook changed "Called with a conversation when a picture it draws is read, or is let go.")
 
@@ -82,14 +82,6 @@
           (%no-picture (format "is too large: ~a, and ~a million points are the most" (dimensions-text width height) (quotient most-picture-points 1000000))))
         (%make-read bytes type width height (and encode? (bytevector->base64 bytes)))))))
 
-(define (%on-thread thunk)
-  (let-values ([(how detail)
-                (join-task (fork-task (lambda (restore) (guard (c [(not (cancelled? c)) (cons 'raised c)]) (cons 'returned (thunk))))))])
-    (cond
-      [(not (eq? how 'returned)) (error 'chat/pictures (format "the work was ~a" how))]
-      [(eq? (caar detail) 'raised) (raise (cdar detail))]
-      [else (cdar detail)])))
-
 ;;; Pictures kept
 
 (define %types '(("image/png" . "png") ("image/jpeg" . "jpg") ("image/gif" . "gif") ("image/webp" . "webp")))
@@ -115,7 +107,7 @@
 
 (define (keep! given what)
   (or (%given-kept given)
-      (let ([r (%on-thread (lambda () (%read given #t)))])
+      (let ([r (on-thread:call (lambda () (%read given #t)))])
         (when (string? r) (chat/source:refuse (string-append what " " r)))
         (%keep-read! r))))
 
@@ -270,7 +262,7 @@
       (spawn-task
         (lambda (restore)
           (let* ([unsent (filter (lambda (d) (let ([kept (%given-kept (%drawn-given d))]) (and kept (not (hashtable-contains? %base64s kept))))) waiting)]
-                 [read (%on-thread (lambda () (map (lambda (d) (%read (%drawn-given d) (and (memq d unsent) #t))) waiting)))])
+                 [read (on-thread:call (lambda () (map (lambda (d) (%read (%drawn-given d) (and (memq d unsent) #t))) waiting)))])
             (for-each (lambda (d r)
                         (when (memq d (%drawn-of c))
                           (%show! d r)

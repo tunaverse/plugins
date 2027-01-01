@@ -83,6 +83,12 @@
            (let ([row (car (ui-test:elements (view) "ui-button-row"))])
              (append (test-user:elements row "ui-button") (test-user:elements row "ui-label")))))))
 
+(test "a click on a choice presses it alone"
+  (let ([choices (lambda () (test-user:elements-with (car (ui-test:elements (view) "ui-choices")) "aria-pressed"))])
+    (check-equal? '("true" "false") (map (lambda (e) (test-user:element-attribute e "aria-pressed")) (choices)))
+    (test-user:click-element! (cadr (choices)))
+    (check-equal? '("false" "true") (map (lambda (e) (test-user:element-attribute e "aria-pressed")) (choices)))))
+
 (test "an action counts its runs in the label beside it, and a field is drawn empty, with its placeholder and a note, and with text"
   (let ([action (lambda () (car (ui-test:elements (view) "ui-action")))])
     (test-user:click-element! (action))

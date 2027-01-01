@@ -1,6 +1,6 @@
 #!tuna
 (plugin (calendar accounts))
-(import (calendar store) (calendar caldav) (calendar secrets) (calendar on-thread) (plugins) (only (base64) bytevector->base64))
+(import (calendar store) (calendar caldav) (calendar secrets) (on-thread) (plugins) (only (base64) bytevector->base64))
 
 (define (%passwords-folder) (string-append (plugins:data-folder) "/calendar/passwords"))
 
@@ -70,7 +70,7 @@
 
 (define (open-session account)
   "Returns the session of ACCOUNT, or #f when its password is not there."
-  (let ([password (calendar/on-thread:call (lambda () (%read-password (calendar/store:account-id account))))])
+  (let ([password (on-thread:call (lambda () (%read-password (calendar/store:account-id account))))])
     (and password
          (session (calendar/store:account-hosts account) (calendar/store:account-user account) password))))
 
@@ -82,13 +82,13 @@
 (define (set-password! account password)
   "Keeps PASSWORD as that of ACCOUNT."
   (unless (usable-password? password) (errorf 'calendar "That is no password"))
-  (calendar/on-thread:call (lambda () (%write-password! (calendar/store:account-id account) password))))
+  (on-thread:call (lambda () (%write-password! (calendar/store:account-id account) password))))
 
 (define (remove! account)
   "Removes ACCOUNT with its events and password from this computer. Nothing is asked of the server."
   (let ([id (calendar/store:account-id account)])
     (calendar/store:remove-account! id)
-    (calendar/on-thread:call (lambda () (delete-file (password-file id))))))
+    (on-thread:call (lambda () (delete-file (password-file id))))))
 
 ;; A test names servers of its own.
 (define %domain-url calendar/caldav:server-url)

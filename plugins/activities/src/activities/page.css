@@ -132,9 +132,8 @@
   .activities-place { display: var(--activities-pointing, none); position: absolute; z-index: 2; inset-block-start: var(--tuna-space-1); inset-inline-start: calc(100% * var(--activities-cursor, 0)); transform: translateX(calc(-100% * var(--activities-cursor, 0))); padding: 0.0625rem var(--tuna-space-2); border-radius: var(--tuna-control-radius); font-weight: inherit; line-height: var(--activities-rem); white-space: pre; color: var(--tuna-surface); background-color: var(--tuna-text); }
   .activities-place::before { content: var(--activities-place-text, ""); }
   .activities-lost { position: absolute; inset-block-start: -1px; inset-inline-start: var(--activities-from, 0%); inline-size: max(2px, var(--activities-wide, 0%)); block-size: 3px; background-color: var(--tuna-warning); }
-  .activities-choice { display: inline-flex; margin-block-start: var(--tuna-space-2); }
-  .activities-page .activities-choice button { padding-inline: var(--tuna-space-2); line-height: var(--activities-rem); }
-  .activities-page .activities-choice [aria-pressed="true"] { color: var(--tuna-text); background-color: var(--tuna-control); }
+  .activities-page .ui-choices { margin-block-start: var(--tuna-space-2); }
+  .activities-page .ui-choices button { line-height: var(--activities-rem); }
   .activities-few { display: none; }
 
   /* The lap chosen or pointed at is said by its number, and an element whose own number it is has 1 of it. */

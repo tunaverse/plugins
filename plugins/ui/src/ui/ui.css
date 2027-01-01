@@ -100,6 +100,22 @@
     color: var(--ui-button-text, var(--tuna-text));
   }
 
+  .ui-choices { display: inline-flex; }
+  .ui-choices button {
+    margin: 0;
+    padding-block: 0;
+    padding-inline: var(--tuna-space-2);
+    border: 0;
+    border-radius: var(--tuna-control-radius);
+    background-color: transparent;
+    color: inherit;
+    font: inherit;
+  }
+  .ui-choices [aria-pressed="true"] {
+    color: var(--ui-choices-on-text, var(--tuna-text));
+    background-color: var(--ui-choices-on-background, var(--tuna-control));
+  }
+
   .ui-key {
     margin: 0;
     padding: 0 var(--tuna-space-3);
