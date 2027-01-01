@@ -383,6 +383,27 @@
   .routes-figures dd small { margin-inline-start: 0.1875rem; font-size: var(--tuna-font-size-ui); font-weight: var(--tuna-font-weight-regular, 400); letter-spacing: 0; color: var(--tuna-text-muted); }
   .routes-figures dt { font-size: 0.75rem; line-height: 1rem; color: var(--tuna-text-muted); white-space: nowrap; }
   .routes-plan .routes-foot .routes-figures dt button { min-block-size: 0; min-inline-size: 0; padding: 0; color: inherit; text-decoration: underline dotted; text-underline-offset: 0.1875rem; }
+  /* A card asked for by key has no pointer to stand at. */
+  .routes-point[aria-current="true"] { anchor-name: --routes-current-point; }
+  .routes-head h1 { anchor-name: --routes-title; }
+  .float-child:has(.routes-card[data-by="key"]) {
+    position: fixed;
+    inset: auto;
+    translate: none;
+    /* The width form.sls gives a card opened by pointer. */
+    inline-size: 44ch;
+    max-inline-size: 100%;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+  .float-child:has(.routes-card[data-by="key"][data-for="point"]) {
+    position-anchor: --routes-current-point;
+    position-area: right span-bottom;
+  }
+  .float-child:has(.routes-card[data-by="key"][data-for="route"]) {
+    position-anchor: --routes-title;
+    position-area: bottom span-right;
+  }
+
   .routes-busy { min-block-size: 1.25rem; margin-block-start: 0.25rem; }
 
   .routes-plot { position: relative; block-size: 7.5rem; margin-block-start: 0.5rem; border-block-end: var(--tuna-border-width) solid var(--tuna-border-strong); }

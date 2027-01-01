@@ -166,6 +166,8 @@
     (type-key! "e")
     (asks! (not-saved "Walk" 2))
     (type-key! "s")
+    (asks! "Save as (default Walk): ")
+    (type-key! "RET")
     (test-runner:wait-until (lambda () (eqv? (field 'id kept) (field 'id (routes/model:summary)))))
     (check (exists (lambda (r) (string=? "Walk" (field 'name r))) (routes/model:saved)))))
 

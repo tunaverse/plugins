@@ -294,11 +294,15 @@
   (%planning 'routes:add-saved-place)
   (%add! "" (cdr place) (car place) #f))
 
-(commands:define-command (save-place [name (ask:line "Save the place as: ")])
-  "Keeps the selected point under a name, to be found by it."
-  (let ([i (%selected 'routes:save-place)])
-    (routes/model:save-place! name (%get (list-ref (%points) i) 'position))
-    (ask:message (format "Saved the place ~a" name))))
+(commands:define-command (save-place)
+  "Asks the name to keep the selected point under, to be found by it."
+  (let* ([i (%selected 'routes:save-place)] [p (list-ref (%points) i)] [position (%get p 'position)])
+    (%ask-name! 'point "Save as a place" (%get p 'name)
+      (lambda (name)
+        (if name
+            (begin (routes/model:save-place! name position)
+                   (ask:message (format "Saved the place ~a" name)))
+            (ask:message "A place needs a name; none was saved"))))))
 
 (commands:define-command (delete-saved-place [place (%read-place "Forget saved place: ")])
   "Forgets a saved place."
@@ -320,8 +324,22 @@
   "Selects the point before."
   (%move-selection! -1))
 
+;; What was clicked, so that a card opens there; a key gives none.
+(define (%clicked-at)
+  (let ([e (keys:command-event)])
+    (and (keys:event? e) (keys:event-start e))))
+
+(define (%ask-name! for title name keep)
+  (routes/form:show! (views:current) (%clicked-at) for title (or name "") #f
+    (lambda (name note) (keep name))))
+
 (define (%name! i)
-  (routes/form:show! i))
+  (let ([p (list-ref (%points) i)])
+    (routes/form:show! (views:current) (%clicked-at) 'point (format "Point ~a" (+ i 1))
+      (or (%get p 'name) "") (or (%get p 'note) "")
+      (lambda (name note)
+        (when (< i (length (routes/model:points)))
+          (routes/model:describe-point! i name note))))))
 
 (commands:define-command (name-point)
   "Names the selected point and writes its note."
@@ -438,32 +456,41 @@
                 (format "~a, ~a, is not saved.  " (%get summary 'title) (%points-text (length (%get summary 'points))))
                 (list (ask:option "s" "save it" 'save) (ask:option "g" "go on without saving" 'go)
                       (ask:option "c" "cancel" 'cancel)))
-          [(save) (routes/model:save!) #t]
+          [(save) (if (%get summary 'id) (routes/model:save!) (routes/model:save-as! (%read-name "Save as"))) #t]
           [(go) #t]
           [else #f]))))
 
 ;;; Saved routes, from the page
 
 (commands:define-command (save)
-  "Saves the route over the one it was opened or saved as, or as a new one."
+  "Saves the route over the one it was opened or saved as; asks the name of one not saved yet."
   (%planning 'routes:save)
-  (routes/model:save!)
-  (ask:message "Saved"))
+  (let ([summary (routes/model:summary)])
+    (if (or (%get summary 'id) (null? (%get summary 'points)))
+        (begin (routes/model:save!) (ask:message "Saved"))
+        (%ask-route-name! "Save the route" routes/model:save-as! "Saved ~a"))))
 
 (define (%read-name question)
   (let ([title (%get (routes/model:summary) 'title)])
     (ask:line (format "~a (default ~a): " question title) title)))
 
-(commands:define-command (save-as [name (%read-name "Save as")])
-  "Saves the route as a new one."
-  (%planning 'routes:save-as)
-  (routes/model:save-as! name)
-  (ask:message (format "Saved ~a" name)))
+(define (%ask-route-name! title keep done)
+  (let ([current (%get (routes/model:summary) 'title)])
+    (%ask-name! 'route title current
+      (lambda (name)
+        (let ([name (or name current)])
+          (keep name)
+          (ask:message (format done name)))))))
 
-(commands:define-command (rename [name (%read-name "Name the route")])
-  "Names the route."
+(commands:define-command (save-as)
+  "Asks a name and saves the route as a new one."
+  (%planning 'routes:save-as)
+  (%ask-route-name! "Save a copy" routes/model:save-as! "Saved ~a"))
+
+(commands:define-command (rename)
+  "Asks the route's name."
   (%planning 'routes:rename)
-  (routes/model:set-name! name))
+  (%ask-route-name! "Rename the route" routes/model:set-name! "Renamed to ~a"))
 
 (define (%gpx-path title)
   (let* ([name (string-append (list->string (map (lambda (c) (if (char=? c #\/) #\- c)) (string->list title))) ".gpx")]
@@ -707,6 +734,7 @@
   "Does what the button or row clicked on the page of a route is for."
   (let-values ([(view part) (%clicked event)])
     (when (and view part)
+      (routes/form:dismiss!)
       (layout:select! view)
       (views:with-view view
         ;; A click leaves the field, unless it is one on what the field found.
@@ -888,6 +916,7 @@
   (and (eq? m (routes/page:the-map)) (not (routes/page:viewing))))
 
 (define (%leave-map!)
+  (routes/form:dismiss!)
   (let ([b (routes/page:buffer)])
     (when b (for-each (lambda (view) (views:set-point! view 0)) (views:showing b)))))
 
@@ -1100,6 +1129,10 @@
   (transient:shown-if %whole-route? (transient:unkeyed "Reverse" reverse))
   (transient:shown-if %whole-route? (transient:unkeyed "Close the loop" close-loop))
   (transient:shown-if %whole-route? (transient:unkeyed "Out and back" out-and-back))
+  (transient:unkeyed "Open a route…" show)
+  (transient:unkeyed "Rename…" rename)
+  (transient:unkeyed "Save a copy…" save-as)
+  (transient:unkeyed "Import GPX…" import-gpx)
   (transient:dangerous (transient:unkeyed "Clear the route…" clear)))
 
 (hooks:add! map:menu-asked %menu-asked)
