@@ -424,6 +424,56 @@
 
 (stand-in-stop! server)
 
+(define (entries)
+  (vector->list (js "[...document.querySelectorAll('.transient-menu .transient-entry .ui-label')].map((e) => e.textContent)")))
+
+(define (menu-at! expression)
+  (let ([at (js (format "(() => { const b = ~a.getBoundingClientRect(); return [b.x + b.width * 0.75, b.y + b.height * 0.25]; })()" expression))])
+    (click-at! (vector-ref at 0) (vector-ref at 1)))
+  (wait "Boolean(document.querySelector('.transient-menu'))")
+  (applied!))
+
+(define (shut!)
+  (test-browser:press! page "C-g")
+  (menu-closed!))
+
+(test "the ground's menu and a point's offer what the route so far can take"
+  (routes/page:show! #f)
+  (for-each
+    (lambda (plan! points ground second)
+      (plan!)
+      (routes/model:wait)
+      (wait (format "document.querySelectorAll('.routes-points li').length === ~a" points))
+      (applied!)
+      (menu-at! "document.querySelector('tuna-map')")
+      (check-equal? ground (entries))
+      (shut!)
+      (when second
+        (menu-at! "document.querySelectorAll('.routes-points li .routes-name')[1]")
+        (check-equal? second (entries))
+        (shut!)))
+    (list
+      (lambda () (routes/model:clear!))
+      (lambda () (routes/model:add-point! a))
+      (lambda () (routes/model:plan! (list a b) 'hiking))
+      (lambda () (routes/model:close-loop!)))
+    '(0 1 2 3)
+    '(("Start here" "End here")
+      ("Add to route" "New start")
+      ("Add to route" "New end" "New start")
+      ("Add to route" "New start"))
+    '(#f
+      #f
+      ("Name and note" "Save as a place" "Delete")
+      ("Name and note" "Start here" "Straight to the next point" "Save as a place" "Delete")))
+  (test-browser:press! page "C-g")
+  (applied!)
+  (test-browser:press! page "n")
+  (applied!)
+  (test-browser:press! page "S-<f10>")
+  (menu-opens! "Delete")
+  (shut!))
+
 (test "the planner's page comes back after a restart, showing what it did, with the switch as it was"
   (routes/page:toggle-one-click!)
   (let* ([id (field 'id (car (routes/model:saved)))]
