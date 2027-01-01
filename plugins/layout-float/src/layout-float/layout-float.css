@@ -96,6 +96,18 @@
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --layout-float-below, --layout-float-above;
   }
 
+  /* Where the pointer was, which layout-float.js measures the screen for. */
+  layout-float-window-place {
+    position: fixed;
+    inset-block-start: calc(var(--layout-float-y) - var(--layout-float-screen-top, 0px));
+    inset-inline-start: calc(var(--layout-float-x) - var(--layout-float-screen-left, 0px));
+    anchor-name: var(--layout-float-anchor);
+  }
+
+  layout-float-window-place + .float-child.anchored {
+    margin: 0;
+  }
+
   @supports not (position-anchor: --a) {
     .float-child.anchored {
       inset-block-start: 0;

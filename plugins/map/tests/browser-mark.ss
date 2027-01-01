@@ -96,7 +96,7 @@
 
 (define pressed '())
 
-(hooks:add! map:point-pressed (lambda (m key) (set! pressed (cons key pressed))))
+(hooks:add! map:point-pressed (lambda (m key posn) (set! pressed (cons key pressed))))
 
 (define switched 0)
 

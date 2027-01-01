@@ -22,10 +22,27 @@
     font-size: inherit;
   }
 
+  .transient-title > h1 {
+    margin: 0;
+    font-size: inherit;
+  }
+
+  .transient-subtitle {
+    margin: 0;
+    font-weight: var(--tuna-font-weight-regular);
+    color: var(--tuna-text-muted);
+  }
+
   .transient-group {
     display: flex;
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .transient-group[data-dangerous] {
+    flex: 1 0 100%;
+    padding-block-start: var(--tuna-space-2);
+    border-block-start: var(--tuna-border-width, 1px) solid var(--tuna-border);
   }
 
   .transient-heading {
@@ -51,6 +68,10 @@
 
   .transient-entry .ui-label {
     font-family: var(--tuna-font-ui);
+  }
+
+  .transient-entry[data-dangerous] {
+    color: var(--transient-dangerous-text, var(--tuna-error));
   }
 
   .transient-entry[aria-disabled="true"] {
@@ -114,6 +135,14 @@
      browser asks :has() of each element around the change. */
   .float-child.anchored:has(.transient-menu) > .layout-view {
     flex-shrink: 1;
+  }
+
+  /* A menu at the pointer has its corner there. At half the screen at most it
+     fits above the pointer or below it, so it stays in the window where
+     neither side of the pointer is wide enough for it. */
+  layout-float-window-place + .float-child.anchored:has(.transient-menu) {
+    max-block-size: 50cqb;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --transient-below, --transient-above;
   }
 
   @supports not (position-anchor: --a) {

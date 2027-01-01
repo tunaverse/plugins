@@ -888,7 +888,7 @@
           (views:showing b)))))
   (ended))
 
-(define (%pressed m key)
+(define (%pressed m key posn)
   (when (and (eq? m %map) (buffer))
     (for-each (lambda (view) (select! key view)) (views:showing (buffer)))))
 
