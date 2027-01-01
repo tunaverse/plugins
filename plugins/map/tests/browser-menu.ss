@@ -68,6 +68,9 @@
 
 (define on-point (place 10.03 50.0))
 
+;; Nine pixels of longitude, taken while the labels place is read from are drawn.
+(define nine-pixels (/ (* 9 0.06) (- (car on-point) (car (place 9.97 50.0)))))
+
 (define on-line (place 10.0 50.0))
 
 (define on-ground (place 10.0 50.006))
@@ -105,6 +108,25 @@
   (pause)
   (check-equal? '((point 2) (line ()) (ground ()) (ground (alt)) (line (alt))) heard)
   (check-equal? (list on-point on-line on-ground on-ground on-line) posns))
+
+(define (pin-centre key)
+  (let-values ([(x y) (map-test/page:centre page (format ".map-pin[data-map-point=\"~a\"]" key))])
+    (cons (exact (round x)) (exact (round y)))))
+
+(test "of pins that stand close a right press means the nearest, as a left one does"
+  (map:set-points! m (list (map:pin 10.03 50.0 "w" 1)
+                           (map:pin (+ 10.03 nine-pixels) 50.0 "e" 2)))
+  (applied!)
+  (pause)
+  (forget!)
+  (let ([first (pin-centre 1)] [second (pin-centre 2)])
+    ;; Close enough that the second lies over the first's middle.
+    (check (< 2 (- (car second) (car first)) 12))
+    (right-click! first)
+    (heard! 1)
+    (check-equal? '((menu (point 1))) heard))
+  (map:set-points! m '((9.97 50.0 "w" 1) (10.03 50.0 "e" 2)))
+  (applied!))
 
 (define (finger! type at)
   (test-browser:call

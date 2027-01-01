@@ -383,14 +383,14 @@
           (loop (cdr points) (+ i 1)
             (+ at (if (< i (length results)) (%length-of (list-ref results i)) 0.0))
             (cons (list (cons 'position (point-position p)) (cons 'name (point-name p)) (cons 'note (point-note p))
-                        (cons 'end (point-end? p))
+                        (cons 'end (and (point-end? p) (null? (cdr (state-points state)))))
                         (cons 'far (and far (or (vector-ref far 3) +inf.0)))
                         (cons 'nearest (and far (vector-ref far 4)))
                         (cons 'at at))
               out))))))
 
 (define (points . id)
-  "Returns the points of the route, or of the saved route ID, each an association list: its position, name and note, end, whether it was chosen as the destination before a start, how far in metres it is from any way or #f, the nearest position on a way, and the distance along the route to it."
+  "Returns the points of the route, or of the saved route ID, each an association list: its position, name and note, end, whether it is the only point and was chosen as the destination, how far in metres it is from any way or #f, the nearest position on a way, and the distance along the route to it."
   (let-values ([(state results) (%reading 'routes/model:points (and (pair? id) (car id)))])
     (%points-of state results)))
 

@@ -360,10 +360,13 @@
 (commands:define-command (delete-point)
   "Deletes the marked points, or else the selected one; their neighbours are joined."
   (%planning 'routes:delete-point)
-  (let ([marked (routes/page:marked-points)] [count (length (%points))])
+  (let* ([marked (routes/page:marked-points)]
+         ;; A loop's return goes with its start and counts for nothing.
+         [count (let ([points (%points)]) (- (length points) (if (routes/screen:loop? points) 1 0)))])
     (cond
       [(null? marked) (%delete! (%selected 'routes:delete-point))]
-      [(or (< (length marked) count) (ask:y-or-n? (format "Delete all ~a? " (%points-text count))))
+      [(or (exists (lambda (i) (not (memv i marked))) (iota count))
+           (ask:y-or-n? (format "Delete all ~a? " (%points-text count))))
        (routes/model:delete-points! marked)
        (routes/page:select! #f)])))
 
@@ -715,6 +718,18 @@
             (routes/page:stop-find!)))
         (%press-part! part (keys:event-start event))))))
 
+;; A right press, which a button under it must not take for a click.
+(commands:define-command (press-row [event (keys:command-event)])
+  "Opens the menu of the point whose row was pressed with the right button."
+  (let-values ([(view part) (%clicked event)])
+    (when (and view part)
+      (let-values ([(name rest) (%split part)])
+        (when (string=? name "point")
+          (layout:select! view)
+          (views:with-view view
+            (routes/page:stop-find!)
+            (%point-chosen! (string->number rest) (keys:event-start event))))))))
+
 ;;; The list
 
 (define (%on-list who)
@@ -951,8 +966,14 @@
       (let ([n (length (%points))])
         ;; A page may drop a row of a route that has since changed.
         (when (and (fixnum? from) (fixnum? to) (< -1 from n) (< -1 to n) (not (= from to)))
+          ;; A menu, open in another browser, may be about a point this moves.
+          (commands:run transient:quit)
           (routes/model:reorder-point! from to)
           (routes/page:select! to))))))
+
+;; A row lifted is no command, so a menu open over the list would stay.
+(define (%lifted client item)
+  (commands:run transient:quit))
 
 (define (%switched m)
   (when (eq? m (routes/page:the-map)) (routes/page:map-switched!)))
@@ -1104,6 +1125,7 @@
 
 (hooks:add! map:menu-asked %menu-asked)
 (tables:set! web:input-handlers "routes-reorder" %reordered)
+(tables:set! web:input-handlers "routes-lift" %lifted)
 (hooks:add! map:ground-pressed %ground-pressed)
 (hooks:add! map:line-pressed %line-pressed)
 (hooks:add! map:point-pressed %point-pressed)
@@ -1114,7 +1136,7 @@
 
 (%bind-click! routes/page:click-keymap press)
 (keys:bind! routes/page:click-keymap "<down-mouse-3>" keys:ignore)
-(keys:bind! routes/page:click-keymap "<mouse-3>" press)
+(keys:bind! routes/page:click-keymap "<mouse-3>" press-row)
 (%bind-click! routes/list:click-keymap press-list)
 (%bind-click! routes/list:row-keymap open-row)
 
@@ -1176,6 +1198,6 @@
   (list list-open list-rename list-copy list-mark list-delete list-take-back list-export list-filter list-filter-done
         list-filter-cancel list-sort show-list-menu))
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
-  (list press press-list open-row add-to-route add-start add-end))
+  (list press press-row press-list open-row add-to-route add-start add-end))
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
   (list plan show import-gpx list-plan delete-saved-place))

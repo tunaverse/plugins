@@ -69,6 +69,15 @@
     (gesture! (lambda () (routes/model:set-sport! 'road)))
     (gesture! (lambda () (routes/model:set-preferences! '((surface . paved)))))))
 
+(test "a destination chosen first is one only while it is the only point"
+  (routes/model:clear!)
+  (routes/model:add-end! b)
+  (check-equal? '(#t) (map (lambda (p) (field 'end p)) (routes/model:points)))
+  (routes/model:add-point! a)
+  (routes/model:reverse!)
+  (check-equal? (list b a) (positions))
+  (check-equal? '(#f #f) (map (lambda (p) (field 'end p)) (routes/model:points))))
+
 (test "a loop's start moves without working anything out again"
   (routes/model:plan! (list a b c) 'hiking)
   (routes/model:close-loop!)

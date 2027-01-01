@@ -193,3 +193,10 @@
       (close!))
     '(20 340 195 195 340)
     '(200 200 200 650 650)))
+
+(test "at 390 px a press on the darkened page closes the menu and does nothing else"
+  (open-at! 195 200)
+  (let ([had clicks])
+    (click! 100 100 "left" 1)
+    (await 0)
+    (check-equal? had clicks)))

@@ -78,6 +78,36 @@
       (test-runner:wait-until (lambda () (let-values ([(x y) (map-test/page:centre page "[data-map-point=\"2\"]")])
                                            (< (abs (- y back-y)) 1)))))))
 
+(define (drag-point-two! dx dy during)
+  (set! heard '())
+  (let-values ([(x y) (place 10.03 50.0)])
+    (map-test/page:press! page x y)
+    (map-test/page:mouse page "mouseMoved" (+ x (/ dx 2)) (+ y (/ dy 2)) '("button" . "left") '("buttons" . 1))
+    (map-test/page:mouse page "mouseMoved" (+ x dx) (+ y dy) '("button" . "left") '("buttons" . 1))
+    (test-runner:wait-until (lambda () (js "Boolean(document.querySelector('[data-dragged]'))")))
+    (during)
+    (map-test/page:release! page (+ x dx) (+ y dy)))
+  (map-test/page:settled page 0)
+  (applied!))
+
+(test "a point in hand when the points change is given up"
+  (drag-point-two! 40 -60
+    (lambda ()
+      (map:set-points! m '((9.97 50.0 "w" 2) (10.03 50.0 "e" 1)))
+      (test-user:settle)
+      (applied!)))
+  (check-equal? '() heard)
+  (map:set-points! m '((9.97 50.0 "w" 1) (10.03 50.0 "e" 2)))
+  (test-user:settle)
+  (applied!))
+
+(test "a point let go off the map goes back"
+  (let-values ([(x y) (place 10.03 50.0)])
+    (drag-point-two! 0 (- (+ y 40)) values))
+  (check-equal? '() heard)
+  (let-values ([(x y) (place 10.03 50.0)] [(u v) (map-test/page:centre page "[data-map-point=\"2\"]")])
+    (check (< (abs (- y v)) 1))))
+
 (test "a press that does not move is a press, on a point, the line or the ground with its modifiers"
   (set! heard '())
   (let-values ([(x y) (place 10.03 50.0)])

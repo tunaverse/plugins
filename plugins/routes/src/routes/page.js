@@ -70,6 +70,8 @@ customElements.define("tuna-routes", class extends HTMLElement {
       this.#point(place);
     }, { signal });
     this.addEventListener("pointerdown", (event) => this.#hold(event), { capture: true, signal });
+    // A row in hand is named by its place in a list that is no longer that.
+    this.addEventListener("map-points", () => this.#drop(false), { signal });
     // views would take a mouse's press on a row for its own, and the drag with it.
     this.addEventListener("mousedown", (event) => {
       const press = this.#press;
@@ -197,13 +199,7 @@ customElements.define("tuna-routes", class extends HTMLElement {
       frame: 0,
     };
     this.#press.drag = drag;
-    // A menu open over the list closes, as for a press elsewhere.
-    if (!document.querySelector(".transient-menu")) return;
-    const heading = this.querySelector(".routes-points h2");
-    const { x, y, width, height } = heading.getBoundingClientRect();
-    const clientX = x + width / 2;
-    const clientY = y + height / 2;
-    click(heading, { clientX, clientY, screenX: clientX, screenY: clientY });
+    if (document.querySelector(".transient-menu")) send({ type: "routes-lift" });
   }
 
   #move() {
@@ -247,10 +243,10 @@ customElements.define("tuna-routes", class extends HTMLElement {
   #drag(event) {
     const press = this.#press;
     if (!press || event.pointerId !== press.id) return;
+    // A release outside the window sends no pointerup.
+    if (!press.finger && event.buttons === 0) return this.#drop(false);
     if (!press.drag) {
       if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= dragAfter[press.finger ? "finger" : "mouse"]) return;
-      // A release outside the window sends no pointerup.
-      if (!press.finger && event.buttons === 0) return this.#drop(false);
       this.#lift();
     }
     press.drag.y = event.clientY;

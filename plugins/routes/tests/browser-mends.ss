@@ -1,0 +1,194 @@
+#!tuna
+(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (options) (brouter)
+        (buffers) (views) (layout) (minibuffer) (command-picker) (echo-area) (map) (routes) (routes model) (routes page)
+        (routes-test server))
+
+(define server (start-stand-in))
+(options:set! brouter:server-address (stand-in-url server))
+(options:set! routes/terrain:address (string-append (stand-in-url server) "/terrain/{z}/{x}/{y}.png"))
+(options:set! routes/search:address (string-append (stand-in-url server) "/"))
+
+(define (field key alist) (cdr (assq key alist)))
+(define (positions) (map (lambda (p) (field 'position p)) (routes/model:points)))
+
+(define a '(-105.28 . 40.015))
+(define b '(-105.29 . 40.03))
+(define c '(-105.27 . 40.035))
+
+;; The background map is stood in for, so no test uses the network.
+(define stand-in-ground
+  "{ const real = window.fetch;
+     window.fetch = (address, options) => {
+       if (!String(address?.url ?? address).startsWith('https://tiles.openfreemap.org/')) return real(address, options);
+       const style = { version: 8, sources: {}, layers: [], glyphs: 'https://tiles.openfreemap.org/{fontstack}/{range}.pbf' };
+       return Promise.resolve(new Response(JSON.stringify(style)));
+     }; }")
+
+(define page (test-browser:open (page-options [width 1440] [height 900]) stand-in-ground))
+
+(define (cdp method parameters)
+  (test-browser:call (lambda () (cdp-call (page-session page) method parameters))))
+
+(cdp "Network.setBlockedURLs" (list (cons "urls" (vector "*openfreemap*" "*arcgisonline*"))))
+
+(define (result alist name)
+  (cond [(assoc name alist) => cdr] [else #f]))
+
+(define (js expression)
+  (let ([answer (cdp "Runtime.evaluate" (list (cons "expression" expression) (cons "returnByValue" #t) (cons "awaitPromise" #t)))])
+    (when (result answer "exceptionDetails")
+      (error 'js "the page raised" expression (result answer "exceptionDetails")))
+    (result (result answer "result") "value")))
+
+(define (wait expression)
+  (test-runner:wait-until (lambda () (eq? #t (js expression)))))
+
+(define (applied!)
+  (test-user:settle)
+  (test-browser:wait-for-applied page))
+
+(define (center expression)
+  (let ([at (js (format "(() => { const b = (~a).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()" expression))])
+    (values (vector-ref at 0) (vector-ref at 1))))
+
+(define (pin n) (center (format "document.querySelector('.map-pin[aria-label=\"Point ~a\"]')" n)))
+
+(define (row n) (center (format "document.querySelectorAll('.routes-points li .routes-name')[~a]" (- n 1))))
+
+(define (mouse type x y button buttons)
+  (cdp "Input.dispatchMouseEvent"
+    (list (cons "type" type) (cons "x" (inexact x)) (cons "y" (inexact y)) (cons "button" button)
+          (cons "buttons" buttons) (cons "clickCount" 1))))
+
+(define (move! x y held) (mouse "mouseMoved" x y (if held "left" "none") (if held 1 0)))
+(define (down! x y) (move! x y #f) (mouse "mousePressed" x y "left" 1))
+(define (up! x y) (mouse "mouseReleased" x y "left" 0))
+(define (click-at! x y) (down! x y) (up! x y))
+
+(define (right-click-at! x y)
+  (move! x y #f)
+  (mouse "mousePressed" x y "right" 2)
+  (mouse "mouseReleased" x y "right" 0))
+
+(define (drawn!)
+  (applied!)
+  (wait "Boolean(document.querySelector('tuna-map .maplibregl-canvas')) && document.querySelectorAll('.map-pin').length >= 2")
+  ;; A pin is drawn before the camera has reached it.
+  (wait "(async () => {
+           const at = () => JSON.stringify([...document.querySelectorAll('.map-pin')].map((e) => e.getBoundingClientRect()));
+           for (let last = at(); ; ) {
+             await new Promise((done) => setTimeout(done, 300));
+             if (at() === last) return true;
+             last = at();
+           }
+         })()"))
+
+(define (menu-opens! text)
+  (wait (format "Boolean(document.querySelector('.transient-menu')?.textContent.includes('~a'))" text))
+  (applied!))
+
+(define (menu-closed!)
+  (wait "!document.querySelector('.transient-menu')")
+  (applied!))
+
+(define (plan! . points)
+  (routes/model:plan! points 'hiking)
+  (routes/model:wait)
+  (wait (format "document.querySelectorAll('.routes-points li').length === ~a" (length points)))
+  (drawn!))
+
+(routes/model:plan! (list a b) 'hiking)
+(routes/model:wait)
+
+(test-browser:press! page "M-x")
+(test-browser:type! page "routes:plan")
+(test-browser:press! page "RET")
+
+(test "a right press on a button runs nothing, and on a row opens its menu"
+  (plan! a b c)
+  (let ([before (positions)])
+    (for-each
+      (lambda (label)
+        (let-values ([(x y) (center (format "[...document.querySelectorAll('tuna-routes button')].find((e) => e.textContent.trim().startsWith('~a'))" label))])
+          (right-click-at! x y)
+          (applied!)
+          (check-equal? before (positions))))
+      '("Reverse" "Close the loop" "Out and back"))
+    (let-values ([(x y) (row 2)])
+      (right-click-at! x y))
+    (menu-opens! "Delete")
+    (check-equal? 1 (routes/page:selected))
+    (test-browser:press! page "C-g")
+    (menu-closed!)))
+
+(define (lift-row! from to)
+  (let-values ([(x y) (row from)] [(u v) (row to)])
+    (down! x y)
+    (move! x (+ y 20) #t)
+    (move! x v #t)
+    (wait "Boolean(document.querySelector('.routes-points li[data-lifted]'))")
+    (values x v)))
+
+(define (dropped!)
+  (wait "!document.querySelector('.routes-points li[data-lifted]')"))
+
+(test "a row's drag whose release was lost outside the window changes nothing"
+  (plan! a b c)
+  (let ([before (positions)])
+    (let-values ([(x y) (lift-row! 1 3)])
+      (move! x (+ y 2) #f)
+      (dropped!)
+      (let-values ([(u v) (center "document.querySelector('tuna-routes h1')")])
+        (click-at! u v)))
+    (applied!)
+    (check-equal? before (positions))))
+
+(test "a pin in hand when the route changes elsewhere moves no point"
+  (plan! a b c)
+  (let-values ([(x y) (pin 2)])
+    (down! x y)
+    (move! (+ x 30) (+ y 30) #t)
+    (move! (+ x 60) (+ y 60) #t)
+    (wait "Boolean(document.querySelector('.map-pin[data-dragged]'))")
+    (routes/model:delete-point! 0)
+    (routes/model:wait)
+    (wait "document.querySelectorAll('.routes-points li').length === 2")
+    (up! (+ x 60) (+ y 60)))
+  (applied!)
+  (check-equal? (list b c) (positions)))
+
+(test "a row in hand when the route changes elsewhere moves no point"
+  (plan! a b c)
+  (let-values ([(x y) (lift-row! 1 2)])
+    (routes/model:delete-point! 2)
+    (routes/model:wait)
+    (wait "document.querySelectorAll('.routes-points li').length === 2")
+    (up! x y))
+  (applied!)
+  (check-equal? (list a b) (positions)))
+
+(test "a row dropped in another browser closes the menu of the point it moves"
+  (plan! a b c)
+  (let-values ([(x y) (row 1)])
+    (click-at! x y))
+  (menu-opens! "Delete")
+  (js "import('tuna').then((tuna) => tuna.event({ type: 'routes-reorder', from: 0, to: 2 }))")
+  (test-runner:wait-until (lambda () (equal? (list b c a) (positions))))
+  (menu-closed!))
+
+(test "marking every pin of a loop and deleting asks first, as the route would be left empty"
+  (plan! a b c)
+  (routes/model:close-loop!)
+  (routes/model:wait)
+  (wait "document.querySelectorAll('.routes-points li').length === 4")
+  (drawn!)
+  (routes/page:select! 0)
+  (test-browser:press! page "m")
+  (test-browser:press! page "m")
+  (test-browser:press! page "m")
+  (applied!)
+  (test-browser:press! page "d")
+  (wait "document.body.textContent.includes('Delete all 3 points?')")
+  (test-browser:press! page "n")
+  (applied!)
+  (check-equal? 4 (length (positions))))

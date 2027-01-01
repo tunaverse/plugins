@@ -742,6 +742,7 @@ rocket("tuna-map", {
     let flat = new Float64Array();
     let points = [];
     let pointsDrawn = null;
+    let pointsPlaced = null;
     let dot = null;
     let camera = null;
     let bounds = null;
@@ -1337,6 +1338,13 @@ rocket("tuna-map", {
       const drawn = JSON.stringify(props.points);
       if (drawn === pointsDrawn) return;
       pointsDrawn = drawn;
+      // A drag in hand names points by their keys, which may now mean others.
+      const placed = JSON.stringify(props.points.map(([longitude, latitude, , key, , , ...place]) => [key, ...(place.length ? place : [longitude, latitude])]));
+      if (placed !== pointsPlaced) {
+        pointsPlaced = placed;
+        cancelPress();
+        host.dispatchEvent(new CustomEvent("map-points", { bubbles: true }));
+      }
       // The points a drag of the list asked about are drawn anew.
       if (ordered) {
         ordered = false;
@@ -1761,6 +1769,9 @@ rocket("tuna-map", {
     function released(event) {
       if (!press || event.pointerId !== press.id) return;
       const done = press;
+      // Let go off the map, what was in hand goes back.
+      const [x, y] = pointerAt(event);
+      if (done.dragging && (x < 0 || y < 0 || x > canvas.clientWidth || y > canvas.clientHeight)) return cancelPress();
       endPress();
       swallow = true;
       if (!done.dragging) return done.marker ? pressPoint(event, done.marker.key) : pressLine(event, done.hit);
@@ -1846,8 +1857,7 @@ rocket("tuna-map", {
       event.stopPropagation();
       if (!onMap || (event.isTrusted && event.pointerType === "touch") || press?.dragging) return;
       cancelPress();
-      const label = event.target.closest(".map-point[data-map-point]");
-      const marker = label && points.find((one) => one.getElement() === label);
+      const marker = markerUnder(event);
       const hit = !marker && hitLine(pointerAt(event), event.isTrusted ? reach.mouse : reach.touch);
       const at = map.unproject(pointerAt(event)).wrap();
       const what = marker ? { key: marker.key } : hit ? { line: true, from: hit.from, to: hit.to } : { name: nameAt(pointerAt(event)) };

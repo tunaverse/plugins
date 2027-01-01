@@ -402,8 +402,13 @@
   (let ([a (%valued-in argument-list argument)])
     (and a (substring a (string-length argument) (string-length a)))))
 
+(tables:define-table %scrim-keys)
+
 (define (%draw-root node view)
-  (haml (:div.transient-menu (views:draw-children view node))))
+  (haml (:div.transient-menu
+          (when (document:node-attribute node 'scrim #f)
+            (:div.transient-scrim ([data-tuna-at (views:keymap-mark %scrim-keys)])))
+          (views:draw-children view node))))
 
 (define (%draw-title node view)
   (let ([title (document:node-attribute node 'text "")] [subtitle (document:node-attribute node 'subtitle #f)])
@@ -685,7 +690,9 @@
                            (each (cdr bs)
                                  (cons (%entry-atom (list (cons 'key (caar bs)) (cons 'description (%binding-description (cdar bs)))))
                                        acc))]))])
-            (values (apply %root '()
+            ;; Only a menu at the pointer is drawn as a sheet, over a page it
+            ;; darkens.
+            (values (apply %root (let ([place (%showing-place s)]) (if (and place (%place-posn place)) '((scrim . #t)) '()))
                       (append (if title
                                   (list (%title (cons (cons 'text title) (if subtitle (list (cons 'subtitle subtitle)) '()))))
                                   '())
@@ -982,6 +989,10 @@
             (views:call-with-view v (lambda () (commands:run (cdr drawn))))]
            [else (%warn (format "~a is not in this menu" (or key "the key")))])))]))
 
+(commands:define-command (%dismiss)
+  "Closes every menu."
+  (%close-all!))
+
 (commands:define-command (%keep-prefix)
   "Keeps the prefix argument for the click that follows a press on an entry."
   (keys:set-prefix-argument! (commands:prefix-argument)))
@@ -1028,6 +1039,8 @@
 (keys:bind! %root-keys "<drag-mouse-1>" keys:ignore)
 (keys:bind! %root-keys "<mouse-2>" keys:ignore)
 (keys:bind! %root-keys "<mouse-3>" keys:ignore)
+(for-each (lambda (key) (keys:bind! %scrim-keys key keys:ignore)) '("<down-mouse-1>" "<down-mouse-3>" "<drag-mouse-1>"))
+(for-each (lambda (key) (keys:bind! %scrim-keys key %dismiss)) '("<mouse-1>" "<mouse-3>"))
 (keys:bind! %entry-keys "<down-mouse-1>" %keep-prefix)
 (keys:bind! %entry-keys "<mouse-1>" press)
 (keys:bind! %entry-keys "<mouse-2>" press)
@@ -1038,6 +1051,7 @@
 (tables:set! commands:command-modes quit '())
 (tables:set! commands:command-modes set-level '())
 (tables:set! commands:command-modes %keep-prefix '())
+(tables:set! commands:command-modes %dismiss '())
 (tables:set! web:stylesheets 'transient "transient/transient.css")
 (hooks:add! keys:find-keymaps %keymaps -50)
 (hooks:add! commands:before-command %leave)
