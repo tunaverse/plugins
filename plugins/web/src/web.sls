@@ -2139,8 +2139,13 @@
         (report-warning 'web:listen-also "web:proxy-secret-file is not set, so only 127.0.0.1 is listened on"))
       (and secret address)))
 
-  (define (listen p addresses)
-    (serve p (map (lambda (address) (http-listener address p)) addresses) (format "127.0.0.1:~a" p)))
+  ;; A proxy's network, such as Docker's, can come up after Tuna and go
+  ;; away while it runs.
+  (define (listen p also)
+    (serve p
+      (cons (http-listener "127.0.0.1" p)
+            (if also (list (http-listener also p (listener-options freebind))) '()))
+      (format "127.0.0.1:~a" p)))
 
   (define (listen-on-file path) (serve path (list (unix-listener path)) "localhost"))
 
@@ -2172,22 +2177,22 @@
     (let ([file (socket-file)])
       (if file (list (expanded-path file)) (list (port) (listen-also) (proxy-secret-file)))))
 
-  ;; An address that cannot be listened on, such as a proxy network not up
-  ;; yet, leaves Tuna on 127.0.0.1 rather than nowhere, and is reported.
-  ;; A failure on 127.0.0.1, as a port another Tuna holds, is raised, so
-  ;; listen-free tries the next port: that Tuna may free the port a moment
-  ;; later, and then 127.0.0.1 alone would be taken and the other address
-  ;; dropped.
+  ;; An address that cannot be listened on, as when another process holds
+  ;; the port there, leaves Tuna on 127.0.0.1 rather than nowhere, and is
+  ;; reported. A failure on 127.0.0.1, as a port another Tuna holds, is
+  ;; raised, so listen-free tries the next port: that Tuna may free the port
+  ;; a moment later, and then 127.0.0.1 alone would be taken and the other
+  ;; address dropped.
   (define (listen-at p also)
     (define (failed-on-also? e)
       (and (irritants-condition? e) (pair? (condition-irritants e)) (equal? also (car (condition-irritants e)))))
     (if also
         (guard (e [(and (not (cancelled? e)) (failed-on-also? e))
-                   (let ([s (listen p '("127.0.0.1"))])
+                   (let ([s (listen p #f)])
                      (report e)
                      s)])
-          (listen p (list "127.0.0.1" also)))
-        (listen p '("127.0.0.1"))))
+          (listen p also))
+        (listen p #f)))
 
   ;; A bind fails at once on a port another process holds, so Tunas that
   ;; start together each get a port of their own.
@@ -2300,7 +2305,7 @@
   (lambda (v) (allow-hosts!)))
 
 (options:define-option listen-also #f (lambda (v) (or (not v) (string? v)))
-  "A second numeric address the port is listened on, for a reverse proxy; needs web:proxy-secret-file."
+  "A second numeric address the port is listened on, for a reverse proxy; needs web:proxy-secret-file. On Linux it may be one the machine does not have yet, so a mistyped one is not reported."
   (lambda (v) (restart-server!)))
 
 (options:define-option proxy-secret-file #f
