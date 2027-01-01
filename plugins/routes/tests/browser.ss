@@ -468,7 +468,7 @@
       ("Name and note" "Start here" "Straight to the next point" "Save as a place" "Delete")))
   (test-browser:press! page "C-g")
   (applied!)
-  (test-browser:press! page "n")
+  (test-browser:press! page "C-n")
   (applied!)
   (test-browser:press! page "S-<f10>")
   (menu-opens! "Delete")
