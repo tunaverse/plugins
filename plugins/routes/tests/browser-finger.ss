@@ -105,7 +105,7 @@
   (drawn!)
   (let-values ([(x y) (pin "Point 1")])
     (tap! (+ x 80) y))
-  (tap-entry! "Add to route")
+  (tap-entry! "Add to the end")
   (test-runner:wait-until (lambda () (= 3 (length (positions)))))
   (routes/model:wait)
   (drawn!)

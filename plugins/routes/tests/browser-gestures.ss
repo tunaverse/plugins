@@ -107,18 +107,18 @@
   (wait "!document.querySelector('.transient-menu')")
   (applied!))
 
-(test "a press on the ground asks what to do with the place, and RET adds it into the nearest stretch"
+(test "a press on the ground asks what to do with the place, and RET adds it at the end"
   (drawn!)
   (let-values ([(x y) (pin "Point 1")])
     (click-at! (+ x 200) y))
-  (menu-opens! "Add to route")
+  (menu-opens! "Add to the end")
   (check-equal? 2 (length (positions)))
   (test-browser:press! page "RET")
   (test-runner:wait-until (lambda () (= 3 (length (positions)))))
   (routes/model:wait)
   (check-equal? '(done done) (states))
-  (check (> (car (cadr (positions))) (car a)))
-  (check-equal? 2 (length (asked))))
+  (check (> (car (caddr (positions))) (car a)))
+  (check-equal? 1 (length (asked))))
 
 (test "a press with Shift adds a point joined by a straight line"
   (drawn!)
@@ -251,9 +251,9 @@
       (lambda () (routes/model:close-loop!)))
     '(0 1 2 3)
     '(("Start here" "End here")
-      ("Add to route" "New start")
-      ("Add to route" "New end" "New start")
-      ("Add to route" "New start"))
+      ("Add to the end" "New start")
+      ("Add to the end" "Add on the way" "New start")
+      ("Add before the return" "Add on the way" "New start"))
     '(#f
       #f
       ("Name and note" "Save as a place" "Delete")
@@ -265,6 +265,30 @@
   (test-browser:press! page "S-<f10>")
   (menu-opens! "Delete")
   (shut!))
+
+(test "Add on the way splits the nearest stretch, and a press on the line adds into the one pressed"
+  (routes/model:plan! (list a b) 'hiking)
+  (routes/model:wait)
+  (wait "document.querySelectorAll('.routes-points li').length === 2")
+  (drawn!)
+  (menu-at! "document.querySelector('tuna-map')")
+  (test-browser:press! page "w")
+  (test-runner:wait-until (lambda () (= 3 (length (positions)))))
+  (check-equal? (list a b) (list (car (positions)) (caddr (positions))))
+  (routes/model:wait)
+  (wait "document.querySelectorAll('.routes-points li').length === 3")
+  (drawn!)
+  ;; Halfway along the first stretch, which the stand-in draws straight.
+  (let-values ([(x y) (pin "Point 1")] [(u v) (pin "Point 2")])
+    (let loop ()
+      (mouse "mouseMoved" (+ (/ (+ x u) 2) 1) (/ (+ y v) 2) 0)
+      (mouse "mouseMoved" (/ (+ x u) 2) (/ (+ y v) 2) 0)
+      (unless (js "Boolean(document.querySelector('.map-handle'))") (loop)))
+    (click-at! (/ (+ x u) 2) (/ (+ y v) 2)))
+  (menu-opens! "Add here")
+  (check-equal? '("Add here" "New start") (entries))
+  (test-browser:press! page "RET")
+  (test-runner:wait-until (lambda () (= 4 (length (positions))))))
 
 (test "the planner's page comes back after a restart, showing what it did, with the switch as it was"
   (routes/model:save-as! "Round")

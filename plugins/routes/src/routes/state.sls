@@ -174,7 +174,8 @@
     (let* ([points (state-points s)] [last (- (length points) 1)])
       (if (and (%loop? s) (< from last) (< to last))
           (let* ([moved (%moved (list-head points last) from to)]
-                 [return (if (eq? (car moved) (car points)) (list-ref points last) (point-with (car moved) #f #f))])
+                 [end (list-ref points last)]
+                 [return (if (eq? (car moved) (car points)) end (point-with (car moved) (point-name end) (point-note end)))])
             (%relink s (append moved (list return))))
           (%relink s (%moved points from to)))))
 

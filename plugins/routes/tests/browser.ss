@@ -105,18 +105,18 @@
   (wait "!document.querySelector('.transient-menu')")
   (applied!))
 
-(test "a press on the ground asks what to do with the place, and RET adds it into the nearest stretch"
+(test "a press on the ground asks what to do with the place, and RET adds it at the end"
   (drawn!)
   (let-values ([(x y) (pin "Point 1")])
     (click-at! (+ x 200) y))
-  (menu-opens! "Add to route")
+  (menu-opens! "Add to the end")
   (check-equal? 2 (length (positions)))
   (test-browser:press! page "RET")
   (test-runner:wait-until (lambda () (= 3 (length (positions)))))
   (routes/model:wait)
   (check-equal? '(done done) (states))
-  (check (> (car (cadr (positions))) (car a)))
-  (check-equal? 2 (length (asked))))
+  (check (> (car (caddr (positions))) (car a)))
+  (check-equal? 1 (length (asked))))
 
 (test "a drag moves a point, and one undo takes it back"
   (drawn!)
@@ -125,11 +125,11 @@
       (click-at! (vector-ref at 0) (vector-ref at 1)))
     (menu-opens! "Delete")
     (let-values ([(x y) (pin "Point 1")])
-      (drag! x y 0 60)
+      (drag! x y 0 -60)
       (menu-closed!))
     (test-runner:wait-until (lambda () (not (equal? before (positions)))))
     (routes/model:wait)
-    (check (< (cdar (positions)) (cdar before)))
+    (check (> (cdar (positions)) (cdar before)))
     (check-equal? (cdr before) (cdr (positions)))
     (applied!)
     (test-browser:press! page "C-/")

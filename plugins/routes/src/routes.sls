@@ -562,7 +562,8 @@
 (define (%menu-title)
   (let ([about (transient:scope)])
     (cond
-      [(%about-point) => (lambda (i) (or (%get (list-ref (%points) i) 'name) (format "Point ~a" (+ i 1))))]
+      [(%about-point) => (lambda (i) (or (cadr (list-ref (routes/screen:point-rows (%points) (routes/page:stretches)) i))
+                                          (format "Point ~a" (+ i 1))))]
       [(%about-name about)]
       [else (let ([at (%about-position about)])
               (format "~,4f, ~,4f" (inexact (cdr at)) (inexact (car at))))])))
@@ -614,11 +615,16 @@
     about))
 
 (commands:define-command (add-to-route)
-  "Adds the place pressed to the route: into the stretch nearest to it, or the one pressed."
+  "Adds the place pressed to the route: into the stretch it is on, or else at the end, which in a loop is before the return."
   (let ([about (%place 'routes:add-to-route)])
-    (if (< (length (%points)) 2)
-        (routes/model:add-point! (%about-position about) (%about-name about))
-        (routes/model:insert-point! (%about-position about) (%about-name about) (%about-from about)))))
+    (if (%about-from about)
+        (routes/model:insert-point! (%about-position about) (%about-name about) (%about-from about))
+        (routes/model:add-point! (%about-position about) (%about-name about)))))
+
+(commands:define-command (add-on-way)
+  "Adds the place pressed into the stretch nearest to it."
+  (let ([about (%place 'routes:add-on-way)])
+    (routes/model:insert-point! (%about-position about) (%about-name about))))
 
 (commands:define-command (add-start)
   "Makes the place pressed the start of the route."
@@ -989,9 +995,17 @@
 (define (%revert-by-refresh)
   (options:set-local! buffers:revert-function refresh views:cursor-visible #f))
 
-(define (%new-end?)
-  (let ([points (%points)])
-    (and (>= (length points) 2) (not (routes/screen:loop? points)))))
+(define (%on-line?)
+  (let ([about (transient:scope)])
+    (and about (%about-from about) #t)))
+
+(define (%add-label)
+  (cond [(%on-line?) "Add here"]
+        [(routes/screen:loop? (%points)) "Add before the return"]
+        [else "Add to the end"]))
+
+(define (%may-add-on-way?)
+  (and (>= (length (%points)) 2) (not (%on-line?))))
 
 (define (%whole-route?) (eq? (transient:scope) 'all))
 
@@ -1113,8 +1127,8 @@
   (transient:with-icon 'flag (transient:command "e" "End here" add-end)))
 
 (transient:add! ground-menu #f
-  (transient:with-icon 'add (transient:command "RET" "Add to route" add-to-route))
-  (transient:shown-if %new-end? (transient:with-icon 'flag (transient:command "e" "New end" add-end)))
+  (transient:with-icon 'add (transient:command "RET" %add-label add-to-route))
+  (transient:shown-if %may-add-on-way? (transient:with-icon 'arrow-right (transient:command "w" "Add on the way" add-on-way)))
   (transient:with-icon 'play-circle (transient:command "s" "New start" add-start)))
 
 (transient:add! more-menu #f
@@ -1198,6 +1212,6 @@
   (list list-open list-rename list-copy list-mark list-delete list-take-back list-export list-filter list-filter-done
         list-filter-cancel list-sort show-list-menu))
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
-  (list press press-row press-list open-row add-to-route add-start add-end))
+  (list press press-row press-list open-row add-to-route add-on-way add-start add-end))
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
   (list plan show import-gpx list-plan delete-saved-place))
