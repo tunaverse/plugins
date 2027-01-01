@@ -86,16 +86,10 @@
 (define (click-at! x y)
   (drag! x y 0 0))
 
-(define (button text)
-  (find (lambda (e) (string=? text (element-text e)))
-    (test-browser:call (lambda () (page-query page ".routes-side button")))))
-
 (define (drawn!)
   (applied!)
   (wait "Boolean(document.querySelector('tuna-map .maplibregl-canvas')) && document.querySelectorAll('.map-point').length >= 2")
   (pins-settled))
-
-(define (title) (js "document.querySelector('.routes-head h1')?.textContent ?? null"))
 
 (routes/model:plan! (list a b) 'hiking)
 (routes/model:wait)
