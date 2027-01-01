@@ -166,6 +166,13 @@
     grid-area: side;
     overflow: auto;
     scrollbar-width: none;
+    /* With no bar, a shade at an edge says there is more past it: the covers
+       scroll with the text and hide the shades at the two ends. */
+    background:
+      linear-gradient(var(--tuna-surface) 30%, transparent) top / 100% 2.5rem no-repeat local,
+      linear-gradient(transparent, var(--tuna-surface) 70%) bottom / 100% 2.5rem no-repeat local,
+      linear-gradient(var(--tuna-shadow-color), transparent) top / 100% 0.75rem no-repeat,
+      linear-gradient(transparent, var(--tuna-shadow-color)) bottom / 100% 0.75rem no-repeat;
     min-block-size: 0;
     padding: 1rem;
     display: flex;
@@ -322,35 +329,18 @@
   }
   .routes-points ol[data-reordering] > li[data-lifted] .routes-row-tools { visibility: visible; }
   .routes-points ol[data-reordering] > li[data-lifted] .routes-edit { visibility: hidden; }
-  .routes-points ol[data-reordering] > li[data-lifted] .routes-mark { --routes-ink: var(--routes-picked); }
+  .routes-points ol[data-reordering] > li[data-lifted] .routes-mark { --map-pin-ink: var(--routes-picked); }
 
   /* The marks are pictures, so that no font's digits decide where their ink
      stands. */
+  /* The marks of the map's pins, ringed with the colour of what they stand on. */
   .routes-mark {
-    --routes-size: 1.375rem;
-    --routes-ink: var(--tuna-text);
-    --routes-paper: var(--tuna-surface);
-    box-sizing: border-box;
-    display: grid;
-    place-items: center;
     position: relative;
     justify-self: center;
     z-index: 1;
-    inline-size: var(--routes-size);
-    block-size: var(--routes-size);
-    border-radius: 99px;
-    background-color: var(--routes-ink);
-    color: var(--routes-paper);
     box-shadow: 0 0 0 2px var(--routes-ground, var(--tuna-surface));
   }
-  .routes-mark::before { content: ""; background-color: currentColor; }
-  .routes-mark[data-look="first"]::before { inline-size: 0.5625rem; block-size: 0.625rem; clip-path: polygon(0 0, 100% 50%, 0 100%); translate: 0.09375rem 0; }
-  .routes-mark[data-look="last"]::before { inline-size: 0.5625rem; block-size: 0.6875rem; clip-path: polygon(0 0, 100% 0, 76% 29%, 100% 58%, 20% 58%, 20% 100%, 0 100%); translate: 0.0625rem 0; }
-  .routes-mark[data-look="way"] { --routes-size: 0.875rem; border: 0.1875rem solid var(--routes-ink); background-color: var(--routes-paper); }
-  .routes-mark[data-look="way"]::before { content: none; }
-  .routes-mark[data-look="failed"] { --routes-size: 1.125rem; --routes-ink: var(--routes-failed); }
-  .routes-mark[data-look="failed"]::before { inline-size: 0.125rem; block-size: 0.625rem; background: linear-gradient(currentColor 0 62%, transparent 62% 80%, currentColor 80%); }
-  .routes-points li[aria-current="true"] .routes-mark { --routes-ink: var(--routes-picked); }
+  .routes-points li[aria-current="true"] .routes-mark { --map-pin-ink: var(--routes-picked); }
 
   .routes-notes h2 { margin-block-end: 0.25rem; }
   .routes-notes li { display: grid; grid-template-columns: 1.375rem minmax(0, 1fr) auto; gap: 0.625rem; align-items: start; padding-block: 0.125rem; }
@@ -436,9 +426,9 @@
     inset: var(--routes-y) auto auto var(--routes-at);
     translate: -50% -50%;
     scale: 0.8;
-    box-shadow: 0 0 0 0.15rem var(--routes-paper);
+    box-shadow: 0 0 0 0.15rem var(--map-pin-paper);
   }
-  .routes-plot .routes-mark[data-current] { --routes-ink: var(--routes-picked); }
+  .routes-plot .routes-mark[data-current] { --map-pin-ink: var(--routes-picked); }
   .routes-gap { position: absolute; inset-block: 0; inset-inline-start: var(--routes-at); inline-size: var(--routes-width); }
   .routes-gap[data-state="waiting"] { background: repeating-linear-gradient(90deg, var(--tuna-accent) 0 8px, transparent 8px 14px) 0 70% / 100% 2px no-repeat; }
   /* It takes none of the route's length, so it is a cut of its own width. */

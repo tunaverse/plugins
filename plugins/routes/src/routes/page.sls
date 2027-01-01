@@ -275,7 +275,7 @@
                  (%button "routes-button" "add-way" "Add on the way  M-RET" "Add on the way" (%key "M-RET")))))])))
 
 (define (%draw-mark look current? style)
-  (haml (:span.routes-mark ([data-look (symbol->string look)] [data-current (and current? "true")] [style style]))))
+  (haml (:span.map-pin.routes-mark ([data-look (symbol->string look)] [data-current (and current? "true")] [style style]))))
 
 (define (%draw-point-row row i)
   (let-values ([(number name facts look) (apply values row)])
