@@ -33,10 +33,8 @@
                (cons 'kind (or (value "osm_value") ""))
                (cons 'position (cons (inexact (vector-ref coordinates 0)) (inexact (vector-ref coordinates 1))))))))
 
-(define (photon text near)
-  "Returns what Photon finds for TEXT, nearest to the position NEAR first unless it is #f, each an association list of name, detail, kind and position."
-  (let ([url (string-append (address) "api?limit=10&q=" (%encode text)
-                            (if near (format "&lon=~a&lat=~a" (car near) (cdr near)) ""))])
+(define (%features path)
+  (let ([url (string-append (address) path)])
     ;; A pause of a task on the main thread runs its winders, so the client
     ;; belongs to a thread, which waits for one of its own.
     (call-off-main
@@ -51,6 +49,18 @@
                                     (http-options [connect-timeout 10000] [timeout 30000]))])
                     (unless (= (http-response-status response) 200)
                       (errorf 'routes:search "the search service answered ~a" (http-response-status response)))
-                    (filter values
-                      (map %found (vector->list (%value "features" (bytevector->json (http-response-body response))))))))))
+                    (vector->list (%value "features" (bytevector->json (http-response-body response))))))))
             (lambda () (http-client-close! client))))))))
+
+(define (photon text near)
+  "Returns what Photon finds for TEXT, nearest to the position NEAR first unless it is #f, each an association list of name, detail, kind and position."
+  (filter values
+    (map %found (%features (string-append "api?limit=10&q=" (%encode text)
+                             (if near (format "&lon=~a&lat=~a" (car near) (cdr near)) ""))))))
+
+(define (region at)
+  "Returns the name of the state, or else the country, the (longitude . latitude) AT is in, or #f where Photon names none."
+  (let ([found (%features (format "reverse?limit=1&lon=~a&lat=~a" (car at) (cdr at)))])
+    (and (pair? found)
+         (let ([properties (%value "properties" (car found))])
+           (or (%value "state" properties) (%value "country" properties))))))

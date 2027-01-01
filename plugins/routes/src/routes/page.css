@@ -494,6 +494,7 @@
   .routes-ask table { inline-size: 100%; border-collapse: collapse; margin-block: 0.5rem 0.75rem; }
   .routes-ask td { padding: 0.25rem 0; border: 0; border-block-start: var(--tuna-border-width) solid var(--tuna-border); vertical-align: top; }
   .routes-ask td:last-child { text-align: end; white-space: nowrap; }
+  .routes-ask progress { display: block; inline-size: 8rem; margin-inline-start: auto; accent-color: var(--routes-picked); }
 
   /* A narrow view: the map stays at the top and the rest scrolls under it. */
   @container routes-page (max-width: 640px) {

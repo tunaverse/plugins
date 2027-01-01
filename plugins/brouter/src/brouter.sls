@@ -189,6 +189,7 @@
     (make-folders! (%areas-folder))
     ;; Else the last area's count shows until the server answers.
     (set! %fetched 0)
+    (set! %stop? #f)
     (let ([modified
            (%call-with-client
              (lambda (client)
@@ -204,10 +205,13 @@
                          (let ([buffer (make-bytevector 65536)])
                            (let loop ()
                              (let ([n (get-bytevector-n! body buffer 0 65536)])
-                               (unless (eof-object? n)
+                               (unless (or %stop? (eof-object? n))
                                  (put-bytevector out buffer 0 n)
                                  (set! %fetched (+ %fetched n))
                                  (loop)))))))
+                     (when %stop?
+                       (delete-file part)
+                       (%fail 'engine name (format "The download of ~a was stopped" name)))
                      (unless (or (not length) (= (string->number length 10) (call-with-port (open-file-input-port part) port-length)))
                        (delete-file part)
                        (%fail 'engine name (format "The download of ~a was cut short" name))))
@@ -388,6 +392,12 @@
 
 (define (%required positions)
   (%needs 'brouter:route positions tiles:tiles-of-line))
+
+(define %stop? #f)
+
+(define (stop-fetch!)
+  "Stops the download of a map area brouter:fetch! is making, at the next piece of it to arrive, and drops what has arrived."
+  (set! %stop? #t))
 
 (define (fetch! needs)
   "Downloads NEEDS, as brouter:needs returns them; call it once the user has agreed."

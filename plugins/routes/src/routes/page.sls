@@ -487,7 +487,7 @@
   (if (not (or (ask-download?) (ask-nearby?)))
       '()
       (let*-values ([(needs) (if %downloading (car %downloading) (%asked))]
-                    [(title rows button) (routes/screen:download-question needs)])
+                    [(title rows button) (routes/screen:download-question needs %region)])
         (haml (:div.routes-ask ([contenteditable %not-text])
                 (:h2 (cond [(ask-download?) title]
                            [(null? (cdr needs)) "A map area next to the route"]
@@ -504,7 +504,7 @@
                       rows needs (iota (length needs)))))
                 (:div.routes-acts
                   (if %downloading
-                      (haml (:p.routes-muted ([role "status"]) "Downloading…"))
+                      (%button "routes-button" "cancel-download" "Stop downloading" "Cancel")
                       (list (%button "routes-button" "download" (string-append button "  RET") button (%key "RET"))
                             (if (ask-download?)
                                 (%button "routes-button" "straight-only" "Draw this route with straight lines  s" "Only straight lines"
@@ -514,7 +514,12 @@
 (define (%need-state need i size)
   (cond [(or (not %downloading) (> i (cdr %downloading))) size]
         [(< i (cdr %downloading)) "Done"]
-        [else (routes/screen:download-progress need (brouter:area-bytes-fetched))]))
+        [else
+         (let ([bytes (brouter:area-bytes-fetched)] [total (%get need 'size)])
+           (list (routes/screen:download-progress need bytes)
+             (if (and (eq? (%get need 'kind) 'area) total (> bytes 0))
+                 (haml (:progress ([max total] [value bytes])))
+                 '())))]))
 
 (define (%tool part text title) (%button "routes-quiet" part title text))
 
@@ -683,6 +688,7 @@
              [lines (routes/screen:map-lines line points)])
         (set! %summary summary)
         (set! %stretches stretches)
+        (when (and (pair? positions) (or (ask-download?) (ask-nearby?))) (%name-region! (car positions)))
         (set! %changed-at changed-at)
         (set! %unsaved? unsaved?)
         (set! %lines lines)
@@ -703,6 +709,23 @@
 
 (define %drawer #f)
 (define %stale? #f)
+
+;; The name of where the map areas asked about are, and the position it was
+;; looked up for.
+(define %region #f)
+(define %region-at #f)
+
+(define (%name-region! at)
+  (unless (equal? at %region-at)
+    (set! %region-at at)
+    (set! %region #f)
+    (spawn-task
+      (lambda (restore)
+        ;; A question that cannot name the region still asks.
+        (let ([name (guard (c [(not (or (cancelled? c) (warning-only? c))) #f]) (routes/model:region at))])
+          (restore (lambda ()
+                     (set! %region name)
+                     (redraw!))))))))
 
 (define (redraw!)
   "Works out what the page shows again, after the caller. Changes that come while it works are worked out together."

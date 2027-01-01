@@ -846,6 +846,10 @@
 (define (%found name detail kind at)
   (list (cons 'name name) (cons 'detail detail) (cons 'kind kind) (cons 'position at)))
 
+(define (region at)
+  "Returns the name of the state or country AT is in, asked of the search service, or #f."
+  (routes/search:region at))
+
 (define (search text)
   "Returns the places TEXT names, each an association list of name, detail, kind and position: the coordinates it writes, or else saved places holding it and what the search service finds, asked only here."
   (unless (string? text) (assertion-violation 'routes/model:search "not a string" text))

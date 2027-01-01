@@ -383,24 +383,12 @@
                (point-look points i))))
       points (iota count))))
 
-(define (%area-bounds name)
-  "Returns the degrees the 5° map area NAME covers, in words."
-  (let* ([under (let find ([i 0]) (if (char=? (string-ref name i) #\_) i (find (+ i 1))))]
-         [side (lambda (part)
-                 (let ([letter (string-ref part 0)] [degrees (string->number (substring part 1 (string-length part)))])
-                   (case letter
-                     [(#\E) (format "~a° to ~a° E" degrees (+ degrees 5))]
-                     [(#\N) (format "~a° to ~a° N" degrees (+ degrees 5))]
-                     [(#\W) (format "~a° to ~a° W" (- degrees 5) degrees)]
-                     [(#\S) (format "~a° to ~a° S" (- degrees 5) degrees)])))])
-    (format "~a, ~a" (side (substring name 0 under)) (side (substring name (+ under 1) (string-length name))))))
-
 (define (%megabytes bytes) (max 1 (exact (round (/ bytes 1000000)))))
 
-(define (%need-row need)
+(define (%need-row need region)
   (let ([kind (%get need 'kind)] [server (%get need 'server)])
     (list (case kind
-            [(area) (format "Paths and roads, ~a" (%area-bounds (%get need 'name)))]
+            [(area) (if region (format "Paths and roads, ~a and around" region) "Paths and roads around the route")]
             [else (%get need 'title)])
       (cond [(eq? kind 'java) (string-append server ", since this computer has none")]
             [(and (eq? kind 'area) (equal? server "brouter.de")) "brouter.de, run by volunteers"]
@@ -413,14 +401,14 @@
       (format "~a of ~a MB" (%megabytes bytes) (%megabytes (%get need 'size)))
       "Downloading…"))
 
-(define (download-question needs)
-  "Returns the question that asks for NEEDS as three values: its title, a row for each need of what, from where and how large, and the button's text."
+(define (download-question needs region)
+  "Returns the question that asks for NEEDS as three values: its title, a row for each need of what, from where and how large, and the button's text. REGION names where the map areas are, or is #f."
   (let ([count (length needs)]
         [total (fold-left (lambda (sum n) (+ sum (or (%get n 'size) 0))) 0 needs)])
     (values
       (format "Working out ways needs ~a"
         (case count [(1) "a download"] [(2) "two downloads"] [(3) "three downloads"] [else (format "~a downloads" count)]))
-      (map %need-row needs)
+      (map (lambda (need) (%need-row need region)) needs)
       (if (for-all (lambda (n) (%get n 'size)) needs) (format "Download ~a MB" (%megabytes total)) "Download"))))
 
 (define %kind-names

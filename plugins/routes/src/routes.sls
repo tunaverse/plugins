@@ -168,6 +168,8 @@
 
 ;;; Downloads
 
+(define %download #f)
+
 (define (%asked-needs)
   (if (routes/page:ask-download?)
       (routes/model:needs)
@@ -185,20 +187,21 @@
       (call-as-owner %self
         (lambda ()
           ;; No dynamic-wind, whose exit a task's every pause would run.
-          (spawn-task
-            (lambda (restore)
-              (guard (c [(not (or (cancelled? c) (warning-only? c)))
-                         (ask:message (format "The download failed: ~a"
-                                        (if (message-condition? c) (condition-message c) c)))])
-                ;; One at a time, to show which is being downloaded.
-                (for-each (lambda (need i)
-                            (routes/page:set-downloading! i)
-                            (%redraw)
-                            (brouter:fetch! (list need)))
-                  needs (iota (length needs)))
-                (routes/model:downloaded! needs))
-              (routes/page:set-downloading! #f)
-              (%redraw)))
+          (set! %download
+            (spawn-task
+              (lambda (restore)
+                (guard (c [(not (or (cancelled? c) (warning-only? c)))
+                           (ask:message (format "The download failed: ~a"
+                                          (if (message-condition? c) (condition-message c) c)))])
+                  ;; One at a time, to show which is being downloaded.
+                  (for-each (lambda (need i)
+                              (routes/page:set-downloading! i)
+                              (%redraw)
+                              (brouter:fetch! (list need)))
+                    needs (iota (length needs)))
+                  (routes/model:downloaded! needs))
+                (routes/page:set-downloading! #f)
+                (%redraw))))
           (spawn-task
             (lambda (restore)
               (let watch ()
@@ -206,6 +209,15 @@
                 (when (routes/page:downloading?)
                   (%redraw)
                   (watch))))))))))
+
+(commands:define-command (cancel-download)
+  "Stops the download for the route; what has arrived of a map area is dropped."
+  (unless (routes/page:downloading?) (error 'routes:cancel-download "Nothing is being downloaded"))
+  (brouter:stop-fetch!)
+  (cancel-task %download)
+  (routes/page:set-downloading! #f)
+  (%redraw)
+  (ask:message "Download cancelled"))
 
 (commands:define-command (not-now)
   "Stops asking for the map areas beside the route until Tuna restarts."
@@ -745,6 +757,7 @@
         [(string=? name "change") (commands:run change)]
         [(string=? name "copy") (commands:run copy)]
         [(string=? name "download") (commands:run download)]
+        [(string=? name "cancel-download") (commands:run cancel-download)]
         [(string=? name "straight-only") (commands:run straight-only)]
         [(string=? name "not-now") (commands:run not-now)]
         [(string=? name "undo") (commands:run undo)]
@@ -1230,7 +1243,7 @@
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list routes/page:mode)))
   (list undo redo reverse close-loop out-and-back clear choices set-sport toggle-shortest set-surface set-trail-grade
-        toggle-signed avoid-main-roads avoid-hills avoid-steps avoid-ferries faster slower download not-now straight-only find
+        toggle-signed avoid-main-roads avoid-hills avoid-steps avoid-ferries faster slower download cancel-download not-now straight-only find
         snap-points straight-points delete-far-points find-cancel find-confirm find-add-on-way find-next find-previous add-here add-saved-place save-place next-point
         previous-point name-point toggle-straight move-point-earlier move-point-later delete-point mark-point start-here snap-point go-straight
         next-colouring next-kind next-warning toggle-line retry save save-as
