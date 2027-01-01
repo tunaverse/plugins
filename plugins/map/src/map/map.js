@@ -1111,7 +1111,8 @@ rocket("tuna-map", {
           const box = { x: at.x + x, y: at.y + y, w, h };
           const out = box.x < 6 || box.y < 6 || box.x + w > canvas.clientWidth - 6 || box.y + h > canvas.clientHeight - 6;
           const clash = out || taken.some((other) => overlaps(box, other, 2));
-          return { x, y, box, clash, cost: i * 1.5 + covered(samples, box) * 2 + (clash ? 999 : 0) };
+          // A name that must show overlaps something rather than leave the map.
+          return { x, y, box, clash, cost: i * 1.5 + covered(samples, box) * 2 + (clash ? 999 : 0) + (out ? 999 : 0) };
         })
         .sort((a, b) => a.cost - b.cost)[0];
       name.style.setProperty("--map-name-x", `${Math.round(best.x)}px`);

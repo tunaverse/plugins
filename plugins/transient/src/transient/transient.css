@@ -262,6 +262,11 @@
       --layout-float-radius: var(--tuna-radius-6);
       --layout-float-shadow: 0 0 0 100vmax color-mix(in oklab, black 24%, transparent), var(--tuna-shadow-6);
     }
+
+    /* A float sized to its content leaves its child as wide as the names. */
+    layout-float-window-place + .float-child.anchored:has(.transient-menu) > * {
+      flex: 1 1 auto;
+    }
   }
 
   @supports not (position-anchor: --a) {
