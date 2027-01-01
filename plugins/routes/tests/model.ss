@@ -132,16 +132,6 @@
     (routes/model:undo!)
     (check-equal? before (positions))))
 
-(test "the route being planned counts as deleted while the route it was saved as is"
-  (routes/model:plan! (list a b) 'hiking)
-  (routes/model:wait)
-  (let ([id (routes/model:save!)])
-    (check-equal? #f (routes/model:draft-deleted?))
-    (routes/model:delete! id)
-    (check-equal? #t (routes/model:draft-deleted?))
-    (routes/model:restore! id)
-    (check-equal? #f (routes/model:draft-deleted?))))
-
 (test "a straight stretch has the heights of the ground, a climb and a time"
   (routes/model:plan! (list '(8.02 . 46.67) '(8.0 . 46.675)) 'hand)
   (let ([figures (routes/model:figures)])
@@ -337,3 +327,13 @@
   (let-values ([(status errors) (test-runner:run-file "restart/undo.ss" (getenv "HOME"))])
     (check-equal? "" errors)
     (check-equal? 0 status)))
+
+(test "the route being planned counts as deleted while the route it was saved as is"
+  (routes/model:plan! (list a b) 'hiking)
+  (routes/model:wait)
+  (let ([id (routes/model:save!)])
+    (check-equal? #f (routes/model:draft-deleted?))
+    (routes/model:delete! id)
+    (check-equal? #t (routes/model:draft-deleted?))
+    (routes/model:restore! id)
+    (check-equal? #f (routes/model:draft-deleted?))))
