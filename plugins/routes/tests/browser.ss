@@ -50,7 +50,7 @@
 
 ;; The middle of the pin with the number TEXT.
 (define (pin text)
-  (let ([at (js (format "(() => { const b = [...document.querySelectorAll('.map-point')].find((e) => e.textContent === '~a').getBoundingClientRect();
+  (let ([at (js (format "(() => { const b = document.querySelector('.map-pin[aria-label=\"~a\"]').getBoundingClientRect();
                                    return [b.x + b.width / 2, b.y + b.height / 2]; })()" text))])
     (values (vector-ref at 0) (vector-ref at 1))))
 

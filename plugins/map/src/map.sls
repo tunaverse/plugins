@@ -19,13 +19,13 @@
           (mutable camera) (mutable changes) (mutable by) (mutable follows)
           (mutable ground) (mutable layers) (mutable shown) (mutable titles)
           (mutable gestures) (mutable line-details) (mutable terrain) (mutable buttons)
-          (mutable drags)
+          (mutable drags) (mutable unfolded)
           (mutable last-report) reports)
   (protocol
     (lambda (new)
       (lambda (number buffer)
         (new number buffer '() #f #f #f '() #f '#() #f #f #f #f #f 0 #f #t 'streets #f '() '() '() '() '() '()
-          0 #f (make-weak-eq-hashtable))))))
+          0 #f #f (make-weak-eq-hashtable))))))
 
 (define-record-type (%stretch %make-stretch %stretch?)
   (sealed #t)
@@ -191,26 +191,26 @@
       (and (list? v) (<= 3 (length v) 4) (%in? (car v) 180) (%in? (cadr v) 90) (string? (caddr v))
            (or (null? (cdddr v)) (%key? (cadddr v))))))
 
-(define %looks '(#f first last failed))
+(define %looks '(first way last both failed))
 
 (define pin
   (case-lambda
-    [(longitude latitude text key) (pin longitude latitude text key #f #f)]
-    [(longitude latitude text key name) (pin longitude latitude text key name #f)]
+    [(longitude latitude text key) (pin longitude latitude text key #f 'way)]
+    [(longitude latitude text key name) (pin longitude latitude text key name 'way)]
     [(longitude latitude text key name look)
      (unless (%place? (cons longitude latitude))
        (assertion-violation 'map:pin "not a longitude and a latitude" longitude latitude))
      (unless (string? text) (assertion-violation 'map:pin "not a string" text))
      (unless (%key? key) (assertion-violation 'map:pin "not a point's key" key))
      (unless (or (not name) (string? name)) (assertion-violation 'map:pin "not a name or #f" name))
-     (unless (memq look %looks) (assertion-violation 'map:pin "not a look: first, last, failed or #f" look))
+     (unless (memq look %looks) (assertion-violation 'map:pin "not a look: first, way, last, both or failed" look))
      (%make-pin longitude latitude text key name look)]))
 
 ;; A page tells a pin from a label by the length of its vector.
 (define (%point-vector p coordinate)
   (if (%pin? p)
       (vector (vector-ref coordinate 0) (vector-ref coordinate 1) (%pin-text p) (%pin-key p)
-        (or (%pin-name p) 'null) (if (%pin-look p) (symbol->string (%pin-look p)) 'null))
+        (or (%pin-name p) 'null) (symbol->string (%pin-look p)))
       (apply vector (vector-ref coordinate 0) (vector-ref coordinate 1) (cddr p))))
 
 (define (set-points! m points)
@@ -505,22 +505,27 @@
                     ["heights" (terrain-address)]
                     ["buttons" (%symbols-json (%map-buttons m))]
                     ["drags" (%map-drags m)]
+                    ["unfolded" (if (%map-unfolded m) "yes" "")]
                     ["units" (symbol->string (units))]))))
 
-(define (%tool-actions m)
-  (let ([has? (lambda (button) (memq button (%map-buttons m)))])
-    (append (if (has? 'zoom) (list closer farther) '())
-            (if (has? 'fit) (list whole) '())
-            (if (has? 'locate) (list here) '()))))
+(define (%draw-buttons m view)
+  (let* ([has? (lambda (button) (memq button (%map-buttons m)))]
+         [group (lambda (actions) (ui:draw-actions view actions))]
+         [others (append (if (has? 'fit) (list whole) '()) (if (has? 'locate) (list here) '()))])
+    (list
+      (if (or (%map-layers m) (exists has? '(ground shading contours)))
+          (haml (:div.map-group.map-unfold (group (list unfold))))
+          (list))
+      (haml (:div.map-tools
+              (if (has? 'zoom) (haml (:div.map-group.map-zoom (group (list closer farther)))) (list))
+              (if (pair? others) (haml (:div.map-group (group others))) (list)))))))
 
 (define (%draw node view)
   (let ([m (hashtable-ref %maps (document:node-attribute node 'map #f) #f)])
-    (if m
-        (let ([tools (%tool-actions m)])
-          (if (null? tools)
-              (%draw-host m view)
-              (haml (:div.map-frame (%draw-host m view) (:div.map-tools (ui:draw-actions view tools))))))
-        (haml (:span.map-gone "Map gone")))))
+    (cond
+      [(not m) (haml (:span.map-gone "Map gone"))]
+      [(null? (%map-buttons m)) (%draw-host m view)]
+      [else (haml (:div.map-frame (%draw-host m view) (%draw-buttons m view)))])))
 
 (buffers:define-kind %place (content atom) (draw %draw) (keymap keymap))
 
@@ -599,6 +604,11 @@
   "Shows or hides the contour lines of the map at point, or of the buffer's only map."
   (%toggle-terrain! 'map:toggle-contours 'contours))
 
+(commands:define-command (toggle-switches)
+  "Shows or hides the buttons of the ground, the terrain and the layers, which a narrow map keeps behind one."
+  (let ([m (%map-at-point 'map:toggle-switches (views:command-view 'map:toggle-switches))])
+    (%map-unfolded-set! m (not (%map-unfolded m)))))
+
 (commands:define-command (locate)
   "Centres the map at point, or the buffer's only map, on where this device is."
   (locate! (%map-at-point 'map:locate (views:command-view 'map:locate))))
@@ -607,6 +617,7 @@
 (ui:define-action farther (title "Farther") (icon 'remove "−") (command zoom-out))
 (ui:define-action whole (title "The whole map") (icon 'screen-full "□") (command fit))
 (ui:define-action here (title "Where this device is") (icon 'location "◎") (command locate))
+(ui:define-action unfold (title "The ground, the terrain and the layers") (icon 'layers "Map") (command toggle-switches))
 
 (define (%camera-reported client item)
   (define (field name) (cond [(assoc name item) => cdr] [else #f]))
@@ -758,7 +769,7 @@
 (tables:set! web:scripts 'map "map/map.js")
 ;; M-x cannot tell a buffer with a map given layers from any other.
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
-  (list switch-ground toggle-layer toggle-shading toggle-contours locate))
+  (list switch-ground toggle-layer toggle-shading toggle-contours toggle-switches locate))
 (keys:bind! keymap "+" zoom-in)
 (keys:bind! keymap "-" zoom-out)
 (keys:bind! keymap "0" fit)

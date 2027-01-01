@@ -15,8 +15,19 @@ const scaleNeeds = 420;
 // How near a finger or a mouse must be to take hold of a line, and how far
 // it must move for the press to be a drag. A finger covers what it aims at
 // and wobbles.
-const reach = { mouse: 8, pen: 12, touch: 18 };
+const reach = { mouse: 12, pen: 12, touch: 18 };
 const dragAfter = { mouse: 3, pen: 6, touch: 8 };
+// A map this narrow is a phone's, where the credits would cover its width.
+const narrowMap = 640;
+// On the screen, in pixels: the least between two distance marks along the
+// line and between two chevrons in it, and under which two points stand so
+// close that they are drawn small.
+const distanceSpacing = 200;
+const chevronSpacing = 130;
+const crowded = 20;
+// A run of one colour under this share of the route is too short to be told
+// from its neighbours, and only speckles the line.
+const speck = 0.006;
 // Contour steps in the units of the heights, by zoom level.
 const contourSteps = {
   metric: { 11: [200, 1000], 12: [100, 500], 13: [50, 250], 14: [20, 100] },
@@ -260,6 +271,9 @@ function recoloured(layers, c) {
 const feature = (type, coordinates, properties = {}) => ({ type: "Feature", properties, geometry: { type, coordinates } });
 const collection = (features) => ({ type: "FeatureCollection", features });
 const width = (k) => ["interpolate", ["linear"], ["zoom"], 9, 2 * k, 13, 3 * k, 17, 5.5 * k];
+// A line given as stretches is wide enough for its colour to be read and for
+// a chevron to sit in.
+const stretchWidth = (k) => ["interpolate", ["linear"], ["zoom"], 9, 3 * k, 13, 5 * k, 17, 8 * k];
 const round = { "line-cap": "round", "line-join": "round" };
 
 const empty = { runs: [], joins: collection([]), ends: collection([]), corners: [] };
@@ -329,17 +343,51 @@ function byProperty(layer, value, none) {
   return cases.length ? ["match", ["get", layer.property], ...cases, other] : other;
 }
 
+const samePlace = (a, b) => a[0] === b[0] && a[1] === b[1];
+
 // Stretches that go on from one another's end are one line, for the casing
-// under them and the arrows along it.
+// under them and the marks along it.
 function joined(features) {
   const lines = [];
   for (const { geometry } of features) {
     const last = lines.at(-1);
     const [first, ...rest] = geometry.coordinates;
-    if (last && last.at(-1)[0] === first[0] && last.at(-1)[1] === first[1]) last.push(...rest);
+    if (last && samePlace(last.at(-1), first)) last.push(...rest);
     else lines.push([...geometry.coordinates]);
   }
   return lines;
+}
+
+const metresAlong = (line) => line.reduce((sum, place, i) => (i ? sum + metresBetween(line[i - 1], place) : 0), 0);
+
+// The stretches of one colour that go on from one another, each as one line,
+// which bends without a break. With SPECKS, a stretch too short to be told
+// apart is drawn as the one beside it.
+function runsOf(features, specks, changed) {
+  const done = features.filter((one) => one.properties.state === "done");
+  const lengths = done.map((one) => metresAlong(one.geometry.coordinates));
+  const least = specks ? speck * lengths.reduce((sum, length) => sum + length, 0) : 0;
+  const goesOn = (a, b) => samePlace(a.geometry.coordinates.at(-1), b.geometry.coordinates[0]);
+  const looks = done.map((one) => one.properties);
+  for (let i = 0; i < done.length; i++) {
+    if (lengths[i] >= least) continue;
+    if (i > 0 && goesOn(done[i - 1], done[i])) looks[i] = looks[i - 1];
+    else {
+      let j = i;
+      while (lengths[j] < least && j + 1 < done.length && goesOn(done[j], done[j + 1])) j++;
+      looks[i] = done[j].properties;
+    }
+  }
+  const runs = [];
+  done.forEach((one, i) => {
+    const { colour, dimmed } = looks[i];
+    const faded = changed(one.properties);
+    const last = runs.at(-1);
+    if (last && last.properties.colour === colour && last.properties.dimmed === dimmed && last.properties.faded === faded && goesOn(last, one)) {
+      last.geometry.coordinates.push(...one.geometry.coordinates.slice(1));
+    } else runs.push(feature("LineString", [...one.geometry.coordinates], { ...(colour ? { colour } : {}), dimmed, faded }));
+  });
+  return collection(runs);
 }
 
 const pathLayer = (colour) => ({
@@ -393,19 +441,20 @@ const peakLayer = (colour, halo, units) => ({
   paint: { "text-color": colour, "text-halo-color": halo, "text-halo-width": 1.25 },
 });
 
-const lineLayers = (c) => [
-  { id: "map-line-casing", type: "line", source: "map-whole", layout: round, paint: { "line-color": c.casing, "line-width": width(1.9) } },
+// While a drag is drawn FADED, the legs it would change stand back. Round
+// ends would lie over each other there and show as beads.
+const lineLayers = (c, faded, dimming) => [
+  { id: "map-line-casing", type: "line", source: "map-whole", layout: round, paint: { "line-color": c.casing, "line-width": stretchWidth(1.8), "line-opacity": ["case", ["get", "faded"], 0.5, 1] } },
   {
     id: "map-line",
     type: "line",
-    source: "map-stretches",
-    filter: ["==", ["get", "state"], "done"],
-    layout: { "line-join": "round", "line-cap": "butt" },
-    paint: { "line-color": ["coalesce", ["get", "colour"], c.track], "line-width": width(1.15), "line-opacity": ["case", ["get", "dimmed"], 0.22, 1] },
+    source: "map-runs",
+    layout: { "line-join": "round", "line-cap": faded || dimming ? "butt" : "round" },
+    paint: { "line-color": ["coalesce", ["get", "colour"], c.track], "line-width": stretchWidth(1), "line-opacity": ["case", ["get", "dimmed"], 0.22, ["get", "faded"], 0.3, 1] },
   },
-  { id: "map-waiting", type: "line", source: "map-stretches", filter: ["==", ["get", "state"], "waiting"], paint: { "line-color": c.track, "line-width": width(0.9), "line-dasharray": [1.5, 1.2] } },
-  { id: "map-failed-casing", type: "line", source: "map-stretches", filter: ["==", ["get", "state"], "failed"], paint: { "line-color": c.casing, "line-width": width(1.7) } },
-  { id: "map-failed", type: "line", source: "map-stretches", filter: ["==", ["get", "state"], "failed"], paint: { "line-color": c.failed, "line-width": width(0.9) } },
+  { id: "map-waiting", type: "line", source: "map-stretches", filter: ["==", ["get", "state"], "waiting"], paint: { "line-color": c.track, "line-width": stretchWidth(0.75), "line-dasharray": [1.5, 1.2] } },
+  { id: "map-failed-casing", type: "line", source: "map-stretches", filter: ["==", ["get", "state"], "failed"], paint: { "line-color": c.casing, "line-width": stretchWidth(1.5) } },
+  { id: "map-failed", type: "line", source: "map-stretches", filter: ["==", ["get", "state"], "failed"], paint: { "line-color": c.failed, "line-width": stretchWidth(0.75) } },
 ];
 
 const arrowLayer = {
@@ -413,32 +462,84 @@ const arrowLayer = {
   type: "symbol",
   source: "map-arrowed",
   layout: {
-    "symbol-placement": "line",
-    "symbol-spacing": 110,
     "icon-image": "map-arrow",
+    "icon-rotate": ["get", "turn"],
     "icon-rotation-alignment": "map",
     "icon-allow-overlap": true,
     "icon-ignore-placement": true,
   },
 };
 
-// An arrow along the line it lies on, of a picture rather than a letter, so
-// that it needs no fonts from the background.
+// A chevron on a round of the casing's colour, as wide as the line it lies
+// in, of a picture rather than a letter, so that it needs no fonts from the
+// background.
 function arrowImage(c) {
-  const canvas = new OffscreenCanvas(20, 20);
+  const scale = 4;
+  const size = 16;
+  const canvas = new OffscreenCanvas(size * scale, size * scale);
   const pen = canvas.getContext("2d", { willReadFrequently: true });
-  pen.beginPath();
-  pen.moveTo(6, 4);
-  pen.lineTo(16, 10);
-  pen.lineTo(6, 16);
-  pen.closePath();
-  pen.strokeStyle = c.casing;
-  pen.lineWidth = 4;
+  pen.scale(scale, scale);
+  pen.lineCap = "round";
   pen.lineJoin = "round";
-  pen.stroke();
-  pen.fillStyle = c.text;
-  pen.fill();
-  return pen.getImageData(0, 0, 20, 20);
+  for (const [wide, colour] of [[5, c.casing], [2, c.text]]) {
+    pen.beginPath();
+    pen.moveTo(5.75, 4);
+    pen.lineTo(9.75, 8);
+    pen.lineTo(5.75, 12);
+    pen.lineWidth = wide;
+    pen.strokeStyle = colour;
+    pen.stroke();
+  }
+  return pen.getImageData(0, 0, size * scale, size * scale);
+}
+
+const boxAt = (at, w, h = w) => ({ x: at.x - w / 2, y: at.y - h / 2, w, h });
+
+const overlaps = (a, b, gap = 0) => a.x - gap < b.x + b.w && a.x + a.w + gap > b.x && a.y - gap < b.y + b.h && a.y + a.h + gap > b.y;
+
+// A line as the screen shows it, to be asked where it is a length along it,
+// and which way it goes there.
+function traced(points) {
+  const along = [0];
+  for (let i = 1; i < points.length; i++) along.push(along[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y));
+  const length = along.at(-1);
+  const at = (d) => {
+    let low = 1;
+    let high = points.length - 1;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (along[middle] < d) low = middle + 1;
+      else high = middle;
+    }
+    const a = points[low - 1];
+    const b = points[low] ?? a;
+    const share = Math.min(1, Math.max(0, (d - along[low - 1]) / (along[low] - along[low - 1] || 1)));
+    return { x: a.x + (b.x - a.x) * share, y: a.y + (b.y - a.y) * share };
+  };
+  const heading = (d, span) => {
+    const a = at(Math.max(0, d - span));
+    const b = at(Math.min(length, d + span));
+    return Math.atan2(b.y - a.y, b.x - a.x);
+  };
+  return { points, along, length, at, heading };
+}
+
+// Places every few pixels of the lines where they cross the screen, to count
+// what of them a box would cover.
+function samplesOf(traces, wide, high) {
+  const samples = [];
+  for (const { points, along } of traces) {
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      if (Math.max(a.x, b.x) < 0 || Math.min(a.x, b.x) > wide || Math.max(a.y, b.y) < 0 || Math.min(a.y, b.y) > high) continue;
+      const count = Math.max(1, Math.ceil((along[i] - along[i - 1]) / 4));
+      for (let j = 0; j < count; j++) {
+        samples.push({ x: a.x + ((b.x - a.x) * j) / count, y: a.y + ((b.y - a.y) * j) / count, d: along[i - 1] + ((along[i] - along[i - 1]) * j) / count });
+      }
+    }
+  }
+  return samples;
 }
 
 const shapeOf = (layer, c) => ({
@@ -453,7 +554,7 @@ const shapeOf = (layer, c) => ({
 
 // GROUND is "", "streets", "aerial" or one of the backgrounds; DRAWN holds
 // the stretches, TERRAIN the source of heights once it is wanted and here.
-function styleOf({ background, data, c, asked: { shares, stretch } = {}, ground = "", backgrounds = [], layers = [], stretches = [], preview = [], terrain = null, shown = [], units = "metric", arrows = false }) {
+function styleOf({ background, data, c, asked: { shares, stretch } = {}, ground = "", backgrounds = [], layers = [], stretches = [], brought = "", preview = [], changed = () => false, terrain = null, shown = [], units = "metric", arrows = null }) {
   const colour = ["coalesce", ["get", "colour"], c.track];
   const clear = stretch ? 0.5 : 1;
   const source = (geojson) => ({ type: "geojson", data: geojson });
@@ -472,7 +573,9 @@ function styleOf({ background, data, c, asked: { shares, stretch } = {}, ground 
   const contours = terrain && shown.includes("contours") && background?.glyphs;
   const contourColour = picture ? c.aerialText : c.contour;
   const halo = picture ? c.aerialHalo : c.land;
-  const whole = joined(stretches.filter((stretched) => stretched.properties.state === "done"));
+  // The faded casing goes first, under the casing of what stays.
+  const done = stretches.filter((stretched) => stretched.properties.state === "done");
+  const whole = [true, false].flatMap((faded) => joined(done.filter((one) => changed(one.properties) === faded)).map((line) => feature("LineString", line, { faded })));
   return {
     version: 8,
     ...(background?.glyphs ? { glyphs: background.glyphs } : {}),
@@ -499,8 +602,9 @@ function styleOf({ background, data, c, asked: { shares, stretch } = {}, ground 
       "map-joins": source(data.joins),
       "map-ends": source(data.ends),
       "map-stretches": source(collection(stretches)),
-      "map-whole": source(collection(whole.map((line) => feature("LineString", line)))),
-      "map-arrowed": source(collection((whole.length ? whole : data.runs.filter((run) => run.length > 1)).map((line) => feature("LineString", line)))),
+      "map-whole": source(collection(whole)),
+      "map-runs": source(runsOf(stretches, brought === "", changed)),
+      "map-arrowed": source(collection(arrows ?? [])),
       "map-drag": source(collection(preview)),
     },
     layers: [
@@ -529,9 +633,10 @@ function styleOf({ background, data, c, asked: { shares, stretch } = {}, ground 
           "circle-stroke-width": ["match", ["get", "end"], 0, 2, 1, 3, 1.5],
         },
       },
-      ...(stretches.length ? lineLayers(c) : []),
+      ...(stretches.length ? lineLayers(c, preview.length > 0, brought !== "") : []),
       ...(arrows ? [arrowLayer] : []),
-      { id: "map-drag", type: "line", source: "map-drag", paint: { "line-color": c.track, "line-width": width(0.9), "line-dasharray": [1.5, 1.2] } },
+      { id: "map-drag-casing", type: "line", source: "map-drag", layout: round, paint: { "line-color": c.casing, "line-width": 5 } },
+      { id: "map-drag", type: "line", source: "map-drag", paint: { "line-color": c.track, "line-width": 2.5, "line-dasharray": [2.4, 1.6] } },
     ],
   };
 }
@@ -569,6 +674,7 @@ rocket("tuna-map", {
     heights: string.default(""),
     buttons: json.default(() => []),
     drags: string.default("0"),
+    unfolded: string.default(""),
     ground: string.default(""),
     switches: string.default(""),
     layers: json.default(() => []),
@@ -607,12 +713,15 @@ rocket("tuna-map", {
     let terrainFailed = false;
     // The dashed lines of a drag in progress, which a paint keeps.
     let preview = [];
+    let changing;
+    // The credits fill in as the sources load, after the names were placed.
+    const creditsSized = new ResizeObserver(() => thin());
     let press = null;
     // Set where a press has been dealt with, so the click that follows it
     // is nobody's.
     let swallow = false;
     let marks = [];
-    let marksDrawn = null;
+    let chevrons = [];
     let handle = null;
     let here = null;
     let dragsDrawn = null;
@@ -674,11 +783,13 @@ rocket("tuna-map", {
           backgrounds: props.backgrounds,
           layers: shownLayers(),
           stretches: drawn,
+          brought: props.out,
           preview,
+          changed: changing,
           terrain,
           shown: props.terrain,
           units: props.units,
-          arrows: props.details.includes("arrows"),
+          arrows: props.details.includes("arrows") ? chevrons : null,
         }),
         { diff: true },
       );
@@ -695,12 +806,22 @@ rocket("tuna-map", {
 
     const attribute = () => {
       const credited = background || props.ground === "aerial" || props.backgrounds.some((other) => other.name === props.ground) || shownLayers().length > 0 || (terrain && props.terrain.some((name) => name !== "peaks"));
-      if (credited && !attribution) {
-        attribution = new lib.AttributionControl({ compact: false });
-        map.addControl(attribution, "bottom-right");
-      } else if (!credited && attribution) {
+      const compact = canvas.clientWidth <= narrowMap;
+      if (attribution && (!credited || attribution.options.compact !== compact)) {
         map.removeControl(attribution);
         attribution = null;
+      }
+      if (credited && !attribution) {
+        attribution = new lib.AttributionControl({ compact });
+        map.addControl(attribution, "bottom-right");
+        // MapLibre opens compact credits when it first makes them compact,
+        // which it leaves alone where they are already.
+        if (compact) {
+          const credits = canvas.querySelector(".maplibregl-ctrl-attrib");
+          credits.classList.add("maplibregl-compact");
+          credits.classList.remove("maplibregl-compact-show");
+          credits.removeAttribute("open");
+        }
       }
       followScale();
     };
@@ -855,7 +976,6 @@ rocket("tuna-map", {
           data = dataOf(tracks);
           flatten();
           thin();
-          followMarks();
           trackFailed = false;
           paint();
           say();
@@ -877,7 +997,7 @@ rocket("tuna-map", {
       given = features;
       colourStretches();
       flatten();
-      followMarks();
+      thin();
       paint();
       say();
     };
@@ -920,7 +1040,7 @@ rocket("tuna-map", {
       const now = JSON.stringify([props.details, props.units, props.terrain]);
       if (now === detailed) return;
       detailed = now;
-      followMarks();
+      thin();
       paint();
       attribute();
     };
@@ -952,30 +1072,164 @@ rocket("tuna-map", {
       );
     };
 
-    // Marks at round distances along the lines, left out where a stretch is
-    // not worked out, since no distance past it is known.
-    const followMarks = () => {
-      for (const mark of marks) mark.remove();
-      marks = [];
-      if (!props.details.includes("distances") || given.some((one) => one.properties.state !== null)) return;
-      const lines = given.length ? joined(given) : data.runs;
-      const lengths = lines.map((line) => line.reduce((sum, place, i) => (i ? sum + metresBetween(line[i - 1], place) : 0), 0));
+    // What stands over the map, in the canvas's pixels.
+    const controls = () => {
+      const from = canvas.getBoundingClientRect();
+      const around = host.closest(".map-place") ?? host.parentElement;
+      return [...around.querySelectorAll(".map-switch-group, .map-group, .map-controls > *, .maplibregl-ctrl")]
+        .map((control) => control.getBoundingClientRect())
+        .filter((box) => box.width)
+        .map((box) => ({ x: box.x - from.x, y: box.y - from.y, w: box.width, h: box.height }));
+    };
+
+    const inside = (at, margin) => at.x >= margin && at.y >= margin && at.x <= canvas.clientWidth - margin && at.y <= canvas.clientHeight - margin;
+
+    const covered = (samples, box) => samples.filter((p) => p.x > box.x - 2 && p.x < box.x + box.w + 2 && p.y > box.y - 1 && p.y < box.y + box.h + 1).length;
+
+    // Of eight places round a point, the first that covers least of the line
+    // and nothing else. Returns the box taken, or null where the name has no
+    // room and NEEDED is false.
+    const placeName = (marker, samples, taken, needed) => {
+      const pin = marker.getElement();
+      const name = pin.querySelector(".map-pin-name");
+      const at = map.project(marker.getLngLat());
+      const { offsetWidth: w, offsetHeight: h } = name;
+      const half = pin.offsetWidth / 2;
+      const off = half + 5;
+      const places = [[off, -h / 2], [-off - w, -h / 2], [-w / 2, -off - h], [-w / 2, off], [half - w, -off - h], [half - w, off], [-half, -off - h], [-half, off]];
+      const best = places
+        .map(([x, y], i) => {
+          const box = { x: at.x + x, y: at.y + y, w, h };
+          const out = box.x < 6 || box.y < 6 || box.x + w > canvas.clientWidth - 6 || box.y + h > canvas.clientHeight - 6;
+          const clash = out || taken.some((other) => overlaps(box, other, 2));
+          return { x, y, box, clash, cost: i * 1.5 + covered(samples, box) * 2 + (clash ? 999 : 0) };
+        })
+        .sort((a, b) => a.cost - b.cost)[0];
+      name.style.setProperty("--map-name-x", `${Math.round(best.x)}px`);
+      name.style.setProperty("--map-name-y", `${Math.round(best.y)}px`);
+      const shown = needed || !best.clash;
+      pin.toggleAttribute("data-unnamed", !shown);
+      return shown ? best.box : null;
+    };
+
+    // A mark at a distance along the line: a figure beside it on the side
+    // with less of the line under it, and a tick from the line to the figure.
+    const markDistance = (place, trace, d, text, samples, taken) => {
+      const at = trace.at(d);
+      if (!inside(at, 8) || taken.some((other) => overlaps(boxAt(at, 12), other, 3))) return;
+      const figure = element("map-distance", text);
+      canvas.append(figure);
+      const { offsetWidth: w, offsetHeight: h } = figure;
+      figure.remove();
+      const turn = trace.heading(d, 10);
+      const best = [1, -1]
+        .map((side) => {
+          const nx = -Math.sin(turn) * side;
+          const ny = Math.cos(turn) * side;
+          const off = 10 + (Math.abs(nx) * w) / 2 + (Math.abs(ny) * h) / 2;
+          const box = boxAt({ x: at.x + nx * off, y: at.y + ny * off }, w, h);
+          const cost = covered(samples, box) * 2 + (taken.some((other) => overlaps(box, other, 2)) ? 999 : 0);
+          return { box, cost, off: [Math.round(nx * off), Math.round(ny * off)], tick: [nx * 6, ny * 6] };
+        })
+        .sort((a, b) => a.cost - b.cost)[0];
+      if (best.cost > 20) return;
+      const tick = new lib.Marker({ element: element("map-tick"), offset: best.tick, rotation: (turn * 180) / Math.PI });
+      marks.push(tick.setLngLat(place).addTo(map), new lib.Marker({ element: figure, offset: best.off }).setLngLat(place).addTo(map));
+      taken.push(best.box, boxAt(at, 14));
+    };
+
+    // Round distances along the lines, left out where a stretch is not worked
+    // out, since no distance past it is known.
+    const markDistances = (lines, traces, samples, taken) => {
       const unit = unitLength[props.units];
-      const total = lengths.reduce((sum, length) => sum + length, 0) / unit;
-      const every = [1, 2, 5, 10, 20, 50, 100].find((step) => total / step <= 12) ?? 200;
+      const total = lines.reduce((sum, line) => sum + metresAlong(line), 0) / unit;
+      const pixels = traces.reduce((sum, trace) => sum + trace.length, 0);
+      const every = [1, 2, 5, 10, 20, 50, 100, 200].find((step) => (step * pixels) / total >= distanceSpacing) ?? 500;
       let next = every;
       let along = 0;
-      for (const line of lines) {
+      lines.forEach((line, n) => {
+        const trace = traces[n];
         for (let i = 1; i < line.length; i++) {
           const step = metresBetween(line[i - 1], line[i]) / unit;
           while (along + step >= next && next < total - 0.2) {
             const share = step ? (next - along) / step : 0;
             const place = [line[i - 1][0] + (line[i][0] - line[i - 1][0]) * share, line[i - 1][1] + (line[i][1] - line[i - 1][1]) * share];
-            marks.push(new lib.Marker({ element: element("map-distance", String(next)) }).setLngLat(place).addTo(map));
+            const d = trace.along[i - 1] + (trace.along[i] - trace.along[i - 1]) * share;
+            markDistance(place, trace, d, `${next} ${props.units === "imperial" ? "mi" : "km"}`, samples, taken);
             next += every;
           }
           along += step;
         }
+      });
+    };
+
+    // Chevrons in the line where it runs straight, so that none points off it
+    // at a bend, and not where it lies on itself, which would point two ways.
+    const chevronsOf = (traces, samples, taken) => {
+      const found = [];
+      const spots = [];
+      for (const trace of traces) {
+        for (let d = 48; d < trace.length - 24; ) {
+          const at = trace.at(d);
+          const turn = inside(at, 0) && trace.heading(d, 12);
+          const fits =
+            turn !== false &&
+            [-12, -9, -6, -3, 3, 6, 9, 12].every((k) => {
+              const near = trace.at(Math.max(0, d + k));
+              return Math.abs((near.y - at.y) * Math.cos(turn) - (near.x - at.x) * Math.sin(turn)) < 1.25;
+            }) &&
+            !taken.some((other) => overlaps(boxAt(at, 14), other, 4)) &&
+            !spots.some((other) => Math.hypot(other.x - at.x, other.y - at.y) < 40) &&
+            !samples.some((other) => Math.abs(other.d - d) >= 30 && Math.hypot(other.x - at.x, other.y - at.y) < 6);
+          if (!fits) {
+            d += 6;
+            continue;
+          }
+          spots.push(at);
+          found.push(feature("Point", map.unproject([at.x, at.y]).toArray(), { turn: (turn * 180) / Math.PI }));
+          d += chevronSpacing;
+        }
+      }
+      return found;
+    };
+
+    // The names first, then the distances, then the chevrons, each keeping
+    // off what came before. The point pointed at says more, placed last, so
+    // that pointing moves nothing else.
+    const arrange = () => {
+      for (const mark of marks) mark.remove();
+      marks = [];
+      const pins = points.filter((marker) => marker.pinned);
+      const done = given.every((one) => one.properties.state === null);
+      const lines = (given.length ? joined(given.filter((one) => one.properties.state === null)) : data.runs).filter((line) => line.length > 1);
+      const traces = lines.map((line) => traced(line.map((place) => map.project(place))));
+      const samples = samplesOf(traces, canvas.clientWidth, canvas.clientHeight);
+      const taken = [...controls(), ...pins.map((marker) => boxAt(map.project(marker.getLngLat()), marker.getElement().offsetWidth, marker.getElement().offsetHeight))];
+      const chosen = (marker) => marker.getElement().hasAttribute("data-current");
+      const names = new Map();
+      for (const marker of [...pins].sort((a, b) => Number(chosen(b)) - Number(chosen(a)))) {
+        const name = marker.getElement().querySelector(".map-pin-name");
+        name.textContent = marker.name ?? "";
+        if (!marker.name) {
+          marker.getElement().setAttribute("data-unnamed", "");
+          continue;
+        }
+        const box = placeName(marker, samples, taken, chosen(marker));
+        if (box) {
+          names.set(marker, box);
+          taken.push(box);
+        }
+      }
+      // While a point or the line is in hand, what would change says nothing.
+      const still = !press?.dragging;
+      if (still && done && props.details.includes("distances")) markDistances(lines, traces, samples, taken);
+      chevrons = still && props.details.includes("arrows") ? chevronsOf(traces, samples, taken) : [];
+      map.getSource("map-arrowed")?.setData(collection(chevrons));
+      const pointedAt = pins.find((marker) => marker.getElement().hasAttribute("data-pointed"));
+      if (pointedAt && still && has("drag") && pointedAt.key !== undefined) {
+        const name = pointedAt.getElement().querySelector(".map-pin-name");
+        name.append(Object.assign(document.createElement("small"), { textContent: "drag to move" }));
+        placeName(pointedAt, samples, taken.filter((box) => box !== names.get(pointedAt)), true);
       }
     };
 
@@ -1020,10 +1274,7 @@ rocket("tuna-map", {
         }
         return b;
       });
-      // A narrow map with tools of its own shows its switches once asked.
-      const more = Object.assign(document.createElement("button"), { type: "button", tabIndex: -1, className: "map-more", textContent: "Map", title: "The ground, the terrain and the layers" });
       switches.replaceChildren(
-        ...(props.buttons.length ? [group(more)] : []),
         ...(grounded ? [group(...choices.map(([name, label]) => button({ ground: name }, label, name, ground() === name)))] : []),
         ...(terrainButtons.length ? [group(...terrainButtons)] : []),
         ...(layers.length ? [group(...layers.map((layer) => button({ layer: layer.name }, layer.label, layer.name, props.shown.includes(layer.name))))] : []),
@@ -1032,7 +1283,6 @@ rocket("tuna-map", {
     };
     switches.addEventListener("click", (event) => {
       const b = event.target.closest("button");
-      if (b?.classList.contains("map-more")) return void switches.toggleAttribute("data-open");
       if (b) host.dispatchEvent(new CustomEvent("map-switch", { bubbles: true, detail: { ...b.dataset } }));
     });
 
@@ -1056,10 +1306,14 @@ rocket("tuna-map", {
     const outlines = document.createElement("style");
     host.append(outlines);
     let outlined = null;
+    const markPointed = () => {
+      for (const marker of points) marker.getElement().toggleAttribute("data-pointed", outlined !== null && String(marker.key) === outlined);
+    };
     const outline = (key) => {
       if (key === outlined) return;
       outlined = key;
-      for (const marker of points) marker.getElement().toggleAttribute("data-pointed", key !== null && String(marker.key) === key);
+      markPointed();
+      if (points.some((marker) => marker.pinned)) arrange();
       outlines.textContent = key === null ? "" : `[data-map-point="${CSS.escape(key)}"]:not(.map-point, [aria-current]) { background-color: var(--map-pointed-background, color-mix(in oklab, var(--tuna-text) 9%, transparent)); }`;
     };
     const over = (event) => {
@@ -1079,52 +1333,39 @@ rocket("tuna-map", {
         if (same) return same;
         const [longitude, latitude, text, key, name, look] = given;
         const pinned = given.length > 4;
-        const label = element(pinned ? "map-point map-pin" : "map-point", text);
+        const label = element(pinned ? "map-point map-pin" : "map-point", pinned ? "" : text);
         if (key !== undefined) label.dataset.mapPoint = key;
-        if (look) label.dataset.look = look;
-        if (name) label.append(element("map-pin-name", name));
+        if (pinned) {
+          label.dataset.look = look;
+          // A mark is a shape, so its text is only what it is called.
+          label.setAttribute("role", "img");
+          label.setAttribute("aria-label", text);
+          label.append(element("map-reach"), element("map-pin-name"));
+        }
         const marker = new lib.Marker({ element: label }).setLngLat([longitude, latitude]).addTo(map);
         marker.point = point;
         marker.key = key;
         marker.pinned = pinned;
+        marker.name = name;
+        marker.look = look;
         marker.given = [longitude, latitude];
         return marker;
       });
       for (const markers of old.values()) for (const marker of markers) marker.remove();
+      markPointed();
       thin();
     };
 
     // Labels would lie over each other, so one without room at this zoom,
     // beside a track's ends and the labels before it, is drawn as a dot. The
     // selected point's label comes first and always shows.
-    // A pin is never a dot; its name shows where there is room for it.
-    const nameThem = () => {
-      const pins = points.filter((marker) => marker.pinned);
-      const kept = pins.map((marker) => ({ box: marker.getElement().getBoundingClientRect() }));
-      const named = pins.filter((marker) => marker.getElement().querySelector(".map-pin-name"));
-      // A name that would run off the map's end stands at the pin's start.
-      const right = canvas.getBoundingClientRect().right;
-      for (const marker of named) {
-        const box = marker.getElement();
-        box.removeAttribute("data-unnamed");
-        box.removeAttribute("data-before");
-      }
-      for (const marker of named) {
-        const box = marker.getElement();
-        box.toggleAttribute("data-before", box.querySelector(".map-pin-name").getBoundingClientRect().right > right);
-      }
-      const boxes = new Map(named.map((marker) => [marker, marker.getElement().querySelector(".map-pin-name").getBoundingClientRect()]));
-      named.sort((a, b) => Number(b.getElement().hasAttribute("data-current")) - Number(a.getElement().hasAttribute("data-current")));
-      for (const marker of named) {
-        const mine = boxes.get(marker);
-        const free = kept.every(({ box }) => box.right <= mine.left || box.left >= mine.right || box.bottom <= mine.top || box.top >= mine.bottom);
-        marker.getElement().toggleAttribute("data-unnamed", !free);
-        if (free) kept.push({ box: mine });
-      }
-    };
-
     const thin = () => {
-      nameThem();
+      const pins = points.filter((marker) => marker.pinned);
+      const stood = pins.map((marker) => map.project(marker.getLngLat()));
+      pins.forEach((marker, i) => {
+        const near = stood.some((other, j) => j !== i && Math.hypot(other.x - stood[i].x, other.y - stood[i].y) < crowded);
+        marker.getElement().toggleAttribute("data-small", near && marker.look === "way");
+      });
       const kept = data.corners.map((corner) => ({ at: map.project(corner), half: 5, high: 5 }));
       const boxes = points.filter((marker) => !marker.pinned).map((marker) => marker.getElement());
       const labels = points.filter((marker) => !marker.pinned);
@@ -1142,12 +1383,14 @@ rocket("tuna-map", {
         boxes[i].toggleAttribute("data-dot", !free);
         if (free) kept.push({ at, half, high });
       }
+      arrange();
     };
 
     const followMarker = () => {
       const { place, unsure } = wanted();
       const at = place ?? (props.marker.length ? props.marker : null);
       dot.getElement().toggleAttribute("data-unsure", Boolean(unsure));
+      dot.getElement().toggleAttribute("data-passing", Boolean(place));
       if (at) dot.setLngLat(at).addTo(map);
       else dot.remove();
     };
@@ -1162,9 +1405,11 @@ rocket("tuna-map", {
     const fitBox = (box, duration) => {
       if (canvas.clientWidth === 0 || canvas.clientHeight === 0) return false;
       const [west, south, east, north] = box;
-      // Room for the buttons over the map.
+      // Room for the buttons over the map, which a narrow one has more of at
+      // its end than its start.
+      const side = Math.min(56, canvas.clientWidth / 11);
       const padding = props.buttons.length
-        ? { top: 72, bottom: 44, left: Math.min(56, canvas.clientWidth / 11), right: Math.min(56, canvas.clientWidth / 11) }
+        ? { top: 72, bottom: 44, left: side, right: canvas.clientWidth <= narrowMap ? 70 : side }
         : Math.min(56, canvas.clientWidth / 9, canvas.clientHeight / 9);
       map.fitBounds([[west, south], [east, north]], { padding, maxZoom: 16, duration }, notByHand);
       return true;
@@ -1235,8 +1480,10 @@ rocket("tuna-map", {
       for (const marker of points) marker.setLngLat(marker.given);
       if (preview.length) {
         preview = [];
+        changing = undefined;
         handle.remove();
         paint();
+        thin();
       }
     };
 
@@ -1253,6 +1500,7 @@ rocket("tuna-map", {
       followTerrain();
       followDetails();
       followSwitches();
+      switches.toggleAttribute("data-open", props.unfolded === "yes");
       followScale();
       followGestures();
       followCamera();
@@ -1284,6 +1532,7 @@ rocket("tuna-map", {
       "heights",
       "buttons",
       "drags",
+      "unfolded",
       "bounds",
       "points",
       "selected",
@@ -1363,10 +1612,16 @@ rocket("tuna-map", {
       for (const { geometry, properties } of given) {
         const { from, to } = properties;
         if (from === marker.key && to !== null) found.set(to, endOf(to, geometry.coordinates.at(-1)));
-        if (to === marker.key && from !== null && !found.has(from)) found.set(from, endOf(from, geometry.coordinates[0]));
+        // A loop ends where it starts, at a point with no mark of its own.
+        const closes = marker.look === "both" && to !== null && !markerOf(to);
+        if ((to === marker.key || closes) && from !== null && !found.has(from)) found.set(from, endOf(from, geometry.coordinates[0]));
       }
       return [...found.values()];
     };
+
+    // The dashed lines stand in for these legs alone; the rest stays as it is.
+    const changedBy = ({ marker, hit }) => ({ from, to }) =>
+      hit ? from === hit.from && to === hit.to : from === marker.key || to === marker.key || (marker.look === "both" && to !== null && !markerOf(to));
 
     const showPreview = () => {
       map.getSource("map-drag")?.setData(collection(preview));
@@ -1377,32 +1632,65 @@ rocket("tuna-map", {
       window.removeEventListener("pointermove", dragged, true);
       window.removeEventListener("pointerup", released, true);
       window.removeEventListener("pointercancel", cancelPress, true);
+      window.removeEventListener("pointerdown", pressedElsewhere, true);
+      window.removeEventListener("keydown", abandoned, true);
+      canvas.removeAttribute("data-dragging");
+      for (const marker of points) marker.getElement().removeAttribute("data-dragged");
+      handle.getElement().removeAttribute("data-dragged");
     };
 
     function cancelPress() {
       if (!press) return;
-      if (press.dragging) {
-        press.marker?.setLngLat(press.marker.given);
-        handle.remove();
-        preview = [];
-        showPreview();
-      }
+      const { dragging, marker } = press;
       endPress();
+      if (!dragging) return;
+      // The button may still be down, and its release would press what is
+      // under it.
+      swallow = true;
+      if (marker) (markerOf(marker.key) ?? marker).setLngLat(marker.given);
+      handle.remove();
+      preview = [];
+      changing = undefined;
+      paint();
+      thin();
+    }
+
+    // A second finger, wherever it lands; one on the map is the host's to see.
+    function pressedElsewhere(event) {
+      if (!host.contains(event.target)) cancelPress();
+    }
+
+    // A drag's Escape or C-g is not Tuna's: taken at the window as the event
+    // goes down, which is before keys and views listen.
+    function abandoned(event) {
+      const quits = event.key === "Escape" || (event.key === "g" && event.ctrlKey && !event.altKey && !event.metaKey);
+      if (!quits || !press?.dragging) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      cancelPress();
     }
 
     function dragged(event) {
       if (!press || event.pointerId !== press.id) return;
-      if (!press.dragging && Math.hypot(event.clientX - press.x, event.clientY - press.y) <= dragAfter[press.pointer]) return;
+      const starts = !press.dragging;
+      if (starts && Math.hypot(event.clientX - press.x, event.clientY - press.y) <= dragAfter[press.pointer]) return;
       press.dragging = true;
       // A release outside the window sends no pointerup.
       if (press.pointer === "mouse" && event.buttons === 0) return cancelPress();
       const at = map.unproject(pointerAt(event)).wrap();
       press.place = [at.lng, at.lat];
       // A screen may have drawn the point's marker anew.
-      if (press.marker) (markerOf(press.marker.key) ?? press.marker).setLngLat(at);
-      else handle.setLngLat(at).addTo(map);
+      const inHand = press.marker ? (markerOf(press.marker.key) ?? press.marker) : handle;
+      inHand.setLngLat(at);
+      if (!press.marker) handle.addTo(map);
+      inHand.getElement().setAttribute("data-dragged", "");
+      canvas.setAttribute("data-dragging", "");
       preview = neighbours(press).map((from) => feature("LineString", [from, press.place]));
-      showPreview();
+      if (starts) {
+        changing = changedBy(press);
+        paint();
+        thin();
+      } else showPreview();
     }
 
     // The click a press stands for: a plain one for the buffer, which selects
@@ -1436,7 +1724,21 @@ rocket("tuna-map", {
       tellOf("map-drag", done.marker ? { key: done.marker.key, place: done.place } : { line: true, from: done.hit.from, to: done.hit.to, place: done.place });
     }
 
-    const pressable = (target) => !target.closest("a, button, summary, .map-switches, .maplibregl-ctrl");
+    const pressable = (target) => !target.closest("a, button, summary, .map-switches, .map-distance, .maplibregl-ctrl");
+
+    // The point a press is on. The areas to grab of pins that stand close
+    // lie over each other, so of those the nearest is meant.
+    const markerUnder = (event) => {
+      const label = event.target.closest(".map-point[data-map-point]");
+      if (!label) return undefined;
+      if (!label.classList.contains("map-pin")) return points.find((marker) => marker.getElement() === label);
+      const [x, y] = pointerAt(event);
+      const from = (marker) => {
+        const at = map.project(marker.getLngLat());
+        return Math.hypot(at.x - x, at.y - y);
+      };
+      return points.filter((marker) => marker.pinned && marker.key !== undefined).reduce((a, b) => (from(b) < from(a) ? b : a));
+    };
 
     host.addEventListener(
       "pointerdown",
@@ -1445,14 +1747,15 @@ rocket("tuna-map", {
         // A second finger makes it the map's own pinch.
         if (press) return cancelPress();
         if (!map || !has("drag") || event.button !== 0 || !event.isPrimary || !pressable(event.target)) return;
-        const label = event.target.closest(".map-point[data-map-point]");
-        const marker = label && points.find((one) => one.getElement() === label);
+        const marker = markerUnder(event);
         const hit = !marker && hitLine(pointerAt(event), reach[event.pointerType] ?? reach.mouse);
         if (!marker && !hit) return;
         press = { id: event.pointerId, pointer: event.pointerType in reach ? event.pointerType : "mouse", x: event.clientX, y: event.clientY, marker, hit, dragging: false };
         window.addEventListener("pointermove", dragged, true);
         window.addEventListener("pointerup", released, true);
         window.addEventListener("pointercancel", cancelPress, true);
+        window.addEventListener("pointerdown", pressedElsewhere, true);
+        window.addEventListener("keydown", abandoned, true);
       },
       true,
     );
@@ -1508,8 +1811,8 @@ rocket("tuna-map", {
       if (!event.isTrusted || event.detail !== 1 || !down) return;
       if (Math.hypot(event.clientX - down[0], event.clientY - down[1]) > clickDistance) return;
       if (!pressable(event.target)) return;
-      const label = event.target.closest(".map-point[data-map-point]");
-      if (label) return pressPoint(event, points.find((marker) => marker.getElement() === label)?.key);
+      const marker = markerUnder(event);
+      if (marker) return pressPoint(event, marker.key);
       if (!has("press")) return clickBuffer(event, false);
       const hit = hitLine(pointerAt(event), reach[event.pointerType] ?? reach.mouse);
       if (hit) return pressLine(event, hit);
@@ -1526,6 +1829,7 @@ rocket("tuna-map", {
       document.removeEventListener("mouseover", over);
       followers.delete(host.id);
       cancelPress();
+      creditsSized.disconnect();
       map?.remove();
     });
 
@@ -1566,7 +1870,7 @@ rocket("tuna-map", {
         handle = new lib.Marker({ element: element("map-handle") });
         here = new lib.Marker({ element: element("map-here") });
         map.on("style.load", () => {
-          if (!map.hasImage("map-arrow")) map.addImage("map-arrow", arrowImage(colours), { pixelRatio: 2 });
+          if (!map.hasImage("map-arrow")) map.addImage("map-arrow", arrowImage(colours), { pixelRatio: 4 });
         });
         map.once("style.load", () => {
           styleReady = true;
@@ -1594,6 +1898,7 @@ rocket("tuna-map", {
           if (!event.byComponent) handMoving = true;
         });
         map.on("moveend", (event) => {
+          thin();
           // A hand cuts the component's own move off, whose end is not the
           // end of the hand's.
           if (event.byComponent) return void tell(false);
@@ -1608,15 +1913,14 @@ rocket("tuna-map", {
             if (props.camera.fit && (props.follows || !fitted)) fit(0);
             else if (pendingBox && fitBox(pendingBox, 0)) pendingBox = null;
           }
-          followScale();
+          attribute();
           thin();
         });
-        map.on("zoomend", thin);
         map.on("mousemove", (event) => {
           point(nearest(event.point));
           if (press || !has("drag")) return;
-          const onPoint = event.originalEvent.target.closest(".map-point");
-          const hit = onPoint ? null : hitLine([event.point.x, event.point.y], reach.mouse);
+          const onMark = event.originalEvent.target.closest(".map-point, .map-distance");
+          const hit = onMark ? null : hitLine([event.point.x, event.point.y], reach.mouse);
           canvas.toggleAttribute("data-grab", Boolean(hit));
           if (hit) handle.setLngLat(hit.place).addTo(map);
           else handle.remove();
@@ -1626,8 +1930,13 @@ rocket("tuna-map", {
           point(null);
           if (!press) handle.remove();
         });
+        creditsSized.observe(canvas.querySelector(".maplibregl-ctrl-bottom-right"));
         follow();
         tell(false);
+        // Names and distances are measured, in a font that may come later.
+        document.fonts.ready.then(() => {
+          if (!disposed) thin();
+        });
       },
       () => {
         library = null;

@@ -546,9 +546,9 @@
              (and (not (and loop? (= i (- count 1))))
                   (map:pin (car (%get p 'position)) (cdr (%get p 'position)) (number->string (+ i 1)) i (%get p 'name)
                     (cond [(%get p 'far) 'failed]
-                          [(= i 0) 'first]
+                          [(= i 0) (if loop? 'both 'first)]
                           [(and (= i (- count 1)) (not loop?)) 'last]
-                          [else #f]))))
+                          [else 'way]))))
         points (iota count)))))
 
 (define (%show-on-map! line points)
