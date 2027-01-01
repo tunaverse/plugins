@@ -123,6 +123,10 @@
     (check-equal? '(0 1) (map car (routes/screen:picture-stops picture))))
   (check (not (string=? "New route" (field 'title (routes/model:plan! (list a lake) 'hiking))))))
 
+(test "every point of a run off any way is found, the route's last one too"
+  (routes/model:plan! (list a '(6.55 . 46.45) '(6.55 . 46.451)) 'hiking)
+  (check-equal? '(#f #t #t) (map (lambda (p) (and (field 'far p) #t)) (routes/model:points))))
+
 (test "the points off any way move to the nearest ways in one gesture"
   (routes/model:plan! (list a '(6.55 . 46.45) b '(6.55 . 46.451)) 'hiking)
   (let ([before (positions)])

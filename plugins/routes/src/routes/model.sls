@@ -105,26 +105,38 @@
       (apply format (condition-message c) (if (and (format-condition? c) (irritants-condition? c)) (condition-irritants c) '()))
       (format "~s" c)))
 
-(define (%failed reason end metres nearest message)
-  (vector 'failed reason end metres nearest message))
+(define (%failed reason detail message)
+  (vector 'failed reason detail message))
+
+(define (%far-end end position)
+  (let ([nearest (guard (c [(brouter:failed? c) #f]) (brouter:nearest position))])
+    (list end (and nearest (brouter:distance position nearest)) nearest)))
+
+;; The engine names only the first end it cannot match, so after a refused
+;; start the other end is asked about as the start of the way back.
+(define (%unmatched? from to sport preferences)
+  (guard (c [(brouter:failed? c) (eq? (brouter:failed-reason c) 'far-from)])
+    (brouter:route from to sport preferences)
+    #f))
 
 (define (%work leg from to sport preferences)
   (guard (c [(brouter:failed? c)
              (let ([reason (brouter:failed-reason c)])
                (case reason
                  [(far-from far-to)
-                  (let* ([end (if (eq? reason 'far-from) from to)]
-                         [nearest (guard (c [(brouter:failed? c) #f]) (brouter:nearest end))])
-                    (%failed 'far (if (eq? reason 'far-from) 'from 'to) (and nearest (brouter:distance end nearest)) nearest
-                      "No way is near this point"))]
+                  (let ([ends (cond
+                                [(eq? reason 'far-to) (list (%far-end 'to to))]
+                                [(%unmatched? to from sport preferences) (list (%far-end 'from from) (%far-end 'to to))]
+                                [else (list (%far-end 'from from))])])
+                    (%failed 'far ends "No way is near this point"))]
                  ;; What is wanted can be more than the positions tell.
-                 [(missing) (%failed reason (brouter:failed-detail c) #f #f (condition-message c))]
-                 [else (%failed reason #f #f #f (condition-message c))]))]
+                 [(missing) (%failed reason (brouter:failed-detail c) (condition-message c))]
+                 [else (%failed reason #f (condition-message c))]))]
             [(and (not (cancelled? c)) (not (warning-only? c)))
-             (%failed 'engine #f #f #f (%reason-of c))])
+             (%failed 'engine #f (%reason-of c))])
     (cond
       [(or (eq? leg 'straight) (eq? sport 'hand)) (%straight from to)]
-      [(given? leg) (%failed 'engine #f #f #f "The line kept for this stretch is gone")]
+      [(given? leg) (%failed 'engine #f "The line kept for this stretch is gone")]
       [else
        (let ([way (brouter:route from to sport preferences)])
          (vector 'done (brouter:way-longitude way) (brouter:way-latitude way) (brouter:way-height way)
@@ -277,7 +289,7 @@
             (map (lambda (key)
                    (cond [(assoc key (cdr route)) => cdr]
                          ;; Else the page would say it is being worked out.
-                         [else (%failed 'unsaved #f #f #f "It had none when the route was saved")]))
+                         [else (%failed 'unsaved #f "It had none when the route was saved")]))
               (stretch-keys state)))))
       (values %state (%results-of %state))))
 
@@ -353,7 +365,7 @@
          (list (cons 'kind (cond [(given? leg) 'given] [(eq? leg 'straight) 'straight] [(eq? (state-sport state) 'hand) 'straight] [else 'routed]))
                (cons 'state (cond [(not result) 'working] [(%done? result) 'done] [else 'failed]))
                (cons 'reason (and result (not (%done? result)) (vector-ref result 1)))
-               (cons 'message (and result (not (%done? result)) (vector-ref result 5)))
+               (cons 'message (and result (not (%done? result)) (vector-ref result 3)))
                (cons 'line (if (%done? result)
                                (let ([longitude (vector-ref result 1)] [latitude (vector-ref result 2)])
                                  (map (lambda (i) (cons (flvector-ref longitude i) (flvector-ref latitude i)))
@@ -372,7 +384,7 @@
   (exists (lambda (k end)
             (and (>= k 0) (< k (length results))
                  (let ([r (list-ref results k)])
-                   (and r (not (%done? r)) (eq? (vector-ref r 1) 'far) (eq? (vector-ref r 2) end) r))))
+                   (and r (not (%done? r)) (eq? (vector-ref r 1) 'far) (assq end (vector-ref r 2))))))
     (list (- i 1) i) '(to from)))
 
 (define (%points-of state results)
@@ -384,8 +396,8 @@
             (+ at (if (< i (length results)) (%length-of (list-ref results i)) 0.0))
             (cons (list (cons 'position (point-position p)) (cons 'name (point-name p)) (cons 'note (point-note p))
                         (cons 'end (point-end? p))
-                        (cons 'far (and far (or (vector-ref far 3) +inf.0)))
-                        (cons 'nearest (and far (vector-ref far 4)))
+                        (cons 'far (and far (or (cadr far) +inf.0)))
+                        (cons 'nearest (and far (caddr far)))
                         (cons 'at at))
               out))))))
 
