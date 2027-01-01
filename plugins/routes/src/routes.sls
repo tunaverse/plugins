@@ -77,11 +77,15 @@
   (%planning 'routes:out-and-back)
   (routes/model:out-and-back!))
 
+(define (%points-text n) (format "~a point~a" n (if (= n 1) "" "s")))
+
 (commands:define-command (clear)
-  "Empties the route; one undo brings it back."
+  "Empties the route, once the user agrees; one undo brings it back."
   (%planning 'routes:clear)
-  (routes/page:select! #f)
-  (routes/model:clear!))
+  (let ([n (length (routes/model:points))])
+    (when (or (= n 0) (ask:y-or-n? (format "Clear this route and its ~a? " (%points-text n))))
+      (routes/page:select! #f)
+      (routes/model:clear!))))
 
 ;;; Choices
 
@@ -424,6 +428,19 @@
   (%planning 'routes:retry)
   (routes/model:retry!))
 
+;;; What would replace the route being planned
+
+(define (%may-replace-draft?)
+  (or (not (routes/model:draft-changed?))
+      (let ([summary (routes/model:summary)])
+        (case (ask:multiple-choice
+                (format "~a, ~a, is not saved.  " (%get summary 'title) (%points-text (length (%get summary 'points))))
+                (list (ask:option "s" "save it" 'save) (ask:option "g" "go on without saving" 'go)
+                      (ask:option "c" "cancel" 'cancel)))
+          [(save) (routes/model:save!) #t]
+          [(go) #t]
+          [else #f]))))
+
 ;;; Saved routes, from the page
 
 (commands:define-command (save)
@@ -476,18 +493,20 @@
   (files:expanded-path (ask:file-name "Import GPX: ")))
 
 (commands:define-command (import-gpx [path (%import-path)])
-  "Makes a GPX file the route being planned, and shows it."
-  (routes/model:import-gpx! path)
-  (%show-page! #f)
-  (routes/page:refit!))
+  "Makes a GPX file the route being planned, and shows it, asking first about a route not saved."
+  (when (%may-replace-draft?)
+    (routes/model:import-gpx! path)
+    (%show-page! #f)
+    (routes/page:refit!)))
 
 (commands:define-command (change)
-  "Starts changing the saved route looked at."
+  "Starts changing the saved route looked at, asking first about a route not saved."
   (%on-page 'routes:change)
   (let ([id (routes/page:viewing)])
     (unless id (error 'routes:change "This is the route being planned"))
-    (routes/model:open! id)
-    (routes/page:show! #f)))
+    (when (%may-replace-draft?)
+      (routes/model:open! id)
+      (routes/page:show! #f))))
 
 (commands:define-command (copy)
   "Copies the saved route looked at, and shows the copy."
@@ -623,10 +642,10 @@
   (%open-entry! (%entry 'routes:list-open)))
 
 (commands:define-command (list-plan)
-  "Plans a new route; one undo brings back the route planned before."
-  (let ([draft (routes/model:summary)])
-    (when (pair? (%get draft 'points)) (routes/model:clear!)))
-  (%show-page! #f))
+  "Plans a new route, asking first about a route not saved; one undo brings back the route planned before."
+  (when (%may-replace-draft?)
+    (when (pair? (routes/model:points)) (routes/model:clear!))
+    (%show-page! #f)))
 
 (commands:define-command (list-rename [name (ask:line "Rename to: " (routes/list:name-of (%saved-entry 'routes:list-rename)))])
   "Renames the saved route at point."
@@ -644,13 +663,16 @@
   (commands:run editing:next-logical-line))
 
 (commands:define-command (list-delete)
-  "Deletes the marked routes, or the one at point; u takes them back."
+  "Deletes the marked routes, or the one at point, once the user agrees; u takes them back."
   (let ([ids (%chosen-ids 'routes:list-delete)])
-    (for-each routes/model:delete! ids)
-    (routes/list:note-deleted! ids)
-    (routes/list:clear-marks!)
-    (routes/list:refresh!)
-    (ask:message (if (null? (cdr ids)) "Deleted; u takes it back" (format "Deleted ~a; u takes them back" (length ids))))))
+    (when (ask:y-or-n? (if (null? (cdr ids))
+                           (format "Delete ~a? " (routes/list:name-of (car ids)))
+                           (format "Delete these ~a routes? " (length ids))))
+      (for-each routes/model:delete! ids)
+      (routes/list:note-deleted! ids)
+      (routes/list:clear-marks!)
+      (routes/list:refresh!)
+      (ask:message (if (null? (cdr ids)) "Deleted; u takes it back" (format "Deleted ~a; u takes them back" (length ids)))))))
 
 (define (%read-deleted)
   (let ([deleted (routes/model:deleted)])
@@ -837,7 +859,6 @@
   (transient:command "r" "Reverse" reverse)
   (transient:command "l" "Close the loop" close-loop)
   (transient:command "b" "Out and back" out-and-back)
-  (transient:command "k" "Clear" clear)
   (transient:staying-command "L" "Hide the line" toggle-line)
   (transient:command "T" "Try again" retry)
   (transient:staying-command "C-/" "Undo" undo)
@@ -871,6 +892,9 @@
   (transient:staying-command "F" "Avoid ferries" avoid-ferries)
   (transient:staying-command ">" "Faster" faster)
   (transient:staying-command "<" "Slower" slower))
+;; Alone and last, so no row beside it is pressed for it.
+(transient:add! menu "Start over"
+  (transient:command "C-c C-k" "Clear the route" clear))
 
 (transient:add! list-menu "Routes"
   (transient:command "+" "Plan a route" list-plan)
@@ -905,7 +929,7 @@
 (%bind! routes/page:keymap
   (list (cons "RET" activate) (cons "C-x C-s" save) (cons "C-x C-w" save-as) (cons "R" rename) (cons "x" export-gpx)
         (cons "i" import-gpx) (cons "e" change) (cons "/" find) (cons "G" add-here) (cons "P" add-saved-place)
-        (cons "S" save-place) (cons "X" delete-saved-place) (cons "r" reverse) (cons "l" close-loop) (cons "b" out-and-back) (cons "k" clear)
+        (cons "S" save-place) (cons "X" delete-saved-place) (cons "r" reverse) (cons "l" close-loop) (cons "b" out-and-back) (cons "C-c C-k" clear)
         (cons "C-/" undo) (cons "C-_" undo) (cons "C-?" redo) (cons "<down>" next-point) (cons "<up>" previous-point)
         (cons "n" name-point) (cons "s" toggle-straight) (cons "M-<up>" move-point-earlier)
         (cons "M-<down>" move-point-later) (cons "d" delete-point) (cons "o" choices) (cons "?" show-menu)

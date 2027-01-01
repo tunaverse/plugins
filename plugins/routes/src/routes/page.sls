@@ -482,7 +482,7 @@
                 (%tool "reverse" "Reverse" "Reverse the route  r")
                 (%tool "close" "Close the loop" "Close the loop  l")
                 (%tool "back" "Out and back" "Out and back  b")
-                (%tool "clear" "Clear" "Empty the route  k"))
+                (%tool "clear" "Clear" "Empty the route  C-c C-k"))
               (:div.routes-group.routes-narrow
                 (%tool "menu" "More" "Reverse, close the loop, out and back, clear  ?"))))))
 
