@@ -1134,6 +1134,10 @@
                          "Follow ways to the next point"
                          "Straight to the next point")))
         toggle-straight)))
+  (transient:shown-if (lambda () (let ([i (%about-point)]) (and i (let ([far (%get (list-ref (%points) i) 'far)]) (and far (< far +inf.0))))))
+    (transient:with-icon 'location (transient:command "N" "Move to the nearest way" snap-point)))
+  (transient:shown-if (lambda () (let ([i (%about-point)]) (and i (%get (list-ref (%points) i) 'far))))
+    (transient:with-icon 'arrow-right (transient:command "a" "Go straight there" go-straight)))
   (transient:with-icon 'star-empty (transient:command "S" "Save as a place" save-place))
   (transient:dangerous
     (transient:with-icon 'trash
