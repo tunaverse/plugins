@@ -194,12 +194,13 @@
   (check-equal? 4 (length (positions))))
 
 (test "an edit leaves the map where the hand put it while the points are in view"
+  ;; The hand moves it sideways, which keeps every point on it.
   (plan! a b c)
   (let-values ([(x y) (center "document.querySelector('tuna-map')")])
     (down! (+ x 250) (- y 100))
-    (move! (+ x 280) (- y 120) #t)
-    (move! (+ x 300) (- y 140) #t)
-    (up! (+ x 300) (- y 140)))
+    (move! (+ x 220) (- y 100) #t)
+    (move! (+ x 190) (- y 100) #t)
+    (up! (+ x 190) (- y 100)))
   (drawn!)
   (let-values ([(x y) (pin 1)])
     (routes/model:clear!)
