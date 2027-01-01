@@ -424,10 +424,11 @@
       (if (for-all (lambda (n) (%get n 'size)) needs) (format "Download ~a MB" (%megabytes total)) "Download"))))
 
 (define (notes summary stretches)
-  "Returns what to look out for: far points, stretches with no way, and warnings, each a list that starts with far, failed or warning."
-  (let* ([points (%get summary 'points)]
-         [far (filter values
-                (map (lambda (p i) (and (%get p 'far) (list 'far i (%get p 'far)))) points (iota (length points))))]
+  "Returns what to look out for: the points far from any way, counted in one, stretches with no way, and warnings, each a list that starts with far, failed or warning; far then has their count and whether any has a way near it."
+  (let* ([lost (filter (lambda (p) (%get p 'far)) (%get summary 'points))]
+         [far (if (null? lost)
+                  '()
+                  (list (list 'far (length lost) (exists (lambda (p) (< (%get p 'far) +inf.0)) lost))))]
          [failed (filter values
                    (map (lambda (s i)
                           (and (eq? (%get s 'state) 'failed) (not (memq (%get s 'reason) '(missing far)))

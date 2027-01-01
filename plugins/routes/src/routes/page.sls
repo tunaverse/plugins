@@ -323,16 +323,19 @@
 (define (%draw-note note)
   (case (car note)
     [(far)
-     (let-values ([(tag i far) (apply values note)])
+     (let-values ([(tag count near?) (apply values note)])
        (haml (:li.routes-bad
                (%icon 'error "!")
-               (:div (:b (format "No way reaches point ~a." (+ i 1)))
-                 (if (< far +inf.0) (format " The nearest is ~a from it." (routes/screen:length-text far)) " None is near it.")
+               (:div (:b (if (= count 1) "1 point is off any way." (format "~a points are off any way." count)))
+                 (unless near? " No way is near.")
                  (unless %viewing
                    (:div.routes-row-acts
-                     (when (< far +inf.0) (%button "routes-button" (format "snap:~a" i) "Move it to the nearest way" "Move it to the way"))
-                     (%button "routes-button" (format "straight-to:~a" i) "Join it with straight lines" "Go straight there")
-                     (%button "routes-button" (format "delete:~a" i) "Delete the point  d" "Delete it"))))))) ]
+                     (when near?
+                       (%button "routes-button" "snap-all" "Move to the nearest way"
+                         (if (= count 1) "Move it to the nearest way" "Move all to the nearest way")))
+                     (%button "routes-button" "straight-all" "Join with straight lines" "Go straight")
+                     (%button "routes-button" "delete-far" "Delete, and one undo brings back"
+                       (if (= count 1) "Delete it" "Delete all"))))))))]
     [(failed)
      (let-values ([(tag i message) (apply values note)])
        (haml (:li.routes-bad

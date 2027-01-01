@@ -123,6 +123,15 @@
     (check-equal? '(0 1) (map car (routes/screen:picture-stops picture))))
   (check (not (string=? "New route" (field 'title (routes/model:plan! (list a lake) 'hiking))))))
 
+(test "the points off any way move to the nearest ways in one gesture"
+  (routes/model:plan! (list a '(6.55 . 46.45) b '(6.55 . 46.451)) 'hiking)
+  (let ([before (positions)])
+    (routes/model:snap-points!)
+    (routes/model:wait)
+    (check-equal? '(done done done) (states))
+    (routes/model:undo!)
+    (check-equal? before (positions))))
+
 (test "a straight stretch has the heights of the ground, a climb and a time"
   (routes/model:plan! (list '(8.02 . 46.67) '(8.0 . 46.675)) 'hand)
   (let ([figures (routes/model:figures)])

@@ -523,6 +523,16 @@
   (let ([nearest (cdr (assq 'nearest (list-ref (points) i)))])
     (when nearest (move-point! i nearest))))
 
+(define (snap-points!)
+  "Moves every point that is far from any way to the nearest one, in one gesture."
+  (%ensure!)
+  (let* ([points (points)]
+         [state (fold-left (lambda (state p i)
+                             (let ([nearest (and (cdr (assq 'far p)) (cdr (assq 'nearest p)))])
+                               (if nearest (move-point state i (position (car nearest) (cdr nearest))) state)))
+                  %state points (iota (length points)))])
+    (unless (eq? state %state) (%change! state))))
+
 (define (delete-points! indices)
   "Deletes the points at INDICES in one gesture."
   (%ensure!)

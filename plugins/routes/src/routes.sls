@@ -420,6 +420,32 @@
   "Joins a point that no way reaches with straight lines."
   (%go-straight! (%far-point 'routes:go-straight)))
 
+(define (%far-points)
+  (let ([points (%points)])
+    (filter (lambda (i) (%get (list-ref points i) 'far)) (iota (length points)))))
+
+(commands:define-command (snap-points)
+  "Moves every point that no way reaches to the nearest way."
+  (%planning 'routes:snap-points)
+  (routes/model:snap-points!))
+
+;; Both stretches beside each such point, in one gesture.
+(commands:define-command (straight-points)
+  "Joins every point that no way reaches with straight lines."
+  (%planning 'routes:straight-points)
+  (let ([n (length (routes/page:stretches))] [far (%far-points)])
+    (routes/model:set-straight!
+      (filter (lambda (k) (or (memv k far) (memv (+ k 1) far))) (iota n))
+      #t)))
+
+(commands:define-command (delete-far-points)
+  "Deletes every point that no way reaches, asking first when there are several."
+  (%planning 'routes:delete-far-points)
+  (let ([far (%far-points)])
+    (when (or (null? (cdr far)) (ask:y-or-n? (format "Delete the ~a off any way? " (%points-text (length far)))))
+      (routes/model:delete-points! far)
+      (routes/page:select! #f))))
+
 (commands:define-command (next-colouring)
   "Colours the line, the profile and the lengths the next way."
   (%on-page 'routes:next-colouring)
@@ -695,9 +721,9 @@
         [(string=? name "point") (%point-chosen! (number) posn)]
         [(string=? name "name") (routes/page:select! (number)) (%name! (number))]
         [(string=? name "straight") (%toggle-straight! (number))]
-        [(string=? name "delete") (%delete! (number))]
-        [(string=? name "snap") (routes/model:snap-point! (number))]
-        [(string=? name "straight-to") (%go-straight! (number))]
+        [(string=? name "snap-all") (commands:run snap-points)]
+        [(string=? name "straight-all") (commands:run straight-points)]
+        [(string=? name "delete-far") (commands:run delete-far-points)]
         [(string=? name "retry") (commands:run retry)]
         [(string=? name "avoid") (%set-preference! 'avoid (cons (symbol) (remq (symbol) (%get (%preferences) 'avoid))))]
         [(string=? name "fit")
@@ -1201,7 +1227,7 @@
 (for-each (lambda (command) (tables:set! commands:command-modes command (list routes/page:mode)))
   (list undo redo reverse close-loop out-and-back clear choices set-sport toggle-shortest set-surface set-trail-grade
         toggle-signed avoid-main-roads avoid-hills avoid-steps avoid-ferries faster slower download not-now straight-only find
-        find-cancel find-confirm find-add-on-way find-next find-previous add-here add-saved-place save-place next-point
+        snap-points straight-points delete-far-points find-cancel find-confirm find-add-on-way find-next find-previous add-here add-saved-place save-place next-point
         previous-point name-point toggle-straight move-point-earlier move-point-later delete-point mark-point start-here snap-point go-straight
         next-colouring next-kind next-warning toggle-line retry save save-as
         rename export-gpx change copy activate refresh quit-selection show-menu point-menu-here toggle-one-click))
