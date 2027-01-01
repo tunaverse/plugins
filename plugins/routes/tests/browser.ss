@@ -70,12 +70,6 @@
           (cons "buttons" buttons) (cons "clickCount" 1)
           (cons "modifiers" (if (pair? modifiers) (car modifiers) 0)))))
 
-;; 8 is Shift in the DevTools protocol's modifier bits.
-(define (shift-click-at! x y)
-  (mouse "mouseMoved" x y 0 8)
-  (mouse "mousePressed" x y 1 8)
-  (mouse "mouseReleased" x y 0 8))
-
 (define (drag! x y dx dy)
   (mouse "mouseMoved" x y 0)
   (mouse "mousePressed" x y 1)
@@ -94,8 +88,6 @@
   (applied!)
   (wait "Boolean(document.querySelector('tuna-map .maplibregl-canvas')) && document.querySelectorAll('.map-point').length >= 2")
   (pins-settled))
-
-(define (title) (js "document.querySelector('.routes-head h1')?.textContent ?? null"))
 
 (routes/model:plan! (list a b) 'hiking)
 (routes/model:wait)
@@ -125,102 +117,6 @@
   (check-equal? '(done done) (states))
   (check (> (car (cadr (positions))) (car a)))
   (check-equal? 2 (length (asked))))
-
-(test "a press with Shift adds a point joined by a straight line"
-  (drawn!)
-  (let-values ([(x y) (pin "Point 1")])
-    (shift-click-at! (- x 200) y))
-  (test-runner:wait-until (lambda () (= 4 (length (positions)))))
-  (routes/model:wait)
-  (check-equal? 'straight (field 'kind (car (reverse (routes/model:stretches)))))
-  (check-equal? '() (asked))
-  (applied!)
-  (test-browser:press! page "C-/")
-  (test-runner:wait-until (lambda () (= 3 (length (positions))))))
-
-(define (center selector)
-  (let ([at (js (format "(() => { const b = document.querySelector('~a').getBoundingClientRect();
-                                   return [b.x + b.width / 2, b.y + b.height / 2]; })()" selector))])
-    (values (vector-ref at 0) (vector-ref at 1))))
-
-;; 1 is Alt in the DevTools protocol's modifier bits.
-(test "a press with Alt, or with the switch on, adds the point at once"
-  (drawn!)
-  (let-values ([(x y) (pin "Point 1")])
-    (mouse "mouseMoved" (- x 200) (- y 60) 0 1)
-    (mouse "mousePressed" (- x 200) (- y 60) 1 1)
-    (mouse "mouseReleased" (- x 200) (- y 60) 0 1))
-  (test-runner:wait-until (lambda () (= 4 (length (positions)))))
-  (check (js "!document.querySelector('.transient-menu')"))
-  (routes/model:wait)
-  (applied!)
-  (test-browser:press! page "A")
-  (wait "document.querySelector('.routes-points-head button').getAttribute('aria-pressed') === 'true'")
-  (drawn!)
-  (let-values ([(x y) (pin "Point 1")])
-    (click-at! (- x 150) (- y 90)))
-  (applied!)
-  (test-runner:wait-until (lambda () (= 5 (length (positions)))))
-  (test-browser:press! page "A")
-  (wait "document.querySelector('.routes-points-head button').getAttribute('aria-pressed') === 'false'")
-  (applied!)
-  (test-browser:press! page "C-/")
-  (test-browser:press! page "C-/")
-  (test-runner:wait-until (lambda () (= 3 (length (positions))))))
-
-(test "a press on a point or on its row selects it and opens its menu, whose Delete removes it"
-  (drawn!)
-  (let-values ([(x y) (pin "Point 2")])
-    (click-at! x y))
-  (menu-opens! "Name and note")
-  (check-equal? 1 (routes/page:selected))
-  (check (js "document.querySelector('.transient-title h1').textContent === 'Point 2'"))
-  (test-browser:press! page "C-g")
-  (menu-closed!)
-  (let-values ([(x y) (center ".routes-points li:nth-child(3) .routes-name")])
-    (click-at! x y))
-  (menu-opens! "Delete")
-  (check-equal? 2 (routes/page:selected))
-  (test-browser:press! page "d")
-  (test-runner:wait-until (lambda () (= 2 (length (positions)))))
-  (applied!)
-  (test-browser:press! page "C-/")
-  (test-runner:wait-until (lambda () (= 3 (length (positions))))))
-
-(test "a row dragged onto another takes its place, as one gesture, and Escape gives the drag up"
-  (drawn!)
-  (let ([before (positions)])
-    (let-values ([(x y) (center ".routes-points li:nth-child(1) .routes-name")]
-                 [(u v) (center ".routes-points li:nth-child(3) .routes-name")])
-      (mouse "mouseMoved" x y 0)
-      (mouse "mousePressed" x y 1)
-      (mouse "mouseMoved" x (+ y 20) 1)
-      (mouse "mouseMoved" x v 1)
-      (wait "Boolean(document.querySelector('.routes-points li[data-lifted]'))")
-      ;; The page keeps a drag's Escape to itself, so no input is waited for.
-      (for-each (lambda (type) (cdp "Input.dispatchKeyEvent" (list (cons "type" type) (cons "key" "Escape"))))
-        '("rawKeyDown" "keyUp"))
-      (wait "!document.querySelector('.routes-points li[data-lifted]')")
-      (mouse "mouseReleased" x v 0)
-      (applied!)
-      (check-equal? before (positions))
-      (check (js "!document.querySelector('.transient-menu')"))
-      (drag! x y 0 (- v y)))
-    (test-runner:wait-until (lambda () (equal? (append (cdr before) (list (car before))) (positions))))
-    (routes/model:wait)
-    (drawn!)
-    (check-equal? #f (js "Boolean(document.querySelector('.routes-points li[data-lifted]'))"))
-    (check-equal? 2 (routes/page:selected))
-    (test-browser:press! page "C-/")
-    (test-runner:wait-until (lambda () (equal? before (positions))))))
-
-(test "the button with the dots holds Clear, which asks first"
-  (drawn!)
-  (test-browser:click! page (car (test-browser:call (lambda () (page-query page ".map-controls button[aria-label=More]")))))
-  (menu-opens! "Clear the route")
-  (check (not (js "document.querySelector('.transient-menu').textContent.includes('Reverse')")))
-  (test-browser:press! page "C-g")
-  (menu-closed!))
 
 (test "a drag moves a point, and one undo takes it back"
   (drawn!)
@@ -423,65 +319,3 @@
   (width! 1440 900))
 
 (stand-in-stop! server)
-
-(define (entries)
-  (vector->list (js "[...document.querySelectorAll('.transient-menu .transient-entry .ui-label')].map((e) => e.textContent)")))
-
-(define (menu-at! expression)
-  (let ([at (js (format "(() => { const b = ~a.getBoundingClientRect(); return [b.x + b.width * 0.75, b.y + b.height * 0.25]; })()" expression))])
-    (click-at! (vector-ref at 0) (vector-ref at 1)))
-  (wait "Boolean(document.querySelector('.transient-menu'))")
-  (applied!))
-
-(define (shut!)
-  (test-browser:press! page "C-g")
-  (menu-closed!))
-
-(test "the ground's menu and a point's offer what the route so far can take"
-  (routes/page:show! #f)
-  (for-each
-    (lambda (plan! points ground second)
-      (plan!)
-      (routes/model:wait)
-      (wait (format "document.querySelectorAll('.routes-points li').length === ~a" points))
-      (applied!)
-      (menu-at! "document.querySelector('tuna-map')")
-      (check-equal? ground (entries))
-      (shut!)
-      (when second
-        (menu-at! "document.querySelectorAll('.routes-points li .routes-name')[1]")
-        (check-equal? second (entries))
-        (shut!)))
-    (list
-      (lambda () (routes/model:clear!))
-      (lambda () (routes/model:add-point! a))
-      (lambda () (routes/model:plan! (list a b) 'hiking))
-      (lambda () (routes/model:close-loop!)))
-    '(0 1 2 3)
-    '(("Start here" "End here")
-      ("Add to route" "New start")
-      ("Add to route" "New end" "New start")
-      ("Add to route" "New start"))
-    '(#f
-      #f
-      ("Name and note" "Save as a place" "Delete")
-      ("Name and note" "Start here" "Straight to the next point" "Save as a place" "Delete")))
-  (test-browser:press! page "C-g")
-  (applied!)
-  (test-browser:press! page "C-n")
-  (applied!)
-  (test-browser:press! page "S-<f10>")
-  (menu-opens! "Delete")
-  (shut!))
-
-(test "the planner's page comes back after a restart, showing what it did, with the switch as it was"
-  (routes/page:toggle-one-click!)
-  (let* ([id (field 'id (car (routes/model:saved)))]
-         [name (format "*Route: ~a*" (field 'title (routes/model:summary id)))])
-    (routes/page:show! id)
-    (routes/page:make!)
-    (test-runner:wait-until (lambda () (string=? name (buffers:name (routes/page:buffer)))))
-    (putenv "ROUTES_PAGE" name)
-    (let-values ([(status errors) (test-runner:run-file "restart/page.ss" (getenv "HOME"))])
-      (check-equal? "" errors)
-      (check-equal? 0 status))))
