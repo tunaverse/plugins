@@ -1,7 +1,7 @@
 #!tuna
 (plugin transient)
-(import (keys) (commands) (views) (buffers) (document) (layout) (layout-float) (ui) (ask) (faces) (web) (haml) (saved) (hooks) (options)
-        (tables))
+(import (keys) (commands) (views) (buffers) (document) (layout) (layout-float) (ui) (icons) (ask) (faces) (web) (haml) (saved) (hooks)
+        (options) (tables))
 
 (define %self (current-owner))
 
@@ -124,7 +124,7 @@
 
 (define-record-type (%entry %make-entry entry?)
   (sealed #t)
-  (fields key description type command command-arguments argument reader variable choices level shown? inapt dangerous?))
+  (fields key description type command command-arguments argument reader variable choices level shown? inapt dangerous? icon unkeyed?))
 
 (define %default-entry-level 4)
 
@@ -136,19 +136,19 @@
   (%check-entry-parts 'transient:command key description)
   (unless (commands:command? command)
     (assertion-violation 'transient:command "not a command" command))
-  (%make-entry key description 'command command command-arguments #f #f #f #f %default-entry-level #f #f #f))
+  (%make-entry key description 'command command command-arguments #f #f #f #f %default-entry-level #f #f #f #f #f))
 
 (define (staying-command key description command . command-arguments)
   (%check-entry-parts 'transient:staying-command key description)
   (unless (commands:command? command)
     (assertion-violation 'transient:staying-command "not a command" command))
-  (%make-entry key description 'staying command command-arguments #f #f #f #f %default-entry-level #f #f #f))
+  (%make-entry key description 'staying command command-arguments #f #f #f #f %default-entry-level #f #f #f #f #f))
 
 (define (switch key description argument)
   (%check-entry-parts 'transient:switch key description)
   (unless (string? argument)
     (assertion-violation 'transient:switch "not a string" argument))
-  (%make-entry key description 'switch #f '() argument #f #f #f %default-entry-level #f #f #f))
+  (%make-entry key description 'switch #f '() argument #f #f #f %default-entry-level #f #f #f #f #f))
 
 (define (valued-switch key description argument reader)
   (%check-entry-parts 'transient:valued-switch key description)
@@ -156,7 +156,7 @@
     (assertion-violation 'transient:valued-switch "not a string" argument))
   (unless (procedure? reader)
     (assertion-violation 'transient:valued-switch "not a procedure" reader))
-  (%make-entry key description 'valued #f '() argument reader #f #f %default-entry-level #f #f #f))
+  (%make-entry key description 'valued #f '() argument reader #f #f %default-entry-level #f #f #f #f #f))
 
 (define variable
   (case-lambda
@@ -172,7 +172,7 @@
        (assertion-violation 'transient:variable "neither a list of strings nor a procedure" choices))
      (unless (or (not fallback) (procedure? fallback))
        (assertion-violation 'transient:variable "neither a procedure nor #f" fallback))
-     (%make-entry key description 'variable #f '() #f reader (%make-variable value choices setter fallback) #f %default-entry-level #f #f #f)]))
+     (%make-entry key description 'variable #f '() #f reader (%make-variable value choices setter fallback) #f %default-entry-level #f #f #f #f #f)]))
 
 (define (%format-parts who format)
   (let ([n (string-length format)])
@@ -189,7 +189,7 @@
   (%format-parts 'transient:switches format)
   (unless (and (list? choices) (pair? choices) (for-all string? choices))
     (assertion-violation 'transient:switches "not a list of strings" choices))
-  (%make-entry key description 'switches #f '() format #f #f choices %default-entry-level #f #f #f))
+  (%make-entry key description 'switches #f '() format #f #f choices %default-entry-level #f #f #f #f #f))
 
 (define (%switches-arguments e)
   (let-values ([(before after) (%format-parts 'transient:switches (%entry-argument e))])
@@ -202,7 +202,7 @@
     (assertion-violation 'transient:at-level "not an entry" e))
   (%make-entry (%entry-key e) (%entry-description e) (%entry-type e) (%entry-command e) (%entry-command-arguments e)
                (%entry-argument e) (%entry-reader e) (%entry-variable e) (%entry-choices e) level (%entry-shown? e)
-               (%entry-inapt e) (%entry-dangerous? e)))
+               (%entry-inapt e) (%entry-dangerous? e) (%entry-icon e) (%entry-unkeyed? e)))
 
 ;; As Transient's :if: an entry drawn only while its predicate holds, so
 ;; a menu offers what its subject's state allows; keyed as every entry,
@@ -214,7 +214,7 @@
     (assertion-violation 'transient:shown-if "not an entry" e))
   (%make-entry (%entry-key e) (%entry-description e) (%entry-type e) (%entry-command e) (%entry-command-arguments e)
                (%entry-argument e) (%entry-reader e) (%entry-variable e) (%entry-choices e) (%entry-level e) predicate
-               (%entry-inapt e) (%entry-dangerous? e)))
+               (%entry-inapt e) (%entry-dangerous? e) (%entry-icon e) (%entry-unkeyed? e)))
 
 ;; As Transient's :inapt-if: an entry that stays where it is, dim, and says
 ;; why it runs nothing.
@@ -225,7 +225,7 @@
     (assertion-violation 'transient:inapt-if "not an entry" e))
   (%make-entry (%entry-key e) (%entry-description e) (%entry-type e) (%entry-command e) (%entry-command-arguments e)
                (%entry-argument e) (%entry-reader e) (%entry-variable e) (%entry-choices e) (%entry-level e)
-               (%entry-shown? e) reason (%entry-dangerous? e)))
+               (%entry-shown? e) reason (%entry-dangerous? e) (%entry-icon e) (%entry-unkeyed? e)))
 
 (define (dangerous e)
   "Returns the entry E set apart from the rest of its menu, last and below a rule, as one that takes something away."
@@ -233,7 +233,27 @@
     (assertion-violation 'transient:dangerous "not an entry" e))
   (%make-entry (%entry-key e) (%entry-description e) (%entry-type e) (%entry-command e) (%entry-command-arguments e)
                (%entry-argument e) (%entry-reader e) (%entry-variable e) (%entry-choices e) (%entry-level e)
-               (%entry-shown? e) (%entry-inapt e) #t))
+               (%entry-shown? e) (%entry-inapt e) #t (%entry-icon e) (%entry-unkeyed? e)))
+
+(define (with-icon name e)
+  "Returns the entry E drawn with the interface icon NAME before its description."
+  (unless (symbol? name)
+    (assertion-violation 'transient:with-icon "not an icon's name" name))
+  (unless (entry? e)
+    (assertion-violation 'transient:with-icon "not an entry" e))
+  (%make-entry (%entry-key e) (%entry-description e) (%entry-type e) (%entry-command e) (%entry-command-arguments e)
+               (%entry-argument e) (%entry-reader e) (%entry-variable e) (%entry-choices e) (%entry-level e)
+               (%entry-shown? e) (%entry-inapt e) (%entry-dangerous? e) name (%entry-unkeyed? e)))
+
+;; Its description stands for the key it is found by, which no keys typed can
+;; spell.
+(define (unkeyed description command . command-arguments)
+  "Returns an entry that a click or a tap alone runs, and that no key does."
+  (unless (string? description)
+    (assertion-violation 'transient:unkeyed "not a string" description))
+  (unless (commands:command? command)
+    (assertion-violation 'transient:unkeyed "not a command" command))
+  (%make-entry description description 'command command command-arguments #f #f #f #f %default-entry-level #f #f #f #f #t))
 
 (define (%inapt-reason s e)
   (let ([reason (%entry-inapt e)])
@@ -291,7 +311,8 @@
   (for-each (lambda (e) (unless (entry? e) (assertion-violation 'transient:add! "not an entry" e))) entries)
   (for-each
     (lambda (e)
-      (keys:bind! menu (%entry-key e) press)
+      (unless (%entry-unkeyed? e)
+        (keys:bind! menu (%entry-key e) press))
       (tables:set! %entries (cons menu (%entry-key e)) (%make-placed heading e (%next-order!))))
     entries))
 
@@ -323,8 +344,10 @@
   (%check-menu 'transient:remove! menu)
   (unless (string? key)
     (assertion-violation 'transient:remove! "not a string" key))
-  (tables:remove! %entries (cons menu key))
-  (keys:unbind! menu key))
+  (let ([placed (tables:ref %entries (cons menu key) #f)])
+    (tables:remove! %entries (cons menu key))
+    (unless (and placed (%entry-unkeyed? (%placed-entry placed)))
+      (keys:unbind! menu key))))
 
 (define (%prefix? prefix s)
   (let ([n (string-length prefix)])
@@ -415,13 +438,17 @@
 (define (%draw-entry node view)
   (let ([argument (document:node-attribute node 'argument #f)] [in (document:node-attribute node 'in 'none)]
         [choices (document:node-attribute node 'choices #f)] [switches (document:node-attribute node 'switches #f)]
-        [inapt (document:node-attribute node 'inapt #f)] [dangerous (document:node-attribute node 'dangerous #f)])
+        [inapt (document:node-attribute node 'inapt #f)] [dangerous (document:node-attribute node 'dangerous #f)]
+        [icon (document:node-attribute node 'icon #f)])
     (haml
       (:button.ui-button.transient-entry
         ([type "button"] [tabindex "-1"] [aria-pressed (case in [(#t) "true"] [(#f) "false"] [else #f])]
          [aria-disabled (and inapt "true")] [data-dangerous (and dangerous "true")])
-        (:kbd.transient-key ([data-face (symbol->string faces:keyword)]) (document:node-attribute node 'key ""))
-        " "
+        (unless (document:node-attribute node 'unkeyed #f)
+          (list (haml (:kbd.transient-key ([data-face (symbol->string faces:keyword)]) (document:node-attribute node 'key "")))
+                " "))
+        (when icon
+          (icons:icon icon))
         (ui:label (document:node-attribute node 'description ""))
         (when argument
           " "
@@ -514,6 +541,8 @@
     (%entry-atom
       (append
         (list (cons 'key (%entry-key e)) (cons 'description description))
+        (if (%entry-icon e) (list (cons 'icon (%entry-icon e))) '())
+        (if (%entry-unkeyed? e) '((unkeyed . #t)) '())
         (if reason (list (cons 'inapt reason)) '())
         (if (%entry-dangerous? e) '((dangerous . #t)) '())
         (if (%entry-variable e) (list (cons 'choices (%variable-parts s (%entry-variable e)))) '())
@@ -551,7 +580,8 @@
       (fold-left
         (lambda (acc e)
           (let ([k (car e)])
-            (if (and (eq? (car k) menu) (eq? (tables:ref menu (cdr k) #f) press))
+            (if (and (eq? (car k) menu)
+                     (or (%entry-unkeyed? (%placed-entry (cdr e))) (eq? (tables:ref menu (cdr k) #f) press)))
                 (cons (cdr e) acc)
                 acc)))
         '() (tables:entries %entries))

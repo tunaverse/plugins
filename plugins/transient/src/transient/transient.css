@@ -145,6 +145,124 @@
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --transient-below, --transient-above;
   }
 
+  /* A menu at the pointer is a context menu: one column of names, each with
+     its key at the end of its line, under what the menu is about. */
+  layout-float-window-place + .float-child.anchored:has(.transient-menu) {
+    --layout-float-radius: var(--tuna-radius-5);
+    --layout-float-shadow: var(--tuna-shadow-5);
+  }
+
+  layout-float-window-place + .float-child .transient-menu {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 0;
+    min-inline-size: 11.5rem;
+    padding: var(--tuna-space-2);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    line-height: 1.25rem;
+  }
+
+  layout-float-window-place + .float-child :is(.transient-title, .transient-heading) {
+    flex: none;
+    contain: none;
+    margin: 0;
+    padding: var(--tuna-space-4) 0.625rem;
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  layout-float-window-place + .float-child .transient-title {
+    min-inline-size: 14rem;
+    margin: 0 0.625rem var(--tuna-space-2);
+    padding-inline: 0;
+    border-block-end: var(--tuna-border-width) solid var(--tuna-border);
+  }
+
+  /* A subtitle that is still being looked up keeps its line. */
+  layout-float-window-place + .float-child .transient-subtitle {
+    min-block-size: 1rem;
+    font-size: var(--tuna-font-size-ui-tiny);
+    line-height: 1rem;
+  }
+
+  layout-float-window-place + .float-child .transient-group[data-dangerous] {
+    flex: none;
+    padding-block-start: 0;
+    border: 0;
+  }
+
+  layout-float-window-place + .float-child :not(:first-child).transient-group[data-dangerous]::before {
+    content: "";
+    margin: var(--tuna-space-2) 0.625rem;
+    border-block-start: var(--tuna-border-width) solid var(--tuna-border);
+  }
+
+  layout-float-window-place + .float-child .transient-entry.ui-button {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 0.625rem;
+    min-block-size: 1.875rem;
+    padding: 0 0.375rem 0 0.625rem;
+    border-radius: var(--tuna-radius-3);
+    line-height: 1.25rem;
+    white-space: nowrap;
+  }
+
+  layout-float-window-place + .float-child .transient-entry:hover {
+    background-image: linear-gradient(var(--tuna-hover), var(--tuna-hover));
+  }
+
+  layout-float-window-place + .float-child .transient-entry [data-icon-set] {
+    color: var(--tuna-text-muted);
+  }
+
+  layout-float-window-place + .float-child .transient-entry[data-dangerous] [data-icon-set] {
+    color: inherit;
+  }
+
+  /* A key is a small box, so that one letter is not read as part of the
+     name. */
+  layout-float-window-place + .float-child .transient-entry .transient-key {
+    order: 1;
+    box-sizing: border-box;
+    display: inline-grid;
+    place-items: center;
+    min-inline-size: 1.125rem;
+    block-size: 1.125rem;
+    margin-inline-start: auto;
+    padding-inline: 0.25rem;
+    border-radius: var(--tuna-radius-2);
+    background-color: color-mix(in oklab, currentColor 9%, transparent);
+    color: var(--tuna-text-muted);
+    font: var(--tuna-font-weight-medium) 0.6875rem / 1 var(--tuna-font-ui);
+  }
+
+  @media (pointer: coarse) {
+    layout-float-window-place + .float-child .transient-entry .transient-key {
+      display: none;
+    }
+
+    layout-float-window-place + .float-child .transient-entry.ui-button {
+      min-block-size: 2.75rem;
+    }
+  }
+
+  /* On a phone the menu is a sheet at the foot of the screen, over a
+     darkened page. */
+  @media (max-width: 40rem) {
+    layout-float-window-place + .float-child.anchored:has(.transient-menu) {
+      inset: auto var(--tuna-space-4) var(--tuna-space-4);
+      inline-size: auto;
+      max-inline-size: none;
+      max-block-size: 80cqb;
+      position-try-fallbacks: none;
+      --layout-float-radius: var(--tuna-radius-6);
+      --layout-float-shadow: 0 0 0 100vmax color-mix(in oklab, black 24%, transparent), var(--tuna-shadow-6);
+    }
+  }
+
   @supports not (position-anchor: --a) {
     .float-child.anchored:has(.transient-menu) {
       inline-size: 60%;
