@@ -213,7 +213,7 @@
 (test "a pin is drawn with its name and look"
   (map:set-points! m (list (map:pin 10 50 "1" 1 "Start" 'first) (map:pin 10.01 50 "2" 2)))
   (test-user:settle)
-  (check-equal? '#(#(10.0 50.0 "1" 1 "Start" "first") #(10.01 50.0 "2" 2 null null)) (json-of (car (hosts)) "points")))
+  (check-equal? '#(#(10.0 50.0 "1" 1 "Start" "first") #(10.01 50.0 "2" 2 null "way")) (json-of (car (hosts)) "points")))
 
 (test "new lines and points leave the camera, which fits them or some places when asked"
   (report! (car (hosts)) '#(10.0 50.0) 9 #t)

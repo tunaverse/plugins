@@ -110,3 +110,78 @@
     (map-test/page:settled page 0)
     (check (map-test/page:near? longitude (map-test/page:longitude page 0)))
     (check (map-test/page:near? zoom (map-test/page:zoom page 0)))))
+
+(define (keystroke! key code virtual modifiers)
+  (for-each (lambda (type)
+              (map-test/page:cdp page "Input.dispatchKeyEvent"
+                (list (cons "type" type) (cons "key" key) (cons "code" code)
+                      (cons "windowsVirtualKeyCode" virtual) (cons "modifiers" modifiers))))
+            '("rawKeyDown" "keyUp")))
+
+(define (touch! type . fingers)
+  (map-test/page:cdp page "Input.dispatchTouchEvent"
+    (list (cons "type" type)
+          (cons "touchPoints"
+                (list->vector
+                  (map (lambda (finger) (list (cons "id" (car finger)) (cons "x" (inexact (cadr finger))) (cons "y" (inexact (caddr finger)))))
+                       fingers))))))
+
+(define (pin key)
+  (map-test/page:centre page (format "[data-map-point=\"~a\"]" key)))
+
+;; A made-up walk with its ends far apart, two points on top of each other
+;; and one by itself, off the line.
+(test "a pin has its look, and points closer than they are wide are drawn small"
+  (map:set-points! m (list (map:pin 9.97 50.0 "1" 1 "West" 'first) (map:pin 10.03 50.0 "2" 2 "East" 'last)
+                           (map:pin 9.99 50.0 "3" 3) (map:pin 9.9901 50.0 "4" 4) (map:pin 10.0 50.006 "5" 5)))
+  (test-user:settle)
+  (applied!)
+  (test-runner:wait-until (lambda () (js "document.querySelectorAll('.map-pin').length === 5")))
+  (check-equal? '#("first" "last" "way" "way" "way")
+    (js "[1, 2, 3, 4, 5].map((key) => document.querySelector(`[data-map-point=\"${key}\"]`).dataset.look)"))
+  (check-equal? '#(#f #f #t #t #f)
+    (js "[1, 2, 3, 4, 5].map((key) => document.querySelector(`[data-map-point=\"${key}\"]`).hasAttribute('data-small'))")))
+
+(test "a point is taken 13 px from its middle, past its mark, and not 17 px from it"
+  (set! heard '())
+  (let-values ([(x y) (pin 5)])
+    (map-test/page:click! page x (- y 13))
+    (heard! 1)
+    (map-test/page:click! page x (- y 17))
+    (heard! 2))
+  (check-equal? '(press 5) (car heard))
+  (check-equal? 'ground (car (cadr heard))))
+
+(test "Escape, C-g or a second finger puts a dragged point back and tells Tuna nothing"
+  (map-test/page:cdp page "Emulation.setTouchEmulationEnabled" (list (cons "enabled" #t) (cons "maxTouchPoints" 5)))
+  (for-each
+    (lambda (abandon! let-go!)
+      (set! heard '())
+      (map-test/page:watch-posts! page)
+      (let-values ([(x y) (pin 5)])
+        (abandon! x y)
+        (test-runner:wait-until
+          (lambda () (let-values ([(back-x back-y) (pin 5)]) (and (< (abs (- back-x x)) 1) (< (abs (- back-y y)) 1)))))
+        (check-equal? 0 (js "document.querySelectorAll('[data-dragged]').length"))
+        (let-go! x y))
+      (applied!)
+      (check-equal? '() heard)
+      (check-equal? 0 (map-test/page:posts page "map-drag"))
+      (check-equal? 0 (map-test/page:posts page "\"type\":\"key\"")))
+    (let ([taken-away!
+           (lambda (key!)
+             (lambda (x y)
+               (map-test/page:press! page x y)
+               (map-test/page:mouse page "mouseMoved" x (- y 60) '("button" . "left") '("buttons" . 1))
+               (test-runner:wait-until (lambda () (js "Boolean(document.querySelector('[data-dragged]'))")))
+               (key!)))])
+      (list (taken-away! (lambda () (keystroke! "Escape" "Escape" 27 0)))
+            (taken-away! (lambda () (keystroke! "g" "KeyG" 71 2)))
+            (lambda (x y)
+              (touch! "touchStart" (list 1 x y))
+              (touch! "touchMove" (list 1 x (- y 30)))
+              (touch! "touchMove" (list 1 x (- y 60)))
+              (test-runner:wait-until (lambda () (js "Boolean(document.querySelector('[data-dragged]'))")))
+              (touch! "touchStart" (list 1 x (- y 60)) (list 2 (+ x 120) y)))))
+    (let ([button-up (lambda (x y) (map-test/page:release! page x (- y 60)))])
+      (list button-up button-up (lambda (x y) (touch! "touchEnd"))))))

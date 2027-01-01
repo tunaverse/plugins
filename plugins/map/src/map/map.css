@@ -50,7 +50,7 @@
     pointer-events: none;
   }
 
-  .map-point {
+  .map-point:not(.map-pin) {
     box-sizing: border-box;
     min-inline-size: 1rem;
     padding-inline: var(--tuna-space-2);
@@ -69,11 +69,11 @@
     cursor: pointer;
   }
 
-  tuna-map .maplibregl-marker.map-point {
+  tuna-map .maplibregl-marker.map-point:not(.map-pin) {
     z-index: 2;
   }
 
-  tuna-map .maplibregl-marker.map-point[data-dot]:not([data-pointed]) {
+  tuna-map .maplibregl-marker.map-point:not(.map-pin)[data-dot]:not([data-pointed]) {
     z-index: 1;
     min-inline-size: 0;
     inline-size: 0.5625rem;
@@ -82,31 +82,57 @@
     font-size: 0;
   }
 
-  tuna-map .maplibregl-marker.map-point[data-pointed] {
+  tuna-map .maplibregl-marker.map-point:not(.map-pin)[data-pointed] {
     z-index: 3;
     border-width: var(--tuna-border-width-2);
     background-color: var(--tuna-control);
   }
 
-  tuna-map .maplibregl-marker.map-point[data-current] {
+  tuna-map .maplibregl-marker.map-point:not(.map-pin)[data-current] {
     z-index: 4;
     background-color: var(--map-current-background, var(--tuna-accent));
     color: var(--map-current-text, var(--tuna-on-accent));
     font-weight: var(--tuna-font-weight-semibold);
   }
 
+  /* What the buttons over a map share: one height, and a group of them the
+     same inside. A narrow map is a finger's. */
+  .map-switches,
+  .map-frame > .map-unfold,
+  .map-tools,
+  .map-controls {
+    --map-control: 1.75rem;
+    --map-inset: 0.75rem;
+    --map-group-padding: 0.1875rem;
+    font: var(--tuna-font-size-ui) / 1.25rem var(--tuna-font-ui);
+  }
+
+  .map-switch-group,
+  .map-group,
+  .map-controls > * {
+    box-sizing: border-box;
+    display: flex;
+    gap: var(--tuna-space-1);
+    min-block-size: calc(var(--map-control) + 2 * var(--map-group-padding) + 2 * var(--tuna-border-width));
+    padding: var(--map-group-padding);
+    border: var(--tuna-border-width) solid var(--tuna-border);
+    border-radius: var(--tuna-radius-4);
+    background-color: var(--tuna-surface);
+    box-shadow: var(--tuna-shadow-2);
+    color: var(--tuna-text);
+    pointer-events: auto;
+  }
+
   .map-switches {
     position: absolute;
-    inset-block-start: var(--tuna-space-2);
-    inset-inline: var(--tuna-space-2);
+    inset-block-start: var(--map-inset);
+    inset-inline: var(--map-inset);
     z-index: 5;
     display: flex;
     flex-wrap: wrap;
     align-items: start;
-    gap: var(--tuna-space-2);
+    gap: var(--tuna-space-4);
     pointer-events: none;
-    font-size: var(--tuna-font-size-ui-small);
-    line-height: 1.6;
   }
 
   .map-switches[hidden] {
@@ -114,24 +140,22 @@
   }
 
   .map-switch-group {
-    display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--tuna-space-1);
-    padding: var(--tuna-space-1);
-    border: var(--tuna-border-width) solid var(--tuna-border);
-    border-radius: var(--tuna-control-radius);
-    background-color: var(--tuna-surface);
-    color: var(--tuna-text);
-    pointer-events: auto;
   }
 
-  .map-switches button {
+  .map-switches .map-switch-group button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    block-size: var(--map-control);
     margin: 0;
-    padding-inline: var(--tuna-space-2);
+    padding: 0 0.625rem;
     border: 0;
-    border-radius: var(--tuna-control-radius);
+    border-radius: var(--tuna-radius-3);
     font: inherit;
+    line-height: 1;
     color: inherit;
     background-color: transparent;
     cursor: pointer;
@@ -141,49 +165,42 @@
     justify-content: flex-end;
   }
 
-  .map-switches .map-more,
-  .map-switch-group:has(> .map-more) {
-    display: none;
-  }
-
-  .map-switches button:disabled {
-    color: var(--tuna-text-muted);
+  .map-switches .map-switch-group button:disabled {
+    color: var(--tuna-text-faint);
     cursor: default;
+    opacity: 0.6;
   }
 
-  .map-switches button[aria-pressed="true"] {
+  .map-switches .map-switch-group button[aria-pressed="true"] {
     background-color: var(--tuna-selected, var(--tuna-control));
-    font-weight: var(--tuna-font-weight-semibold);
+    color: var(--tuna-on-selected, var(--tuna-text));
+    font-weight: var(--tuna-font-weight-medium);
   }
 
-  @container (inline-size < 30rem) {
-    .map-switches[data-end] :is(.map-more, .map-switch-group:has(> .map-more)) {
-      display: flex;
-    }
+  /* A page's own rules for its buttons reach into the map's place, so these
+     say all of a button's box. */
+  .map-group .ui-actions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--tuna-space-1);
+  }
 
-    .map-switches[data-end]:not([data-open]) .map-switch-group:not(:has(> .map-more)) {
-      display: none;
-    }
-
-    /* The open switches stand under the row of buttons at the top. */
-    .map-switches[data-end] {
-      flex-direction: column;
-      align-items: flex-end;
-    }
-
-    .map-switches[data-end] .map-switch-group:has(> .map-more) + .map-switch-group {
-      margin-block-start: var(--tuna-space-4);
-    }
-
-    .map-switches[data-end] button {
-      min-block-size: var(--tuna-target-size, 0rem);
-    }
+  .map-group .ui-actions > .ui-action {
+    box-sizing: border-box;
+    inline-size: var(--map-control);
+    block-size: var(--map-control);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--tuna-radius-3);
+    color: var(--tuna-text);
   }
 
   .map-legend-entry {
     display: inline-flex;
     align-items: center;
     gap: var(--tuna-space-1);
+    min-block-size: var(--map-control);
     padding-inline: var(--tuna-space-2);
   }
 
@@ -211,61 +228,170 @@
     background-color: var(--tuna-surface);
   }
 
-  tuna-map .maplibregl-marker.map-pin {
-    z-index: 2;
+  /* The point under the pointer already says where that is, and the dot for
+     the place nearest the pointer would show round its edge. */
+  .map-canvas:has(.map-pin:hover) .map-marker[data-passing] {
+    visibility: hidden;
+  }
+
+  /* A pin is a mark for a point of a line: a shape, so that no font's digits
+     or arrows decide where its ink stands. A page may draw one elsewhere,
+     naming it by the same look. */
+  .map-pin {
+    --map-pin-size: 1.375rem;
+    --map-pin-ink: var(--tuna-text);
+    --map-pin-paper: var(--tuna-surface);
+    --map-pin-picked: var(--map-current-background, light-dark(var(--tuna-accent), var(--tuna-link)));
+    box-sizing: border-box;
     display: grid;
     place-items: center;
-    box-sizing: border-box;
-    min-inline-size: 0;
-    inline-size: max(1.375rem, var(--tuna-target-size, 0rem));
-    block-size: max(1.375rem, var(--tuna-target-size, 0rem));
-    padding: 0;
-    border: var(--tuna-border-width-2) solid var(--tuna-text);
+    flex: none;
+    inline-size: calc(var(--map-pin-size) * var(--map-pin-grow, 1));
+    block-size: calc(var(--map-pin-size) * var(--map-pin-grow, 1));
     border-radius: var(--tuna-radius-full);
-    background-color: var(--tuna-surface);
-    box-shadow: 0 0 0 var(--tuna-border-width-2) var(--tuna-surface);
-    color: var(--tuna-text);
-    font-size: 0.6875rem;
-    font-weight: var(--tuna-font-weight-semibold);
-    line-height: 1;
+    background-color: var(--map-pin-ink);
+    color: var(--map-pin-paper);
   }
 
-  tuna-map .maplibregl-marker.map-pin:is([data-look="first"], [data-look="last"]) {
-    background-color: var(--tuna-text);
-    color: var(--tuna-surface);
+  .map-pin::before {
+    content: "";
+    background: currentColor;
+    scale: var(--map-pin-grow, 1);
   }
 
-  tuna-map .maplibregl-marker.map-pin[data-look="last"] {
-    border-radius: var(--tuna-radius-2);
+  /* The triangle and the flag stand off centre by their weight. */
+  .map-pin[data-look="first"]::before {
+    inline-size: 0.5625rem;
+    block-size: 0.625rem;
+    clip-path: polygon(0 0, 100% 50%, 0 100%);
+    translate: 0.09375rem 0;
   }
 
-  tuna-map .maplibregl-marker.map-pin[data-look="failed"] {
-    border-color: var(--map-failed-color, var(--tuna-red-9));
-    color: var(--map-failed-color, var(--tuna-red-9));
+  .map-pin[data-look="last"]::before {
+    inline-size: 0.5625rem;
+    block-size: 0.6875rem;
+    clip-path: polygon(0 0, 100% 0, 76% 29%, 100% 58%, 20% 58%, 20% 100%, 0 100%);
+    translate: 0.0625rem 0;
+  }
+
+  .map-pin[data-look="way"] {
+    --map-pin-size: 0.875rem;
+    border: 0.1875rem solid var(--map-pin-ink);
+    background-color: var(--map-pin-paper);
+  }
+
+  .map-pin[data-look="way"]::before {
+    content: none;
+  }
+
+  /* A loop starts and ends in one place, so one mark says both. */
+  .map-pin[data-look="both"] {
+    inline-size: calc(2.25rem * var(--map-pin-grow, 1));
+    grid-template-columns: auto auto;
+    gap: 0.3125rem;
+    place-content: center;
+  }
+
+  .map-pin[data-look="both"]::before {
+    inline-size: 0.5625rem;
+    block-size: 0.625rem;
+    clip-path: polygon(0 0, 100% 50%, 0 100%);
+  }
+
+  .map-pin[data-look="both"]::after {
+    content: "";
+    inline-size: 0.5625rem;
+    block-size: 0.6875rem;
+    background: currentColor;
+    clip-path: polygon(0 0, 100% 0, 76% 29%, 100% 58%, 20% 58%, 20% 100%, 0 100%);
+    scale: var(--map-pin-grow, 1);
+  }
+
+  .map-pin[data-look="failed"] {
+    --map-pin-size: 1.125rem;
+    --map-pin-ink: var(--map-failed-color, light-dark(oklch(from var(--tuna-red-9) 0.55 0.22 h), oklch(from var(--tuna-red-9) 0.68 0.2 h)));
+  }
+
+  .map-pin[data-look="failed"]::before {
+    inline-size: 0.125rem;
+    block-size: 0.625rem;
+    background: linear-gradient(currentColor 0 62%, transparent 62% 80%, currentColor 80%);
+  }
+
+  /* On the map a ring of paper parts the mark from the line and the ground. */
+  tuna-map .maplibregl-marker.map-pin {
+    z-index: 2;
+    box-shadow: 0 0 0 0.125rem var(--map-pin-paper), 0 0.0625rem 0.25rem 0.125rem var(--tuna-shadow-color);
+  }
+
+  /* The area to grab, 28 px and for a finger 44: the target's size is nothing
+     where the pointer is fine, which the clamp takes for the lesser. */
+  .map-reach {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    inline-size: clamp(1.75rem, var(--tuna-target-size, 0rem) * 99, 2.75rem);
+    block-size: clamp(1.75rem, var(--tuna-target-size, 0rem) * 99, 2.75rem);
+    border-radius: var(--tuna-radius-full);
+    translate: -50% -50%;
+  }
+
+  tuna-map .maplibregl-marker.map-pin[data-look="way"]:is(:hover, [data-pointed]) {
+    --map-pin-size: 1.125rem;
+    z-index: 3;
+    border-width: 0.25rem;
+  }
+
+  tuna-map .maplibregl-marker.map-pin:is([data-look="first"], [data-look="last"], [data-look="both"]):is(:hover, [data-pointed]) {
+    --map-pin-size: 1.625rem;
+    z-index: 3;
+  }
+
+  tuna-map .maplibregl-marker.map-pin[data-small]:not(:hover, [data-pointed], [data-current], [data-dragged]) {
+    --map-pin-size: 0.5625rem;
+    border-width: 0.125rem;
+    box-shadow: 0 0 0 0.0625rem var(--map-pin-paper);
   }
 
   tuna-map .maplibregl-marker.map-pin[data-current] {
+    --map-pin-ink: var(--map-pin-picked);
     z-index: 4;
-    outline: var(--tuna-border-width-2) solid var(--tuna-accent);
-    outline-offset: var(--tuna-border-width-2);
+    box-shadow: 0 0 0 0.125rem var(--map-pin-paper), 0 0 0 0.4375rem color-mix(in oklab, var(--map-pin-picked) 26%, transparent);
   }
 
+  tuna-map .maplibregl-marker.map-pin[data-look="way"][data-current] {
+    --map-pin-size: 1.125rem;
+    border-width: 0.3125rem;
+  }
+
+  tuna-map .maplibregl-marker.map-pin[data-dragged] {
+    --map-pin-ink: var(--map-pin-picked);
+    --map-pin-grow: 1.25;
+    z-index: 5;
+    box-shadow: 0 0 0 0.125rem var(--map-pin-paper), 0 0.375rem 0.75rem 0.125rem var(--tuna-shadow-color);
+  }
+
+  /* A name: words on the ground, with the ground kept off them. */
   .map-pin-name {
     position: absolute;
-    inset-inline-start: calc(100% + var(--tuna-space-2));
-    padding-inline: var(--tuna-space-2);
-    border-radius: var(--tuna-radius-2);
-    background-color: color-mix(in oklab, var(--tuna-surface) 88%, transparent);
+    inset: 50% auto auto 50%;
+    translate: var(--map-name-x, 0) var(--map-name-y, 0);
+    padding-inline: 0.375rem;
+    border-radius: 0.3125rem;
+    background-color: color-mix(in oklab, var(--tuna-surface) 92%, transparent);
     color: var(--tuna-text);
-    font-size: var(--tuna-font-size-ui-small);
-    font-weight: var(--tuna-font-weight-regular);
-    line-height: 1.4;
+    font: var(--tuna-font-weight-medium) 0.75rem / 1.25rem var(--tuna-font-ui);
     white-space: nowrap;
     pointer-events: none;
   }
 
-  .map-pin[data-before] > .map-pin-name {
-    inset-inline: auto calc(100% + var(--tuna-space-2));
+  .map-pin-name small {
+    font-size: 0.6875rem;
+    font-weight: var(--tuna-font-weight-regular);
+    color: var(--tuna-text-muted);
+  }
+
+  .map-pin-name:not(:empty) > small:not(:first-child) {
+    margin-inline-start: 0.375rem;
   }
 
   .map-pin[data-unnamed] > .map-pin-name {
@@ -281,6 +407,10 @@
     cursor: grab;
   }
 
+  .map-canvas[data-dragging] :is(.maplibregl-canvas-container, .map-point[data-map-point], .map-reach) {
+    cursor: grabbing;
+  }
+
   .map-handle {
     box-sizing: border-box;
     inline-size: 0.875rem;
@@ -289,6 +419,14 @@
     border-radius: var(--tuna-radius-full);
     background-color: var(--tuna-surface);
     pointer-events: none;
+  }
+
+  .map-handle[data-dragged] {
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    border-width: 0.3125rem;
+    border-color: var(--map-current-background, light-dark(var(--tuna-accent), var(--tuna-link)));
+    box-shadow: 0 0 0 0.125rem var(--tuna-surface), 0 0.375rem 0.75rem 0.125rem var(--tuna-shadow-color);
   }
 
   .map-here {
@@ -302,17 +440,30 @@
     pointer-events: none;
   }
 
+  /* A distance: a figure with its unit beside the line, and a tick from the
+     line to it. A press on the figure is nobody's, so it lies over the areas
+     to grab of the points. */
   .map-distance {
-    min-inline-size: 1.125rem;
-    padding-inline: var(--tuna-space-1);
-    border: var(--tuna-border-width) solid var(--tuna-border-strong);
-    border-radius: var(--tuna-radius-full);
-    background-color: var(--map-casing-color, var(--tuna-surface));
-    color: var(--tuna-text);
-    font-size: 0.625rem;
+    inline-size: max-content;
+    padding-inline: 0.1875rem;
+    border-radius: 0.1875rem;
+    background-color: color-mix(in oklab, var(--tuna-surface) 78%, transparent);
+    color: var(--tuna-text-muted);
+    font: var(--tuna-font-weight-medium) 0.6875rem / 0.9375rem var(--tuna-font-ui);
     font-variant-numeric: tabular-nums;
-    font-weight: var(--tuna-font-weight-semibold);
-    text-align: center;
+    white-space: nowrap;
+    cursor: default;
+  }
+
+  tuna-map .maplibregl-marker.map-distance {
+    z-index: 3;
+  }
+
+  .map-tick {
+    inline-size: 0.125rem;
+    block-size: 0.3125rem;
+    background-color: var(--tuna-text-muted);
+    box-shadow: 0 0 0 0.0625rem color-mix(in oklab, var(--tuna-surface) 78%, transparent);
     pointer-events: none;
   }
 
@@ -324,37 +475,25 @@
 
   .map-tools {
     position: absolute;
-    inset-block-end: 2rem;
-    inset-inline-end: var(--tuna-space-2);
+    inset-block-end: 2.25rem;
+    inset-inline-end: var(--map-inset);
     z-index: 5;
     display: flex;
-    padding: var(--tuna-space-1);
-    border: var(--tuna-border-width) solid var(--tuna-border);
-    border-radius: var(--tuna-control-radius);
-    background-color: var(--tuna-surface);
-    color: var(--tuna-text);
-  }
-
-  .map-tools .ui-actions {
-    display: flex;
     flex-direction: column;
-    gap: var(--tuna-space-1);
+    gap: var(--tuna-space-4);
   }
 
-  /* On a narrow map they stand beside its Map button. */
-  @container (inline-size < 30rem) {
-    .map-tools {
-      inset-block: var(--tuna-space-2) auto;
-      inset-inline-end: 4rem;
-    }
-
-    .map-tools .ui-actions {
-      flex-direction: row;
-    }
+  .map-frame > .map-unfold {
+    position: absolute;
+    inset-block-start: var(--map-inset);
+    inset-inline-end: var(--map-inset);
+    z-index: 5;
+    display: none;
   }
 
   /* A plugin's own place for a map and its controls: the map fills it. */
   .map-place {
+    container-type: inline-size;
     position: relative;
     block-size: 100%;
     min-block-size: 0;
@@ -379,31 +518,22 @@
   /* The plugin's buttons, at the start, where the map draws none. */
   .map-controls {
     position: absolute;
-    inset-block-start: var(--tuna-space-2);
-    inset-inline-start: var(--tuna-space-2);
+    inset-block-start: var(--map-inset);
+    inset-inline-start: var(--map-inset);
     z-index: 6;
     display: flex;
     flex-wrap: wrap;
-    gap: var(--tuna-space-2);
+    gap: var(--tuna-space-4);
     max-inline-size: calc(100% - 8rem);
     pointer-events: none;
   }
 
-  .map-controls > * {
-    padding: var(--tuna-space-1);
-    border: var(--tuna-border-width) solid var(--tuna-border);
-    border-radius: var(--tuna-control-radius);
-    background-color: var(--tuna-surface);
-    color: var(--tuna-text);
-    pointer-events: auto;
-  }
-
   tuna-map .maplibregl-ctrl.maplibregl-ctrl-scale {
-    margin: 0 0 var(--tuna-space-3) var(--tuna-space-3);
+    margin: 0 0 var(--tuna-space-5) var(--tuna-space-5);
     border-color: var(--tuna-text-muted);
     border-width: 0 var(--tuna-border-width) var(--tuna-border-width);
     color: var(--tuna-text-muted);
-    font: inherit;
+    font: 0.6875rem / 1rem var(--tuna-font-ui);
   }
 
   /* Both lie over the ground, whose names would run into their text. */
@@ -414,11 +544,84 @@
 
   tuna-map .maplibregl-ctrl.maplibregl-ctrl-attrib {
     margin: 0;
-    padding-inline: var(--tuna-space-2);
+    padding-inline: var(--tuna-space-4);
     color: var(--tuna-text-muted);
+    font: 0.6875rem / 1rem var(--tuna-font-ui);
   }
 
   tuna-map .maplibregl-ctrl.maplibregl-ctrl-attrib a {
     color: inherit;
+  }
+
+  /* Closed, the credits are their button alone. */
+  tuna-map .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
+    min-block-size: 1.5rem;
+    min-inline-size: 1.5rem;
+    margin: 0 0.5rem 0.375rem 0;
+    border-radius: var(--tuna-radius-5);
+  }
+
+  tuna-map .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact:not(.maplibregl-compact-show) {
+    padding: 0;
+    background-color: transparent;
+  }
+
+  tuna-map .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact-show {
+    padding-block: var(--tuna-space-2);
+    padding-inline: var(--tuna-space-4) 1.75rem;
+  }
+
+  /* MapLibre's picture is black, which a dark ground swallows. */
+  tuna-map .maplibregl-ctrl.maplibregl-ctrl-attrib .maplibregl-ctrl-attrib-button {
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+    background: var(--tuna-text-muted);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1Zm0 1a6 6 0 1 0 0 12A6 6 0 0 0 8 2ZM7.25 7h1.5v4.5h-1.5Zm0-2.5h1.5V6h-1.5Z'/%3E%3C/svg%3E") center / 1rem no-repeat;
+  }
+
+  /* A narrow map keeps the ground, the terrain and the layers behind one
+     button, and a finger's map its larger buttons. */
+  @container (inline-size < 49rem) {
+    .map-frame > .map-unfold {
+      display: flex;
+    }
+
+    .map-switches[data-end]:not([data-open]) {
+      display: none;
+    }
+
+    /* The open switches stand under their button. */
+    .map-switches[data-end] {
+      flex-direction: column;
+      align-items: flex-end;
+      inset-block-start: calc(var(--map-inset) + var(--map-control) + 2 * var(--map-group-padding) + 2 * var(--tuna-border-width) + var(--tuna-space-4));
+    }
+  }
+
+  @container (inline-size < 40rem) {
+    .map-switches,
+    .map-frame > .map-unfold,
+    .map-tools,
+    .map-controls {
+      --map-control: 2.5rem;
+      --map-inset: 0.5rem;
+      --map-group-padding: 0rem;
+    }
+
+    /* Two fingers zoom. */
+    .map-frame .map-zoom {
+      display: none;
+    }
+  }
+}
+
+@layer preferences {
+  /* A mark is drawn in its colours, which forced colours would paint away. */
+  @media (forced-colors: active) {
+    .map-pin {
+      forced-color-adjust: none;
+    }
   }
 }

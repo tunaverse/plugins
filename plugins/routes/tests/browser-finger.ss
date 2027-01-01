@@ -44,7 +44,7 @@
     (values (vector-ref at 0) (vector-ref at 1))))
 
 (define (pin text)
-  (centre (format "[...document.querySelectorAll('.map-point')].find((e) => e.textContent === '~a')" text)))
+  (centre (format "document.querySelector('.map-pin[aria-label=\"~a\"]')" text)))
 
 ;; A pin is drawn before the camera has reached it.
 (define (pins-settled)
