@@ -654,7 +654,9 @@
     (lambda ()
       (spawn-task
         (lambda (restore)
-          (let ([height (routes/model:height (%about-position about))])
+          (let ([height (or (and (eq? (%about-kind about) 'point)
+                                 (routes/screen:point-height (routes/model:profile) (%about-index about)))
+                            (routes/model:height (%about-position about)))])
             (when (and height (eq? (transient:scope) about))
               (transient:show! menu (make-%about (%about-kind about) (%about-index about) (%about-position about)
                                       (%about-name about) (%about-from about) height)))))))))
@@ -889,7 +891,17 @@
             [(string=? name "plan") (commands:run list-plan)]
             [(string=? name "import") (commands:run import-gpx)]
             [(string=? name "filter") (commands:run list-filter)]
+            [(string=? name "key")
+             (commands:run (keys:lookup-in (list routes/list:keymap) (car (list-ref routes/list:hints (string->number rest)))))]
             [(string=? name "sort") (routes/list:sort-by! (string->symbol rest))]))))))
+
+(commands:define-command (row-menu [event (keys:command-event)])
+  "Shows what is done with the route clicked in the list of routes."
+  (let* ([posn (keys:event-start event)] [view (views:posn-view posn)] [at (views:posn-point posn)])
+    (when (and view at)
+      (layout:select! view)
+      (views:set-point! view at)
+      (views:with-view view (%show-menu-at! posn list-menu #f)))))
 
 (commands:define-command (open-row [event (keys:command-event)])
   "Shows the route clicked in the list of routes, or what is done with it."
@@ -1193,6 +1205,8 @@
 (keys:bind! routes/page:click-keymap "<mouse-3>" press)
 (%bind-click! routes/list:click-keymap press-list)
 (%bind-click! routes/list:row-keymap open-row)
+(keys:bind! routes/list:row-keymap "<down-mouse-3>" keys:ignore)
+(keys:bind! routes/list:row-keymap "<mouse-3>" row-menu)
 
 (%bind! routes/page:keymap
   (list (cons "RET" activate) (cons "C-x C-s" save) (cons "C-x C-w" save-as) (cons "R" rename) (cons "x" export-gpx)
@@ -1252,6 +1266,6 @@
   (list list-open list-rename list-copy list-mark list-delete list-take-back list-export list-filter list-filter-done
         list-filter-cancel list-sort show-list-menu))
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
-  (list press press-list open-row add-to-route add-start add-end))
+  (list press press-list open-row row-menu add-to-route add-start add-end))
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
   (list plan show import-gpx list-plan delete-saved-place))

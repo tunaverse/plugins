@@ -51,6 +51,7 @@
 (define %unsaved? #t)
 (define %data #f)
 (define %data-source #f)
+(define %old-data-source #f)
 (define %gpx #f)
 (define %gpx-source #f)
 (define %positions '())
@@ -281,6 +282,9 @@
     (let* ([points (%get %summary 'points)]
            [return? (and (routes/screen:loop? points) (= i (- (length points) 1)))])
       (haml (:li.routes-point ([aria-current (and (eqv? i %selected) "true")] [data-marked (and (memv i %marked-points) "true")]
+                               [data-straight (and (< i (length %stretches)) (eq? (%get (list-ref %stretches i) 'kind) 'straight) "true")]
+                               [title (and (< i (length %stretches)) (eq? (%get (list-ref %stretches i) 'kind) 'straight)
+                                           "Straight to the next point")]
                                [data-fixed (and return? "true")] [data-finger-holds (and (not %viewing) "true")]
                                ;; What the map outlines the pin by, and a loop's return has no pin.
                                [data-map-point (number->string (if return? 0 i))] [data-tuna-at (%mark (format "point:~a" i))])
@@ -394,7 +398,17 @@
                                    (:span name (when words (:span.routes-muted " " words)))
                                    (:span.routes-end text)
                                    (:span.routes-end.routes-muted share)))))
-                    rows (iota (length rows)))))))))
+                    rows (iota (length rows))))
+                ;; The kinds count straight lines by their slope, so what is
+                ;; no way is said apart.
+                (let ([straight (fold-left (lambda (sum s)
+                                             (if (and (eq? (%get s 'kind) 'straight) (eq? (%get s 'state) 'done))
+                                                 (+ sum (%get s 'length))
+                                                 sum))
+                                  0.0 %stretches)])
+                  (when (> straight 0)
+                    (haml (:p.routes-straight (:i) (:span "Straight lines")
+                            (:span.routes-end (routes/screen:length-text straight)))))))))))
 
 (define (%figure name value unit . more)
   (haml (:div (:dd value (when unit (:small unit)))
@@ -581,7 +595,9 @@
 
 (define (%publish-data! data)
   (unless (equal? data %data)
-    (when %data-source (web:withdraw! %data-source))
+    ;; The page may still be fetching the one just superseded.
+    (when %old-data-source (web:withdraw! %old-data-source))
+    (set! %old-data-source %data-source)
     (set! %data data)
     (set! %data-source (and data (web:publish! (json->bytevector data) "application/json" #f)))))
 

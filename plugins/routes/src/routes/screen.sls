@@ -411,6 +411,16 @@
       (map (lambda (need) (%need-row need region)) needs)
       (if (for-all (lambda (n) (%get n 'size)) needs) (format "Download ~a MB" (%megabytes total)) "Download"))))
 
+(define (point-height profile i)
+  "Returns the height of PROFILE, as routes/model:profile has it, where the point I stands, or #f, so that what a point says agrees with the highest and lowest of its route."
+  (let ([stretch (%get profile 'stretch)] [height (%get profile 'height)])
+    (let loop ([k 0] [before #f])
+      (cond
+        [(= k (vector-length stretch)) before]
+        [(= (vector-ref stretch k) i) (or (vector-ref height k) before)]
+        [(= (vector-ref stretch k) (- i 1)) (loop (+ k 1) (or (vector-ref height k) before))]
+        [else (loop (+ k 1) before)]))))
+
 (define %kind-names
   '(("path" . "Trail") ("bridleway" . "Trail") ("footway" . "Footway") ("residential" . "Street")
     ("unclassified" . "Street") ("service" . "Street") ("tertiary" . "Street") ("secondary" . "Street")

@@ -84,10 +84,17 @@
   (let ([row (sqlite-row (%open) (string-append %columns "where id = ?") id)])
     (and row (%summary row))))
 
+(define (%load id deleted?)
+  (let ([row (sqlite-row (%open) "select state, stretches from route where id = ? and deleted = ?" id (if deleted? 1 0))])
+    (and row (cons (%read (vector-ref row 0)) (%read (vector-ref row 1))))))
+
 (define (load-route id)
   "Returns the state and the stretches of the saved route ID, or #f."
-  (let ([row (sqlite-row (%open) "select state, stretches from route where id = ? and deleted = 0" id)])
-    (and row (cons (%read (vector-ref row 0)) (%read (vector-ref row 1))))))
+  (%load id #f))
+
+(define (load-deleted-route id)
+  "Returns the state and the stretches of the deleted route ID, or #f."
+  (%load id #t))
 
 (define (save-route! id name sport distance climb state kept)
   "Writes the route under ID, or as a new one when ID is #f or gone, and returns its id."

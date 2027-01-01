@@ -294,6 +294,7 @@
     inline-size: 2px;
     background-color: var(--tuna-border-strong);
   }
+  .routes-points ol > li[data-straight]:not(:last-child)::after { background: repeating-linear-gradient(var(--tuna-text-muted) 0 3px, transparent 3px 6px); }
   .routes-points ol > li:hover { --routes-ground: color-mix(in oklab, var(--tuna-text) 6%, var(--tuna-surface)); background-color: var(--routes-ground); }
   .routes-points ol > li[aria-current="true"] { --routes-ground: var(--tuna-selected); background-color: var(--tuna-selected); }
   .routes-points li[data-marked] .routes-name { font-weight: var(--tuna-font-weight-semibold); text-decoration: underline; }
@@ -376,6 +377,8 @@
     border-radius: var(--tuna-control-radius);
   }
   .routes-lengths li[aria-current="true"] { background-color: var(--tuna-selected); font-weight: var(--tuna-font-weight-semibold); }
+  .routes-straight { display: flex; gap: 0.5rem; align-items: center; margin-block: 0.25rem 0; padding-inline: 0.25rem; }
+  .routes-straight i { inline-size: 0.75rem; border-block-start: 2px dashed var(--tuna-text-muted); }
 
   .routes-figures { display: flex; flex-wrap: wrap; gap: 0.25rem 2.25rem; }
   .routes-figures > div { display: flex; flex-direction: column; }
@@ -606,6 +609,8 @@
   .routes-note { padding-block: 0.75rem; }
   .routes-keys { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin-block-start: 0.875rem; }
   .routes-keys kbd { margin: 0 0.15em 0 0; color: var(--tuna-text); }
+  .routes-keys button { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+  .routes-keys button:hover { text-decoration: underline; }
 
   @container routes-list (max-width: 640px) {
     .routes-list { padding-inline: 0.75rem; }

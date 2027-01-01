@@ -68,6 +68,8 @@
 
 (define (%draft-entry)
   (and (routes/model:draft-changed?)
+       ;; Else the route just deleted still seems to be there.
+       (not (routes/model:draft-deleted?))
        (let* ([summary (routes/model:summary)] [waiting? (> (%get summary 'waiting) 0)])
          (list (cons 'id 'draft) (cons 'name (%get summary 'title)) (cons 'sport (%get summary 'sport))
                (cons 'distance (and (not waiting?) (%get summary 'distance)))
@@ -184,6 +186,10 @@
 
 (define (%draw-rows node view) (views:draw-children view node))
 
+(define hints
+  '(("RET" . "open") ("r" . "rename") ("c" . "copy") ("m" . "mark") ("d" . "delete") ("u" . "take back")
+    ("x" . "export") ("?" . "every key")))
+
 (define (%draw-root node view)
   (let-values ([(filter-node rows-node) (%places-of node)])
     (haml (:article.routes-list
@@ -200,9 +206,10 @@
             (:div.routes-columns ([contenteditable %not-text]) (:span) (map %draw-heading columns))
             (:ul (views:draw-children view rows-node))
             (:p.routes-keys.routes-muted ([contenteditable %not-text])
-              (map (lambda (pair) (haml (:span (:kbd (car pair)) " " (cdr pair))))
-                '(("RET" . "open") ("r" . "rename") ("c" . "copy") ("m" . "mark") ("d" . "delete") ("u" . "take back")
-                  ("x" . "export") ("?" . "every key"))))))))
+              (map (lambda (pair i)
+                     (haml (:button ([type "button"] [tabindex "-1"] [data-tuna-at (%mark (format "key:~a" i))])
+                             (:kbd (car pair)) " " (cdr pair))))
+                hints (iota (length hints))))))))
 
 (define (%refuse node edit) #f)
 

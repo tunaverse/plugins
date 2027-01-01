@@ -421,21 +421,29 @@
 
 (define (%shape state) (with-state state 'id #f 'name #f 'lineage #f))
 
+(define (%as-saved? route)
+  (and (equal? (%shape (car route)) (%shape %state))
+       ;; A rename leaves the name in the saved state as it was.
+       (equal? (state-name %state) (cdr (assq 'name (routes/store:summary (state-id %state)))))
+       ;; The same points can be drawn anew, as after a download beside the route.
+       (for-all (lambda (key result)
+                  (or (not (%done? result))
+                      (cond [(assoc key (cdr route)) => (lambda (kept) (%same-line? (cdr kept) result))]
+                            [else #f])))
+         (stretch-keys %state) (%results-of %state))))
+
 (define (draft-changed?)
   "Returns whether the route being planned has points and is not as saved."
   (%ensure!)
   (and (pair? (state-points %state))
        (let ([route (and (state-id %state) (routes/store:load-route (state-id %state)))])
-         (not (and route
-                   (equal? (%shape (car route)) (%shape %state))
-                   ;; A rename leaves the name in the saved state as it was.
-                   (equal? (state-name %state) (cdr (assq 'name (routes/store:summary (state-id %state)))))
-                   ;; The same points can be drawn anew, as after a download beside the route.
-                   (for-all (lambda (key result)
-                              (or (not (%done? result))
-                                  (cond [(assoc key (cdr route)) => (lambda (kept) (%same-line? (cdr kept) result))]
-                                        [else #f])))
-                     (stretch-keys %state) (%results-of %state)))))))
+         (not (and route (%as-saved? route))))))
+
+(define (draft-deleted?)
+  "Returns whether the route being planned is as a saved route since deleted."
+  (%ensure!)
+  (let ([route (and (state-id %state) (routes/store:load-deleted-route (state-id %state)))])
+    (and route (%as-saved? route))))
 
 ;;; Gestures
 
