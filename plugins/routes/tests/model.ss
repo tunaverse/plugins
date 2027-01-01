@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (options) (hooks) (timers) (brouter) (routes model) (routes store) (routes-test server))
+(import (tuna) (test) (test-runner) (options) (hooks) (timers) (brouter) (routes model) (routes screen) (routes store) (routes-test server))
 
 (define server (start-stand-in))
 (options:set! brouter:server-address (stand-in-url server))
@@ -77,6 +77,35 @@
   (routes/model:reverse!)
   (check-equal? (list b a) (positions))
   (check-equal? '(#f #f) (map (lambda (p) (field 'end p)) (routes/model:points))))
+
+(test "moving a point takes away a name a search or the map gave, and keeps a typed one"
+  (routes/model:clear!)
+  (routes/model:add-point! a (routes/model:found "Bear Peak"))
+  (routes/model:add-point! b "Home")
+  (routes/model:add-point! c (routes/model:found "Royal Arch"))
+  (routes/model:describe-point! 2 "Royal Arch" "a note")
+  (routes/model:add-point! d (routes/model:found "Green Mountain"))
+  (routes/model:name-point! 3 "Lunch")
+  (check-equal? '("Bear Peak" "Home" "Royal Arch" "Lunch") (names))
+  (for-each (lambda (i at) (routes/model:move-point! i (cons (+ (car at) 0.001) (cdr at)))) '(0 1 2 3) (list a b c d))
+  (check-equal? '(#f "Home" #f "Lunch") (names))
+  (check-equal? "a note" (field 'note (caddr (routes/model:points)))))
+
+(test "a mark stands where the route meets its way within 100 m, and farther off a tail joins the two"
+  (let* ([near '(-105.28 . 40.0153)]
+         [far '(-105.28 . 40.017)]
+         [mark (lambda (kind position)
+                 (call-with-values
+                   (lambda ()
+                     (routes/screen:point-mark (list (list (cons 'position position) (cons 'far #f))
+                                                     (list (cons 'position b) (cons 'far #f)))
+                       (list (list (cons 'kind kind) (cons 'state 'done) (cons 'line (list a b))))
+                       0))
+                   list))])
+    (check-equal? (list a #f) (mark 'routed near))
+    (check-equal? (list far a) (mark 'routed far))
+    ;; A straight stretch starts at the point itself.
+    (check-equal? (list near #f) (mark 'straight near))))
 
 (test "a loop's start moves without working anything out again"
   (routes/model:plan! (list a b c) 'hiking)

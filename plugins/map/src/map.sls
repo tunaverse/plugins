@@ -33,7 +33,7 @@
 
 (define-record-type (%pin %make-pin %pin?)
   (sealed #t)
-  (fields longitude latitude text key name look))
+  (fields longitude latitude text key name look mark))
 
 (define-record-type (%background %make-background %background?)
   (sealed #t)
@@ -200,20 +200,26 @@
   (case-lambda
     [(longitude latitude text key) (pin longitude latitude text key #f 'way)]
     [(longitude latitude text key name) (pin longitude latitude text key name 'way)]
-    [(longitude latitude text key name look)
+    [(longitude latitude text key name look) (pin longitude latitude text key name look (cons longitude latitude))]
+    [(longitude latitude text key name look mark)
      (unless (%place? (cons longitude latitude))
        (assertion-violation 'map:pin "not a longitude and a latitude" longitude latitude))
      (unless (string? text) (assertion-violation 'map:pin "not a string" text))
      (unless (%key? key) (assertion-violation 'map:pin "not a point's key" key))
      (unless (or (not name) (string? name)) (assertion-violation 'map:pin "not a name or #f" name))
      (unless (memq look %looks) (assertion-violation 'map:pin "not a look: first, way, last, both or failed" look))
-     (%make-pin longitude latitude text key name look)]))
+     (unless (%place? mark) (assertion-violation 'map:pin "not a (longitude . latitude) to draw the mark at" mark))
+     (%make-pin longitude latitude text key name look mark)]))
 
 ;; A page tells a pin from a label by the length of its vector.
 (define (%point-vector p coordinate)
   (if (%pin? p)
-      (vector (vector-ref coordinate 0) (vector-ref coordinate 1) (%pin-text p) (%pin-key p)
-        (or (%pin-name p) 'null) (symbol->string (%pin-look p)))
+      (let ([mark (%coordinates (%pin-mark p))])
+        ;; Where the mark stands comes first, and the point's own place last,
+        ;; where it is another.
+        (apply vector (vector-ref mark 0) (vector-ref mark 1) (%pin-text p) (%pin-key p)
+          (or (%pin-name p) 'null) (symbol->string (%pin-look p))
+          (if (equal? mark coordinate) '() (vector->list coordinate))))
       (apply vector (vector-ref coordinate 0) (vector-ref coordinate 1) (cddr p))))
 
 (define (set-points! m points)
@@ -227,13 +233,13 @@
     (%map-points-set! m (list->vector (map %point-vector points coordinates)))
     (%map-point-bounds-set! m (%bounds coordinates))))
 
-(define %states '(waiting failed))
+(define %states '(waiting failed tail))
 
 (define (stretch from to kind places)
   (unless (and (or (not from) (%key? from)) (or (not to) (%key? to)))
     (assertion-violation 'map:stretch "not a point's key or #f" from to))
   (unless (or (not kind) (string? kind) (memq kind %states))
-    (assertion-violation 'map:stretch "not a kind's name, waiting, failed or #f" kind))
+    (assertion-violation 'map:stretch "not a kind's name, waiting, failed, tail or #f" kind))
   (unless (and (list? places) (>= (length places) 2) (for-all %place? places))
     (assertion-violation 'map:stretch "not two or more (longitude . latitude)" places))
   (%make-stretch from to kind (map %coordinates places)))

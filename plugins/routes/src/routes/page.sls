@@ -559,24 +559,39 @@
     (set! %gpx text)
     (set! %gpx-source (and text (web:publish! (string->utf8 text) "application/gpx+xml" (string-append title ".gpx"))))))
 
+;; The points with a mark: a loop's return has none.
+(define (%marked points)
+  (iota (- (length points) (if (routes/screen:loop? points) 1 0))))
+
 (define (%pins points)
-  (let ([loop? (routes/screen:loop? points)] [count (length points)])
-    (filter values
-      (map (lambda (p i)
-             (and (not (and loop? (= i (- count 1))))
-                  (map:pin (car (%get p 'position)) (cdr (%get p 'position)) (format "Point ~a" (+ i 1)) i (%get p 'name)
-                    (if (and loop? (= i 0) (not (%get p 'far))) 'both (routes/screen:point-look points i)))))
-        points (iota count)))))
+  (let ([loop? (routes/screen:loop? points)])
+    (map (lambda (i)
+           (let ([p (list-ref points i)])
+             (let-values ([(mark tail) (routes/screen:point-mark points %stretches i)])
+               (map:pin (car (%get p 'position)) (cdr (%get p 'position)) (format "Point ~a" (+ i 1)) i (%get p 'name)
+                 (if (and loop? (= i 0) (not (%get p 'far))) 'both (routes/screen:point-look points i))
+                 mark))))
+      (%marked points))))
+
+(define (%tails points)
+  (filter values
+    (map (lambda (i)
+           (let-values ([(mark tail) (routes/screen:point-mark points %stretches i)])
+             (and tail (map:stretch i #f 'tail (list mark tail)))))
+      (%marked points))))
 
 (define (%show-on-map! line points)
   (map:set-kinds! %map (routes/screen:hues (routes/screen:line-colour line)))
   (map:set-stretches! %map
     (if %line-hidden?
         '()
-        (map (lambda (l)
-               (let-values ([(from to kind places samples) (apply values l)])
-                 (map:stretch from to kind places)))
-          %lines)))
+        ;; The tails go last: the page's pointer counts the places of the
+        ;; lines before them.
+        (append (map (lambda (l)
+                       (let-values ([(from to kind places samples) (apply values l)])
+                         (map:stretch from to kind places)))
+                  %lines)
+          (%tails points))))
   (map:set-points! %map (%pins points))
   (map:bring-out! %map %out)
   (map:select-point! %map %selected)

@@ -9,17 +9,19 @@ A map in any buffer: tracks, lines, points, a marker and layers of shapes, over 
 | Procedure | |
 |---|---|
 | `(map:set-tracks! m tracks)` | Recorded tracks, each `(map:track stretches)`, a list of lists of places |
-| `(map:set-stretches! m stretches)` | Lines, each `(map:stretch from to kind places)`: `from` and `to` are the keys of the points it joins, or `#f`; `kind` is a kind's name, `'waiting` (dashed), `'failed` (red) or `#f` |
+| `(map:set-stretches! m stretches)` | Lines, each `(map:stretch from to kind places)`: `from` and `to` are the keys of the points it joins, or `#f`; `kind` is a kind's name, `'waiting` (dashed), `'failed` (red), `'tail` (a thin dashed line that joins a mark to what it is off, and takes no press) or `#f` |
 | `(map:set-kinds! m kinds)` | The hue of each kind, such as `'(("Gravel" . amber) ("Unknown" . none))` |
 | `(map:bring-out! m kind)` | Dims the stretches of every other kind; `#f` none |
 | `(map:set-line-details! m details)` | A list of `arrows` and `distances` |
-| `(map:set-points! m points)` | Each `(longitude latitude text)`, `(longitude latitude text key)` or `(map:pin longitude latitude text key name look)`, a numbered pin; `name` and `look` (`first`, `last`, `failed` or `#f`) may be left out |
+| `(map:set-points! m points)` | Each `(longitude latitude text)`, `(longitude latitude text key)` or `(map:pin longitude latitude text key name look mark)`, a pin called `text`; `name` (or `#f`), `look` (`first`, `way`, `last`, `both` or `failed`) and `mark`, the place the pin is drawn at where that is not its own, may be left out |
 | `(map:select-point! m key)` | `#f` none |
 | `(map:set-marker! m place)` | `#f` none |
 
 A map fits everything when first drawn. Changing its lines or points then leaves the camera where it is, unless `(map:set-follows! m #t)`; `(map:refit! m)` fits everything and `(map:fit-places! m places)` some places.
 
-A page's own component moves the marker with `mark` of `map/map.js`, and hears `map-pointer` with the index of the place under the pointer, counting the places of the tracks and then of the stretches; `shade` and `highlight` colour tracks alone.
+`(map:camera m)` is the view a page last told, `(longitude latitude zoom)` as a vector or `#f`; `(map:set-camera! m longitude latitude zoom)` sets one, and `map:moved` runs when a page tells of its own.
+
+A page's own component draws another order of the points, as a drag of a list makes, with `reorder` of `map/map.js`; it moves the marker with `mark` of `map/map.js`, and hears `map-pointer` with the index of the place under the pointer, counting the places of the tracks and then of the stretches; `shade` and `highlight` colour tracks alone.
 
 A point without a key and without room for its label is a dot. An element of the page whose `data-map-point` is a point's key outlines it while the pointer is over it.
 
@@ -30,9 +32,9 @@ A point without a key and without room for its label is a dot. An element of the
 | Hook | Arguments |
 |---|---|
 | `map:point-pressed` | map, key, posn |
-| `map:ground-pressed` | map, place, modifiers (a list of `control`, `alt`, `shift`, `super`), posn |
+| `map:ground-pressed` | map, place, modifiers (a list of `control`, `alt`, `shift`, `super`), posn, the name the background shows there or `#f` |
 | `map:line-pressed` | map, from, to, place, modifiers, posn |
-| `map:menu-asked` | map, what was pressed (`(point KEY)`, `(line FROM TO)` or `(ground)`), place, posn |
+| `map:menu-asked` | map, what was pressed (`(point KEY)`, `(line FROM TO)` or `(ground)`), place, posn, the name the background shows there or `#f` |
 | `map:point-dragged` | map, key, place |
 | `map:line-dragged` | map, from, to, place |
 | `map:located` | map, place, accuracy in metres; `#f` and `#f` when the place could not be had |
@@ -40,7 +42,7 @@ A point without a key and without room for its label is a dot. An element of the
 
 A posn is a press's position, as `transient:call-at` takes to open a menu at the pointer.
 
-A dragged point goes back to where the map has it unless the hook's plugin sets the points and lines again.
+A dragged point goes back to where the map has it unless the hook's plugin sets the points and lines again. One let go off the map goes back, and so does what is in hand when the points change; the map then raises `map-points` on its element.
 
 ## Ground and terrain
 

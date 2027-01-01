@@ -312,6 +312,27 @@
 
 ;;; Rows
 
+;; How near its way a point's mark moves onto it, in metres.
+(define %on-way 100)
+
+(define (point-mark points stretches i)
+  "Returns two values: where the mark of the point I of POINTS stands, its own place or where the route meets its way when that is near, and for a mark left off the way, the position on it a tail goes to, else #f."
+  (let* ([p (list-ref points i)] [at (%get p 'position)] [last (- (length points) 1)]
+         [after (and (< i last) (list-ref stretches i))]
+         [before (cond [(> i 0) (list-ref stretches (- i 1))]
+                       [(loop? points) (list-ref stretches (- last 1))]
+                       [else #f])]
+         [straight? (lambda (s) (and s (eq? (%get s 'kind) 'straight)))]
+         [on-way? (lambda (s) (and s (not (straight? s)) (eq? (%get s 'state) 'done)))]
+         [met (cond [(on-way? after) (car (%get after 'line))]
+                    [(on-way? before) (car (last-pair (%get before 'line)))]
+                    [else #f])])
+    (cond
+      [(or (not met) (%get p 'far)) (values at #f)]
+      ;; A straight stretch starts at the point itself.
+      [(or (straight? after) (straight? before) (> (brouter:distance at met) %on-way)) (values at met)]
+      [else (values met #f)])))
+
 (define (point-look points i)
   "Returns the look of the mark of the point I of POINTS where each has its own: first, last, way or failed."
   (cond [(%get (list-ref points i) 'far) 'failed]

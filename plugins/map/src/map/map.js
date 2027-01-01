@@ -459,6 +459,7 @@ const lineLayers = (c, faded, dimming) => [
     layout: { "line-join": "round", "line-cap": faded || dimming ? "butt" : "round" },
     paint: { "line-color": ["coalesce", ["get", "colour"], c.track], "line-width": stretchWidth(1), "line-opacity": ["case", ["get", "dimmed"], 0.22, ["get", "faded"], 0.3, 1] },
   },
+  { id: "map-tail", type: "line", source: "map-stretches", filter: ["==", ["get", "state"], "tail"], paint: { "line-color": c.track, "line-width": width(0.6), "line-dasharray": [2, 1.5] } },
   { id: "map-waiting", type: "line", source: "map-stretches", filter: ["==", ["get", "state"], "waiting"], paint: { "line-color": c.track, "line-width": stretchWidth(0.75), "line-dasharray": [1.5, 1.2] } },
   { id: "map-failed-casing", type: "line", source: "map-stretches", filter: ["==", ["get", "state"], "failed"], paint: { "line-color": c.casing, "line-width": stretchWidth(1.5) } },
   { id: "map-failed", type: "line", source: "map-stretches", filter: ["==", ["get", "state"], "failed"], paint: { "line-color": c.failed, "line-width": stretchWidth(0.75) } },
@@ -887,7 +888,8 @@ rocket("tuna-map", {
 
     const flatten = () => {
       flat = onSquare([...data.runs.flat(), ...given.flatMap((feature) => feature.geometry.coordinates)]);
-      pieces = given.map((feature) => ({ feature, xy: onSquare(feature.geometry.coordinates) }));
+      // A tail is no line to press or to pull a point out of.
+      pieces = given.filter((feature) => feature.properties.state !== "tail").map((feature) => ({ feature, xy: onSquare(feature.geometry.coordinates) }));
     };
 
     // The stretch nearest to AT, a place on the canvas, within FAR pixels,
@@ -1211,7 +1213,7 @@ rocket("tuna-map", {
       for (const mark of marks) mark.remove();
       marks = [];
       const pins = points.filter((marker) => marker.pinned);
-      const done = given.every((one) => one.properties.state === null);
+      const done = given.every((one) => one.properties.state === null || one.properties.state === "tail");
       const lines = (given.length ? joined(given.filter((one) => one.properties.state === null)) : data.runs).filter((line) => line.length > 1);
       const traces = lines.map((line) => traced(line.map((place) => map.project(place))));
       const samples = samplesOf(traces, canvas.clientWidth, canvas.clientHeight);

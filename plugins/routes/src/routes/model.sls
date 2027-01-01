@@ -450,9 +450,14 @@
 (define (%check-text who v)
   (unless (or (not v) (string? v)) (assertion-violation who "neither a string nor #f" v)))
 
+(define (found name)
+  "Marks NAME, a string or #f, as one a search or the map gave, to pass as a new point's name: moving the point takes it away."
+  (%check-text 'routes/model:found name)
+  (and name (make-found-name name)))
+
 (define (%point-of who at name)
   (%check-position who at)
-  (%check-text who name)
+  (unless (found-name? name) (%check-text who name))
   (point (position (car at) (cdr at)) name #f))
 
 (define (add-point! at . rest)

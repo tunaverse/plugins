@@ -241,7 +241,9 @@
   (let ([found (routes/page:chosen)])
     (unless found (error 'routes:find "Search first"))
     ;; Coordinates name nothing, as routes/model:plan! has them.
-    (%add! "" (%get found 'position) (and (not (equal? (%get found 'kind) "coordinates")) (%get found 'name)) insert?)))
+    (%add! "" (%get found 'position)
+      (and (not (equal? (%get found 'kind) "coordinates")) (routes/model:found (%get found 'name)))
+      insert?)))
 
 (commands:define-command (find-confirm)
   "Searches for what the field holds, or adds the place chosen among those found at the end."
@@ -618,25 +620,25 @@
   "Adds the place pressed to the route: into the stretch it is on, or else at the end, which in a loop is before the return."
   (let ([about (%place 'routes:add-to-route)])
     (if (%about-from about)
-        (routes/model:insert-point! (%about-position about) (%about-name about) (%about-from about))
-        (routes/model:add-point! (%about-position about) (%about-name about)))))
+        (routes/model:insert-point! (%about-position about) (routes/model:found (%about-name about)) (%about-from about))
+        (routes/model:add-point! (%about-position about) (routes/model:found (%about-name about))))))
 
 (commands:define-command (add-on-way)
   "Adds the place pressed into the stretch nearest to it."
   (let ([about (%place 'routes:add-on-way)])
-    (routes/model:insert-point! (%about-position about) (%about-name about))))
+    (routes/model:insert-point! (%about-position about) (routes/model:found (%about-name about)))))
 
 (commands:define-command (add-start)
   "Makes the place pressed the start of the route."
   (let ([about (%place 'routes:add-start)])
-    (routes/model:add-start! (%about-position about) (%about-name about))))
+    (routes/model:add-start! (%about-position about) (routes/model:found (%about-name about)))))
 
 (commands:define-command (add-end)
   "Makes the place pressed the end of the route."
   (let ([about (%place 'routes:add-end)])
     (if (null? (%points))
-        (routes/model:add-end! (%about-position about) (%about-name about))
-        (routes/model:add-point! (%about-position about) (%about-name about)))))
+        (routes/model:add-end! (%about-position about) (routes/model:found (%about-name about)))
+        (routes/model:add-point! (%about-position about) (routes/model:found (%about-name about))))))
 
 (commands:define-command (point-menu-here)
   "Shows what can be done with the selected point."
@@ -669,7 +671,7 @@
          (let ([found (routes/page:found)])
            (when (and (pair? found) (< (number) (length found)))
              (let ([f (list-ref found (number))])
-               (%add! "" (%get f 'position) (%get f 'name) #f))))]
+               (%add! "" (%get f 'position) (routes/model:found (%get f 'name)) #f))))]
         [(string=? name "add-end") (%add-chosen! #f)]
         [(string=? name "add-way") (%add-chosen! #t)]
         [(string=? name "locate-add") (commands:run add-here)]
@@ -920,7 +922,7 @@
     (routes/page:stop-find!)
     (%leave-map!)
     (if (%adds-at-once? modifiers)
-        (routes/model:add-point! place name (and (memq 'shift modifiers) #t))
+        (routes/model:add-point! place (routes/model:found name) (and (memq 'shift modifiers) #t))
         (%place-menu! place name #f posn))))
 
 (define (%line-pressed m from to place modifiers posn)

@@ -1,7 +1,7 @@
 (library (routes state)
   (export sports empty-state state-sport state-preferences state-name state-notes state-id state-points state-legs
           state-lineage
-          with-state position point point-position point-name point-note point-with point-end? point-ending
+          with-state position point point-position point-name point-note point-with point-end? point-ending make-found-name found-name?
           given? given-id stretch-keys stretch-ends
           append-point insert-point extend move-point delete-points reorder-point reverse-route close-loop out-and-back
           set-start set-straight)
@@ -9,8 +9,9 @@
 
   ;; A route is plain data, so it is written as it stands: its sport,
   ;; preferences, name, notes, the id it was saved under, its points, each
-  ;; #(longitude latitude name note), with a fifth element on one chosen as the
-  ;; destination before there was a start, and the stretches between them, each
+  ;; #(longitude latitude name note), followed by end on one chosen as the
+  ;; destination before there was a start and found on one whose name a search
+  ;; or the map gave, and the stretches between them, each
   ;; routed, straight or (given . ID), a line kept as it came. A route not
   ;; saved yet has no id, so its lineage is what tells it from another.
 
@@ -44,17 +45,23 @@
 
   (define (position lon lat) (cons (%rounded (inexact lon)) (%rounded (inexact lat))))
 
-  (define (point at name note) (vector (car at) (cdr at) name note))
+  ;; A name as the caller of point passes one that was not typed.
+  (define-record-type found-name (sealed #t) (fields text))
+
+  (define (point at name note)
+    (if (found-name? name)
+        (vector (car at) (cdr at) (found-name-text name) note 'found)
+        (vector (car at) (cdr at) name note)))
   (define (point-position p) (cons (vector-ref p 0) (vector-ref p 1)))
   (define (point-name p) (vector-ref p 2))
   (define (point-note p) (vector-ref p 3))
+  (define (%flags p) (list-tail (vector->list p) 4))
   (define (point-with p name note)
-    (let ([v (vector-copy p)])
-      (vector-set! v 2 name)
-      (vector-set! v 3 note)
-      v))
-  (define (point-end? p) (fx> (vector-length p) 4))
-  (define (point-ending p) (vector (vector-ref p 0) (vector-ref p 1) (vector-ref p 2) (vector-ref p 3) 'end))
+    (list->vector
+      (append (list (vector-ref p 0) (vector-ref p 1) name note)
+        (if (equal? name (point-name p)) (%flags p) (remq 'found (%flags p))))))
+  (define (point-end? p) (and (memq 'end (%flags p)) #t))
+  (define (point-ending p) (list->vector (append (vector->list p) '(end))))
 
   (define (given? leg) (and (pair? leg) (eq? (car leg) 'given)))
   (define (given-id leg) (cdr leg))
@@ -115,7 +122,7 @@
       (with-state s
         'points (map (lambda (p k)
                        (if (memv k moved)
-                           (let ([v (vector-copy p)])
+                           (let ([v (vector-copy (if (memq 'found (%flags p)) (point-with p #f (point-note p)) p))])
                              (vector-set! v 0 (car at))
                              (vector-set! v 1 (cdr at))
                              v)
