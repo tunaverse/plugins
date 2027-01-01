@@ -419,3 +419,14 @@
   (width! 1440 900))
 
 (stand-in-stop! server)
+
+(test "the planner's page comes back after a restart, showing what it did, with the switch as it was"
+  (routes/page:toggle-one-click!)
+  (routes/page:show! (field 'id (car (routes/model:saved))))
+  (routes/page:make!)
+  (let ([name (lambda () (buffers:name (routes/page:buffer)))])
+    (test-runner:wait-until (lambda () (routes/page:summary)))
+    (putenv "ROUTES_PAGE" (name))
+    (let-values ([(status errors) (test-runner:run-file "restart/page.ss" (getenv "HOME"))])
+      (check-equal? "" errors)
+      (check-equal? 0 status))))

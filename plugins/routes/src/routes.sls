@@ -1,6 +1,6 @@
 #!tuna
 (plugin routes)
-(import (routes model) (routes screen) (routes page) (routes list) (routes form) (brouter) (timers) (activities text) (map)
+(import (routes model) (routes screen) (routes page) (routes list) (routes form) (brouter) (timers) (activities text) (map) (plugins)
         (buffers) (views) (layout) (editing) (commands) (keys) (modes) (ask) (files) (hooks) (options) (tables) (transient)
         (web))
 
@@ -1052,6 +1052,13 @@
   (transient:command "x" "Export GPX" list-export))
 
 (advice-add! batch-ended %batch-ended)
+;; A restored view keeps its buffer's name alone, and shows nothing until
+;; there is a buffer of that name.
+(advice-add! plugins:configuration-loaded
+  (lambda (next)
+    (next)
+    (call-as-owner %self
+      (lambda () (spawn-task (lambda (restore) (restore routes/page:reopen!)))))))
 (hooks:add! routes/page:mode-hook %revert-by-refresh)
 (hooks:add! routes/model:changed %changed)
 (hooks:add! activities/text:units-changed %units-changed)

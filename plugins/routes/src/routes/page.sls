@@ -17,6 +17,12 @@
 (saved:define-saved chosen-ground 'streets (lambda (v) (or (symbol? v) (not v))))
 (saved:define-saved chosen-terrain '(shading contours) (lambda (v) (and (list? v) (for-all symbol? v))))
 (saved:define-saved chosen-one-click #f boolean?)
+;; The map's view as a page last told it, which an empty route opens at.
+(saved:define-saved last-camera #f
+  (lambda (v) (or (not v) (and (vector? v) (= (vector-length v) 3) (for-all real? (vector->list v))))))
+;; The page's buffer name and the saved route it shows, or #f with no page.
+(saved:define-saved open-page #f
+  (lambda (v) (or (not v) (and (pair? v) (string? (car v)) (or (not (cdr v)) (fixnum? (cdr v)))))))
 
 ;; One page shows the route being planned, or a saved one as it was saved.
 (define %buffer #f)
@@ -387,8 +393,10 @@
 (define (%draw-figures)
   (let* ([s %summary] [none? (not %picture)] [waiting (%get s 'waiting)] [failed (%get s 'failed)]
          [more (if (and (> waiting 0) (not none?)) " …" "")]
-         [value (lambda (text) (if none? "…" (string-append text more)))]
-         [height (lambda (name) (let ([h (%get s name)]) (if h (value (routes/screen:height-number h)) "…")))])
+         ;; An ellipsis reads as loading, which only a route being worked out is.
+         [missing (if (> waiting 0) "…" (haml (:span.routes-muted "–")))]
+         [value (lambda (text) (if none? missing (string-append text more)))]
+         [height (lambda (name) (let ([h (%get s name)]) (if h (value (routes/screen:height-number h)) missing)))])
     (list
       (haml (:dl.routes-figures
               (%figure "Distance" (value (routes/screen:distance-number (%get s 'distance))) (and (not none?) (activities/text:length-unit)))
@@ -608,6 +616,27 @@
     (unless (string=? name (buffers:name %buffer))
       (buffers:rename! %buffer name))))
 
+(define (%keep-open!)
+  (let ([now (and (buffer) (cons (buffers:name %buffer) %viewing))])
+    (unless (equal? now (open-page))
+      (saved:set! open-page now))))
+
+(define (%places-kept)
+  "Returns the positions of the saved places, or else of the newest saved route's points, or #f with neither."
+  (let* ([places (map cdr (routes/model:places))]
+         [routes (if (null? places) (routes/model:saved) '())]
+         [at (if (null? routes)
+                 places
+                 (map (lambda (p) (%get p 'position)) (routes/model:points (%get (car routes) 'id))))])
+    (and (pair? at) at)))
+
+;; An empty route has nothing for the map to fit.
+(define (%open-empty!)
+  (cond
+    [(last-camera) => (lambda (c) (map:set-camera! %map (vector-ref c 0) (vector-ref c 1) (vector-ref c 2)))]
+    [(%places-kept) => (lambda (places) (map:fit-places! %map places))]
+    [else (map:refit! %map)]))
+
 (define (%update!)
   (let* ([id %viewing]
          [summary (routes/model:summary id)]
@@ -637,11 +666,12 @@
         (%show-on-map! line points)
         (when (or %refit? (and (pair? positions) (%elsewhere? positions)))
           (set! %refit? #f)
-          (map:refit! %map))
+          (if (pair? positions) (map:refit! %map) (%open-empty!)))
         ;; A mark is a point's index, which a change to the points moves.
         (unless (equal? positions %positions) (set! %marked-points '()))
         (set! %positions positions)
         (%rename! (%get summary 'title))
+        (%keep-open!)
         (%write!)))))
 
 (define %drawer #f)
@@ -665,10 +695,10 @@
   (set! %refit? #t)
   (redraw!))
 
-(define (make!)
-  "Returns the buffer of the route's page, made if there is none."
+(define (make! . name)
+  "Returns the buffer of the route's page, made if there is none, under NAME when one is given."
   (or (buffer)
-      (let ([b (buffers:make "*Route*"
+      (let ([b (buffers:make (if (pair? name) (car name) "*Route*")
                  (%root '() (%body '((key . body) (version . 0)))))])
         (set! %buffer b)
         (set! %map (map:make b))
@@ -700,6 +730,13 @@
   (set! %positions '())
   (when %map (map:set-stretches! %map '()) (map:set-points! %map '()))
   (refit!))
+
+(define (reopen!)
+  "Makes again, without showing it, the page there was when Tuna last ran, under the name its views kept."
+  (let ([kept (open-page)])
+    (when (and kept (not (buffer)))
+      (make! (car kept))
+      (show! (and (exists (lambda (e) (eqv? (%get e 'id) (cdr kept))) (routes/model:saved)) (cdr kept))))))
 
 (define (select! i)
   "Selects the point I, or with #f none."
@@ -827,8 +864,18 @@
     (set! %buffer #f)
     (set! %map #f)
     (set! %viewing #f)
-    (set! %finding? #f)))
+    (set! %finding? #f)
+    (saved:set! open-page #f)))
 
 (hooks:add! buffers:killed %killed)
 (tables:set! web:stylesheets 'routes "page.css")
 (tables:set! web:scripts 'routes "page.js")
+
+(hooks:add! map:moved
+  (lambda (m)
+    (when (and (buffer) (eq? m %map))
+      (let ([camera (map:camera m)])
+        ;; A map with nothing to fit shows the whole world, which is no place
+        ;; to come back to.
+        (when (> (vector-ref camera 2) 2)
+          (saved:set! last-camera camera))))))
