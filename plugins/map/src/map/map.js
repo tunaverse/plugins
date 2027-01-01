@@ -1465,7 +1465,9 @@ rocket("tuna-map", {
         bounds = box;
         if (!first && (next.by === me || handMoving)) return;
         pendingBox = null;
-        if (next.fit) fit(first ? 0 : 200);
+        // A view with every point in it is the one the user works in.
+        if (next.unseen && !first && points.every((marker) => map.getBounds().contains(marker.getLngLat()))) fitted = true;
+        else if (next.fit) fit(first ? 0 : 200);
         else if (next.box) pendingBox = fitBox(next.box, first ? 0 : 200) ? null : next.box;
         else map.easeTo({ center: next.center, zoom: next.zoom, duration: first ? 0 : 200 }, notByHand);
       } else if (box !== bounds) {

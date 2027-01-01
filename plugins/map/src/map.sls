@@ -7,7 +7,8 @@
   (fields bytes bounds))
 
 ;; The camera's changes are counted, so a page sees one that puts back a
-;; value it already had. A camera is #f, which fits everything, a vector of
+;; value it already had. A camera is #f, which fits everything, reveal,
+;; which does only where a point is out of view, a vector of
 ;; a longitude, a latitude and a zoom, or a vector of the bounds to fit.
 (define-record-type (%map %make-map %map?)
   (sealed #t)
@@ -391,6 +392,11 @@
   (%check-map 'map:refit! m)
   (%camera-changed! m #f #f))
 
+(define (reveal! m)
+  "Fits M to everything, unless every point of it is already in a page's view."
+  (%check-map 'map:reveal! m)
+  (%camera-changed! m 'reveal #f))
+
 (define (fit-places! m places)
   (%check-map 'map:fit-places! m)
   (unless (and (list? places) (pair? places) (for-all %place? places))
@@ -460,6 +466,7 @@
            (cons "by" (or (%map-by m) 'null))
            (cond
              [(not camera) (list (cons "fit" #t))]
+             [(eq? camera 'reveal) (list (cons "fit" #t) (cons "unseen" #t))]
              [(= (vector-length camera) 4) (list (cons "box" camera))]
              [else (list (cons "center" (vector (vector-ref camera 0) (vector-ref camera 1)))
                          (cons "zoom" (vector-ref camera 2)))]))))
@@ -581,7 +588,7 @@
 ;; from what the client that asked for it sees.
 (define (%camera-seen m)
   (let ([camera (%map-camera m)])
-    (or (and camera (= (vector-length camera) 3) camera)
+    (or (and (vector? camera) (= (vector-length camera) 3) camera)
         (eq-hashtable-ref (%map-reports m) (web:current-client) #f)
         (%map-last-report m))))
 

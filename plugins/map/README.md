@@ -17,7 +17,7 @@ A map in any buffer: tracks, lines, points, a marker and layers of shapes, over 
 | `(map:select-point! m key)` | `#f` none |
 | `(map:set-marker! m place)` | `#f` none |
 
-A map fits everything when first drawn. Changing its lines or points then leaves the camera where it is, unless `(map:set-follows! m #t)`; `(map:refit! m)` fits everything and `(map:fit-places! m places)` some places.
+A map fits everything when first drawn, and again as its lines or points change until the user moves it, unless `(map:set-follows! m #f)`; `(map:refit! m)` fits everything, `(map:reveal! m)` only where a point is out of view, and `(map:fit-places! m places)` fits some places.
 
 `(map:camera m)` is the view a page last told, `(longitude latitude zoom)` as a vector or `#f`; `(map:set-camera! m longitude latitude zoom)` sets one, and `map:moved` runs when a page tells of its own.
 

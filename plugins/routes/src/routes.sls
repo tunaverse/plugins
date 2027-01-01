@@ -222,10 +222,13 @@
 
 (define (%add! text at name insert?)
   (routes/page:stop-find!)
-  (if insert?
-      (routes/model:insert-point! at name)
-      (routes/model:add-point! at name))
-  (routes/page:refit!))
+  (let ([first? (null? (%points))])
+    (if insert?
+        (routes/model:insert-point! at name)
+        (routes/model:add-point! at name))
+    ;; The first place searched for is gone to, though a map of the whole
+    ;; world has it in view.
+    (if first? (routes/page:refit!) (routes/page:reveal!))))
 
 (commands:define-command (find)
   "Takes a place, an address or coordinates to search for."

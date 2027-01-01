@@ -56,6 +56,7 @@
 (define %positions '())
 (define %version 0)
 (define %refit? #f)
+(define %reveal? #f)
 
 (define (%get alist key) (cdr (assq key alist)))
 
@@ -598,8 +599,8 @@
   (map:set-gestures! %map (if %viewing '(scroll) '(press drag scroll menu)))
   (buffers:with-buffer %buffer (options:set-local! map:units (activities/text:units))))
 
-;; A route whose points are all new ones, such as an opened, imported or
-;; planned one, may lie outside the view, which a change by hand never does.
+;; A route whose points are all new ones, such as one an undo brings back, may
+;; lie outside the view, which a change by hand never does.
 (define (%elsewhere? positions)
   (and (>= (length positions) 2)
        (not (exists (lambda (p) (member p %positions)) positions))))
@@ -650,7 +651,8 @@
   (cond
     [(last-camera) => (lambda (c) (map:set-camera! %map (vector-ref c 0) (vector-ref c 1) (vector-ref c 2)))]
     [(%places-kept) => (lambda (places) (map:fit-places! %map places))]
-    [else (map:refit! %map)]))
+    ;; Not a fit, which would take the map to the first point added to it.
+    [else (map:set-camera! %map 0 0 0)]))
 
 (define (%update!)
   (let* ([id %viewing]
@@ -679,9 +681,14 @@
         (%publish-data! (and %picture (routes/screen:cursor-data line lines)))
         (%publish-gpx! (and (pair? stretches) gpx) (%get summary 'title))
         (%show-on-map! line points)
-        (when (or %refit? (and (pair? positions) (%elsewhere? positions)))
-          (set! %refit? #f)
-          (if (pair? positions) (map:refit! %map) (%open-empty!)))
+        (cond
+          [%refit?
+           (set! %refit? #f)
+           (set! %reveal? #f)
+           (if (pair? positions) (map:refit! %map) (%open-empty!))]
+          [(and (pair? positions) (or %reveal? (%elsewhere? positions)))
+           (set! %reveal? #f)
+           (map:reveal! %map)])
         ;; A mark is a point's index, which a change to the points moves.
         (unless (equal? positions %positions) (set! %marked-points '()))
         (set! %positions positions)
@@ -710,6 +717,11 @@
   (set! %refit? #t)
   (redraw!))
 
+(define (reveal!)
+  "Fits the map to the route at the next working out, if a point of it is out of view."
+  (set! %reveal? #t)
+  (redraw!))
+
 (define (make! . name)
   "Returns the buffer of the route's page, made if there is none, under NAME when one is given."
   (or (buffer)
@@ -717,6 +729,7 @@
                  (%root '() (%body '((key . body) (version . 0)))))])
         (set! %buffer b)
         (set! %map (map:make b))
+        (map:set-follows! %map #f)
         (map:set-buttons! %map '(ground shading contours zoom fit locate))
         (map:set-line-details! %map '(arrows distances))
         (map:set-ground! %map (chosen-ground))
