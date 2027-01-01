@@ -246,7 +246,7 @@
          (haml (:ul.routes-found
                  (map (lambda (f i)
                         (haml (:li ([aria-current (and (= i %chosen) "true")] [data-tuna-at (%mark (format "found:~a" i))])
-                                (:span (%get f 'name))
+                                (:span.routes-name (%get f 'name))
                                 (:span.routes-muted.routes-detail (%get f 'detail))
                                 (:span.routes-muted.routes-end
                                   (if from (routes/screen:length-text (brouter:distance from (%get f 'position))) "")))))

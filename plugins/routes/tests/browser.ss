@@ -209,4 +209,118 @@
   (applied!)
   (wait "!document.querySelector('.routes-acts a[download]') && Boolean(document.querySelector('.routes-acts button[disabled]'))"))
 
+(define (sweep-tip)
+  (js "(() => {
+    const routes = document.querySelector('tuna-routes');
+    const scroller = routes.closest('tuna-scroller').shadowRoot.getElementById('scroller');
+    const plan = routes.querySelector('.routes-plan');
+    const plot = routes.querySelector('.routes-plot');
+    const tip = plot.querySelector('.routes-tip');
+    const p = plot.getBoundingClientRect();
+    let shown = 0, scrolls = null, leaves = null;
+    for (let i = 0; i <= 200; i++) {
+      plot.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: p.left + p.width * i / 200 }));
+      const t = tip.getBoundingClientRect();
+      if (!t.width) continue;
+      shown++;
+      if (scroller.scrollWidth > scroller.clientWidth) scrolls ??= 'the view scrolls across at ' + i / 200;
+      if (plan.scrollWidth > plan.clientWidth) scrolls ??= 'the plan scrolls across at ' + i / 200;
+      if (t.left < p.left - 0.5 || t.right > p.right + 0.5) leaves ??= 'the tip leaves the profile at ' + i / 200;
+    }
+    routes.dispatchEvent(new PointerEvent('pointerleave'));
+    return scrolls ?? leaves ?? (shown > 190 ? 'within' : 'shown only ' + shown + ' times');
+  })()"))
+
+(define (width! width height)
+  (cdp "Emulation.setDeviceMetricsOverride"
+    (list (cons "width" width) (cons "height" height) (cons "deviceScaleFactor" 1) (cons "mobile" #f)))
+  (wait (format "innerWidth === ~a && document.querySelector('.routes-plot').getBoundingClientRect().width < ~a" width width)))
+
+(test "the profile's tip, with the longest it can say, scrolls nothing across at either width"
+  ;; Enough points that a sample is near wherever the pointer is.
+  (routes/model:plan! (map (lambda (i) (cons (- -105.28 (* i 0.001)) (+ 40.015 (* i 0.001)))) (iota 40)) 'hiking)
+  (routes/model:wait)
+  (drawn!)
+  (js "const longest = document.createElement('style'); longest.id = 'longest-tip';
+       longest.textContent = '.routes-tip b::before { content: \"1,234 mi\" !important }' +
+         '.routes-tip span::before { content: \"14,505 ft  −100%  Quiet road, paving stones\" !important }';
+       document.head.append(longest);")
+  ;; The samples the tip is found by arrive after the screen.
+  (wait "(() => { const plot = document.querySelector('.routes-plot'); const p = plot.getBoundingClientRect();
+                  plot.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: p.left + 1 }));
+                  return plot.querySelector('.routes-tip').getBoundingClientRect().width > 0; })()")
+  (check-equal? "within" (sweep-tip))
+  (width! 390 844)
+  (check-equal? "within" (sweep-tip))
+  (width! 1440 900)
+  (js "document.getElementById('longest-tip').remove()"))
+
+(define (across)
+  (js "(() => {
+    const plan = document.querySelector('.routes-plan');
+    const scroller = plan.closest('tuna-scroller').shadowRoot.getElementById('scroller');
+    return String([scroller, plan, plan.querySelector('.routes-side')].map((e) =>
+      getComputedStyle(e).display === 'contents' ? 0 : e.scrollWidth - e.clientWidth));
+  })()"))
+
+(define long-name "Donaudampfschifffahrtsgesellschaftskapitaensmuetzenweg")
+
+(test "a long name of a route or of a place found scrolls nothing across at either width"
+  (routes/model:set-name! long-name)
+  (routes/model:save-place! long-name a)
+  (test-browser:press! page "/")
+  (test-browser:type! page "Donau")
+  (test-browser:press! page "RET")
+  (wait "document.querySelectorAll('.routes-found li').length > 1")
+  (wait "document.querySelector('.routes-head h1').textContent.startsWith('Donau')")
+  (applied!)
+  (check-equal? "0,0,0" (across))
+  (width! 390 844)
+  (check-equal? "0,0,0" (across))
+  (width! 1440 900))
+
+(define typed-past-the-field
+  "a place whose name and address together are far longer than the search field is wide")
+
+(test "typing past the search field's width keeps the cursor in it and scrolls nothing across"
+  (width! 390 844)
+  (test-browser:press! page "C-g")
+  (test-browser:press! page "/")
+  (test-browser:type! page typed-past-the-field)
+  (applied!)
+  (check-equal? "0,0,0" (across))
+  (check-equal? "inside"
+    (js "(() => {
+      const field = document.querySelector('.routes-search').getBoundingClientRect();
+      const cursor = document.querySelector('.routes-plan').closest('tuna-scroller').shadowRoot
+        .querySelector('[part~=primary]').getBoundingClientRect();
+      return cursor.left >= field.left && cursor.right <= field.right ? 'inside' : 'cursor at ' + cursor.left + ' of ' + field.right;
+    })()"))
+  ;; What is typed shows before Tuna has drawn the field as no longer empty.
+  (check-equal? "inside"
+    (js "(() => {
+      const field = document.querySelector('.routes-search');
+      field.setAttribute('data-empty', 'Place');
+      const typed = field.querySelector('.routes-typed').getBoundingClientRect();
+      const inside = typed.right <= field.getBoundingClientRect().right;
+      field.removeAttribute('data-empty');
+      return inside ? 'inside' : 'typed to ' + typed.right;
+    })()"))
+  (test-browser:press! page "C-g")
+  (width! 1440 900))
+
+(test "figures too wide for a narrow view wrap rather than scroll it across"
+  (width! 320 844)
+  (check-equal? "0"
+    (js "(() => {
+      const plan = document.querySelector('.routes-plan');
+      const texts = [...plan.querySelectorAll('.routes-figures dd')].map((dd) => dd.firstChild);
+      const were = texts.map((t) => t.data);
+      ['1,234', '412:30', '123,456', '123,456'].forEach((v, i) => texts[i].data = v);
+      const across = plan.scrollWidth - plan.clientWidth;
+      texts.forEach((t, i) => t.data = were[i]);
+      return String(across);
+    })()"))
+  (width! 1440 900))
+
 (stand-in-stop! server)
