@@ -25,17 +25,20 @@ A point without a key and without room for its label is a dot. An element of the
 
 ## Presses and drags
 
-`(map:set-gestures! m gestures)` takes a list of `press` (a press on the ground or a line is told), `drag` (points with keys are moved, and a line gives a new point out of it, by mouse or finger) and `scroll` (the wheel and one finger move the map, for a page that does not scroll).
+`(map:set-gestures! m gestures)` takes a list of `press` (a press on the ground or a line is told), `drag` (points with keys are moved, and a line gives a new point out of it, by mouse or finger), `scroll` (the wheel and one finger move the map, for a page that does not scroll) and `menu` (a right press, or a finger held still, is told).
 
 | Hook | Arguments |
 |---|---|
-| `map:point-pressed` | map, key |
-| `map:ground-pressed` | map, place, modifiers (a list of `control`, `alt`, `shift`, `super`) |
-| `map:line-pressed` | map, from, to, place, modifiers |
+| `map:point-pressed` | map, key, posn |
+| `map:ground-pressed` | map, place, modifiers (a list of `control`, `alt`, `shift`, `super`), posn |
+| `map:line-pressed` | map, from, to, place, modifiers, posn |
+| `map:menu-asked` | map, what was pressed (`(point KEY)`, `(line FROM TO)` or `(ground)`), place, posn |
 | `map:point-dragged` | map, key, place |
 | `map:line-dragged` | map, from, to, place |
 | `map:located` | map, place, accuracy in metres; `#f` and `#f` when the place could not be had |
 | `map:switched` | map, after a button or key changed its ground, terrain or layers |
+
+A posn is a press's position, as `transient:call-at` takes to open a menu at the pointer.
 
 A dragged point goes back to where the map has it unless the hook's plugin sets the points and lines again.
 

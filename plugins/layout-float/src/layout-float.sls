@@ -18,7 +18,7 @@
 
   (define (fraction? v) (and (real? v) (exact? v) (<= 0 v 1)))
 
-  ;; A place that is not one of the two forms is read as the centre, so
+  ;; A place that is not one of the three forms is read as the centre, so
   ;; a hand-edited layout still draws.
   (define (place-of node)
     (let ([p (document:node-attribute node 'place #f)])
@@ -26,6 +26,7 @@
         [(not p) #f]
         [(and (list? p) (fx= (length p) 3) (eq? (car p) 'box) (fraction? (cadr p)) (fraction? (caddr p))) p]
         [(and (list? p) (fx= (length p) 2) (eq? (car p) 'anchor) (fixnum? (cadr p))) p]
+        [(and (list? p) (fx= (length p) 3) (eq? (car p) 'window) (fixnum? (cadr p)) (fixnum? (caddr p))) p]
         [else '(box 1/2 1/2)])))
 
   (define (base-of cs) (find (lambda (c) (not (place-of c))) cs))
@@ -108,16 +109,24 @@
          [h (if (eq? height 'content) "auto" (length-css height))]
          [classes (string-append (if (eq? width 'content) " float-content-inline-size" "")
                                  (if (eq? height 'content) " float-content-block-size" ""))])
-    (if (eq? (car place) 'anchor)
-        (haml (:div ([class "float-child anchored" classes]
-                     [style "--layout-float-anchor:--view-anchor-" (cadr place) ";--layout-float-inline-size:" w
-                            ";--layout-float-block-size:" h ";--layout-float-z:" z])
-                (draw-child c)))
-        (let ([x (number->string (inexact (cadr place)))] [y (number->string (inexact (caddr place)))])
-          (haml (:div ([class "float-child" classes]
-                       [style "--layout-float-inline-size:" w ";--layout-float-block-size:" h
-                              ";--layout-float-x:" x ";--layout-float-y:" y ";--layout-float-z:" z])
-                  (draw-child c)))))))
+    (define (anchored anchor)
+      (haml (:div ([class "float-child anchored" classes]
+                   [style "--layout-float-anchor:" anchor ";--layout-float-inline-size:" w
+                          ";--layout-float-block-size:" h ";--layout-float-z:" z])
+              (draw-child c))))
+    (case (car place)
+      [(anchor) (anchored (format "--view-anchor-~a" (cadr place)))]
+      [(window)
+       (let ([anchor (format "--layout-float-window-~a" (document:node-attribute c 'view))])
+         (haml (:layout-float-window-place ([style "--layout-float-x:" (cadr place) "px;--layout-float-y:" (caddr place)
+                                                   "px;--layout-float-anchor:" anchor]))
+               (anchored anchor)))]
+      [else
+       (let ([x (number->string (inexact (cadr place)))] [y (number->string (inexact (caddr place)))])
+         (haml (:div ([class "float-child" classes]
+                      [style "--layout-float-inline-size:" w ";--layout-float-block-size:" h
+                             ";--layout-float-x:" x ";--layout-float-y:" y ";--layout-float-z:" z])
+                 (draw-child c))))])))
 
 (define (%draw-float node children focused draw-child client)
   (let* ([base (base-of children)]
@@ -134,7 +143,7 @@
           (haml (:div.float ([class (layout:part-class node)]) (when base-html (haml (:div.float-base base-html))) (reverse acc)))
           (let* ([c (car fs)] [p (place-of c)]
                  [anchor (and p (eq? (car p) 'anchor) (views:find-anchor (cadr p)))]
-                 [place (if (or anchor (and p (eq? (car p) 'box))) p '(box 1/2 1/2))])
+                 [place (if (or anchor (and p (memq (car p) '(box window)))) p '(box 1/2 1/2))])
             (loop (cdr fs)
                   (if (and anchor (not (views:anchor-drawn? anchor client)))
                       acc
@@ -191,7 +200,7 @@
 (define (%popup-of b anchored?)
   (find (lambda (v)
           (let ([a (%popup-atom v)])
-            (and a (eq? (eq? (car (place-of a)) 'anchor) anchored?))))
+            (and a (eq? (not (eq? (car (place-of a)) 'box)) anchored?))))
         (views:showing b)))
 
 (define (%shown? view) (or (layout:view-node view) (%popup-atom view)))
@@ -220,31 +229,53 @@
   (unless (%extent? v)
     (assertion-violation who "not a fraction, (columns n), (lines n) or content" v)))
 
-(define (show-at! view position b width height)
-  (unless (views:view? view)
-    (assertion-violation 'layout-float:show-at! "not a view" view))
+(define (%check-popup b width height)
   (unless (buffers:buffer? b)
     (assertion-violation 'layout-float:show-at! "not a buffer" b))
   (%check-extent 'layout-float:show-at! width)
-  (%check-extent 'layout-float:show-at! height)
+  (%check-extent 'layout-float:show-at! height))
+
+(define (%popup-datum v place width height)
+  (view-datum v (cons 'place place) (cons 'width width) (cons 'height height) '(locked . #t)))
+
+(define (%put-popup! atom d)
+  (if atom
+      (%replace-popup! atom d)
+      (%add-popup! d)))
+
+(define show-at!
+  (case-lambda
+    [(posn b width height) (%show-at-pointer! posn b width height)]
+    [(view position b width height) (%show-at-position! view position b width height)]))
+
+(define (%show-at-pointer! posn b width height)
+  (let ([at (views:posn-window posn)])
+    (unless at
+      (assertion-violation 'layout-float:show-at! "no page told where the pointer was" posn))
+    (%check-popup b width height)
+    (let* ([old (%popup-of b #t)] [atom (and old (%popup-atom old))] [v (or old (views:make b))])
+      (when atom (%remove-anchor-of! atom))
+      (%put-popup! atom (%popup-datum v (list 'window (car at) (cdr at)) width height))
+      v)))
+
+(define (%show-at-position! view position b width height)
+  (unless (views:view? view)
+    (assertion-violation 'layout-float:show-at! "not a view" view))
+  (%check-popup b width height)
   (unless (%shown? view)
     (assertion-violation 'layout-float:show-at! "not a view in the layout or a popup" view))
   (unless (and (fixnum? position) (fx<= 0 position (document:length (buffers:document (views:buffer view)))))
     (assertion-violation 'layout-float:show-at! "not a position in the view's buffer" position))
   (let* ([old (%popup-of b #t)]
          [atom (and old (%popup-atom old))]
-         [anchor (and atom (views:find-anchor (cadr (place-of atom))))])
+         [anchor (and atom (eq? (car (place-of atom)) 'anchor) (views:find-anchor (cadr (place-of atom))))])
     (if (and anchor (eq? (views:anchor-view anchor) view)
              (equal? (document:node-attribute atom 'width) width) (equal? (document:node-attribute atom 'height) height))
         (begin (views:move-anchor! anchor position) old)
         (let ([v (or old (views:make b))])
           (when anchor (views:remove-anchor! anchor))
-          (let ([d (view-datum v (list 'place 'anchor (views:anchor-id (views:add-anchor! view position)))
-                               (cons 'width width) (cons 'height height) '(locked . #t))])
-            (if atom
-                (%replace-popup! atom d)
-                (%add-popup! d))
-            v)))))
+          (%put-popup! atom (%popup-datum v (list 'anchor (views:anchor-id (views:add-anchor! view position))) width height))
+          v))))
 
 (define (close! view)
   (unless (views:view? view)
@@ -371,6 +402,7 @@
 (keys:bind! layout:part-mode-keymap "w f" wrap-in-float)
 (keys:bind! keymap "s-V" cycle)
 (tables:set! web:stylesheets 'layout-float "layout-float/layout-float.css")
+(tables:set! web:scripts 'layout-float "layout-float/layout-float.js")
 (advice-add! batch-ended
   (lambda (ended)
     (guard (c [#t (report c)]) (call-as-owner %self (lambda () (%sweep))))

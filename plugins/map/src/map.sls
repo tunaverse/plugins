@@ -52,13 +52,17 @@
 ;; A map's layers are numbered on its buttons and asked for by number.
 (define %layer-keys "123456789")
 
-(hooks:define-hook point-pressed "Called with a map and a point's key when the point is pressed.")
+(hooks:define-hook point-pressed
+  "Called with a map, a point's key and the posn of the press, or #f, when the point is pressed.")
 
 (hooks:define-hook ground-pressed
-  "Called with a map that takes presses, the (longitude . latitude) of a press on its ground and the modifiers held, a list of control, alt, shift and super.")
+  "Called with a map that takes presses, the (longitude . latitude) of a press on its ground, the modifiers held, a list of control, alt, shift and super, and the posn of the press, or #f.")
 
 (hooks:define-hook line-pressed
-  "Called with a map that takes presses, the from and to of the stretch pressed, the (longitude . latitude) on it and the modifiers held.")
+  "Called with a map that takes presses, the from and to of the stretch pressed, the (longitude . latitude) on it, the modifiers held and the posn of the press, or #f.")
+
+(hooks:define-hook menu-asked
+  "Called with a map that takes menu, what was pressed with the right button or a finger held still, (point KEY), (line FROM TO) or (ground), the (longitude . latitude) there and the posn of the press.")
 
 (hooks:define-hook point-dragged
   "Called with a map, a point's key and the (longitude . latitude) it was dragged to. The point stays where it was until the plugin sets the points.")
@@ -338,11 +342,11 @@
 (define (%backgrounds)
   (filter (lambda (entry) (%background? (cdr entry))) (tables:entries backgrounds)))
 
-(define %gesture-names '(press drag scroll))
+(define %gesture-names '(press drag scroll menu))
 
 (define (set-gestures! m gestures)
   (%check-map 'map:set-gestures! m)
-  (%check-subset 'map:set-gestures! "not a list of press, drag and scroll" gestures %gesture-names)
+  (%check-subset 'map:set-gestures! "not a list of press, drag, scroll and menu" gestures %gesture-names)
   (%map-gestures-set! m gestures))
 
 (define (set-line-details! m details)
@@ -642,11 +646,15 @@
         (filter (lambda (name) (member (symbol->string name) (vector->list held))) '(control alt shift super))
         '())))
 
+(define (%item-posn item)
+  (let ([spot (%item-field item "spot")])
+    (and spot (views:item-posn spot))))
+
 (define (%point-pressed client item)
   (let ([m (%item-map item)] [key (%item-field item "key")])
     (unless (%key? key)
       (assertion-violation 'map "not a press on a point" item))
-    (when m (point-pressed m key))))
+    (when m (point-pressed m key (%item-posn item)))))
 
 (define (%pressed client item)
   (let ([m (%item-map item)] [place (%item-place item)])
@@ -654,8 +662,21 @@
       (assertion-violation 'map "not a press on a map" item))
     (when m
       (if (%item-field item "line")
-          (line-pressed m (%item-key item "from") (%item-key item "to") place (%item-modifiers item))
-          (ground-pressed m place (%item-modifiers item))))))
+          (line-pressed m (%item-key item "from") (%item-key item "to") place (%item-modifiers item) (%item-posn item))
+          (ground-pressed m place (%item-modifiers item) (%item-posn item))))))
+
+(define (%menu-asked client item)
+  (let ([m (%item-map item)] [place (%item-place item)] [key (%item-key item "key")])
+    (unless (and place (%item-field item "spot"))
+      (assertion-violation 'map "not a press on a map" item))
+    (let ([posn (and m (%item-posn item))])
+      (when posn
+        (menu-asked m
+          (cond
+            [key (list 'point key)]
+            [(%item-field item "line") (list 'line (%item-key item "from") (%item-key item "to"))]
+            [else (list 'ground)])
+          place posn)))))
 
 ;; A drag is counted though no plugin moves anything, so that the next screen
 ;; differs and the page puts back what it moved.
@@ -731,6 +752,7 @@
 (tables:set! web:input-handlers "map-switch" %switch)
 (tables:set! web:input-handlers "map-press" %pressed)
 (tables:set! web:input-handlers "map-drag" %dragged)
+(tables:set! web:input-handlers "map-menu" %menu-asked)
 (tables:set! web:input-handlers "map-located" %device-located)
 (tables:set! web:stylesheets 'map "map/map.css")
 (tables:set! web:scripts 'map "map/map.js")

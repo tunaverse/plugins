@@ -36,7 +36,7 @@
 
 (define-record-type (%settings %make-settings %settings?)
   (sealed #t)
-  (fields title option incompatible))
+  (fields title subtitle option incompatible))
 
 (tables:define-table %menus)
 
@@ -46,7 +46,7 @@
 
 (define-record-type (%place %make-place %place?)
   (sealed #t)
-  (fields view-id buffer anchor client))
+  (fields view-id buffer anchor client posn))
 
 (define %current-place (make-thread-parameter #f))
 
@@ -77,21 +77,29 @@
     (assertion-violation 'transient:define-menu "not an option" option))
   option)
 
-(define (%register-menu! menu title option incompatible)
+(define (%checked-subtitle subtitle)
+  (unless (or (string? subtitle) (procedure? subtitle))
+    (assertion-violation 'transient:define-menu "neither a string nor a procedure" subtitle))
+  subtitle)
+
+(define (%register-menu! menu title subtitle option incompatible)
   (unless (for-all (lambda (set) (and (list? set) (for-all string? set))) incompatible)
     (assertion-violation 'transient:define-menu "not a list of lists of strings" incompatible))
-  (tables:set! %menus menu (%make-settings title option incompatible)))
+  (tables:set! %menus menu (%make-settings title subtitle option incompatible)))
 
 (define-syntax define-menu
   (lambda (x)
     (syntax-case x ()
       [(_ id doc clause ...)
        (and (identifier? #'id) (string? (syntax->datum #'doc)))
-       (let loop ([clauses #'(clause ...)] [seen '()] [title #'#f] [option #'#f] [incompatible #''()])
+       (let loop ([clauses #'(clause ...)] [seen '()] [title #'#f] [subtitle #'#f] [option #'#f] [incompatible #''()])
          (if (null? clauses)
-             #`(begin
-                 (tables:define-table id doc)
-                 (define-values () (begin (%register-menu! id #,title #,option #,incompatible) (values))))
+             (begin
+               (when (and (memq 'subtitle seen) (not (memq 'title seen)))
+                 (syntax-violation 'transient:define-menu "a subtitle without a title" x))
+               #`(begin
+                   (tables:define-table id doc)
+                   (define-values () (begin (%register-menu! id #,title #,subtitle #,option #,incompatible) (values)))))
              (let* ([c (car clauses)]
                     [name (syntax-case c () [(k . _) (identifier? #'k) (syntax->datum #'k)] [_ #f])])
                (when (or (not name) (memq name seen))
@@ -99,21 +107,24 @@
                (let ([seen (cons name seen)] [rest (cdr clauses)])
                  (case name
                    [(title)
-                    (syntax-case c () [(_ e) (loop rest seen #'(%checked-title e) option incompatible)]
+                    (syntax-case c () [(_ e) (loop rest seen #'(%checked-title e) subtitle option incompatible)]
                       [_ (syntax-violation 'transient:define-menu "expected (title title-expr)" x c)])]
+                   [(subtitle)
+                    (syntax-case c () [(_ e) (loop rest seen title #'(%checked-subtitle e) option incompatible)]
+                      [_ (syntax-violation 'transient:define-menu "expected (subtitle subtitle-expr)" x c)])]
                    [(arguments)
-                    (syntax-case c () [(_ e) (loop rest seen title #'(%checked-option e) incompatible)]
+                    (syntax-case c () [(_ e) (loop rest seen title subtitle #'(%checked-option e) incompatible)]
                       [_ (syntax-violation 'transient:define-menu "expected (arguments option-expr)" x c)])]
                    [(incompatible)
                     (syntax-case c ()
-                      [(_ (a ...) ...) (loop rest seen title option #'(list (list a ...) ...))]
+                      [(_ (a ...) ...) (loop rest seen title subtitle option #'(list (list a ...) ...))]
                       [_ (syntax-violation 'transient:define-menu "expected (incompatible (argument-string ...) ...)" x c)])]
                    [else (syntax-violation 'transient:define-menu "an unknown or repeated clause" x c)])))))]
       [_ (syntax-violation 'transient:define-menu "expected (transient:define-menu id doc-string clause ...)" x)])))
 
 (define-record-type (%entry %make-entry entry?)
   (sealed #t)
-  (fields key description type command command-arguments argument reader variable choices level shown? inapt))
+  (fields key description type command command-arguments argument reader variable choices level shown? inapt dangerous?))
 
 (define %default-entry-level 4)
 
@@ -125,19 +136,19 @@
   (%check-entry-parts 'transient:command key description)
   (unless (commands:command? command)
     (assertion-violation 'transient:command "not a command" command))
-  (%make-entry key description 'command command command-arguments #f #f #f #f %default-entry-level #f #f))
+  (%make-entry key description 'command command command-arguments #f #f #f #f %default-entry-level #f #f #f))
 
 (define (staying-command key description command . command-arguments)
   (%check-entry-parts 'transient:staying-command key description)
   (unless (commands:command? command)
     (assertion-violation 'transient:staying-command "not a command" command))
-  (%make-entry key description 'staying command command-arguments #f #f #f #f %default-entry-level #f #f))
+  (%make-entry key description 'staying command command-arguments #f #f #f #f %default-entry-level #f #f #f))
 
 (define (switch key description argument)
   (%check-entry-parts 'transient:switch key description)
   (unless (string? argument)
     (assertion-violation 'transient:switch "not a string" argument))
-  (%make-entry key description 'switch #f '() argument #f #f #f %default-entry-level #f #f))
+  (%make-entry key description 'switch #f '() argument #f #f #f %default-entry-level #f #f #f))
 
 (define (valued-switch key description argument reader)
   (%check-entry-parts 'transient:valued-switch key description)
@@ -145,7 +156,7 @@
     (assertion-violation 'transient:valued-switch "not a string" argument))
   (unless (procedure? reader)
     (assertion-violation 'transient:valued-switch "not a procedure" reader))
-  (%make-entry key description 'valued #f '() argument reader #f #f %default-entry-level #f #f))
+  (%make-entry key description 'valued #f '() argument reader #f #f %default-entry-level #f #f #f))
 
 (define variable
   (case-lambda
@@ -161,7 +172,7 @@
        (assertion-violation 'transient:variable "neither a list of strings nor a procedure" choices))
      (unless (or (not fallback) (procedure? fallback))
        (assertion-violation 'transient:variable "neither a procedure nor #f" fallback))
-     (%make-entry key description 'variable #f '() #f reader (%make-variable value choices setter fallback) #f %default-entry-level #f #f)]))
+     (%make-entry key description 'variable #f '() #f reader (%make-variable value choices setter fallback) #f %default-entry-level #f #f #f)]))
 
 (define (%format-parts who format)
   (let ([n (string-length format)])
@@ -178,7 +189,7 @@
   (%format-parts 'transient:switches format)
   (unless (and (list? choices) (pair? choices) (for-all string? choices))
     (assertion-violation 'transient:switches "not a list of strings" choices))
-  (%make-entry key description 'switches #f '() format #f #f choices %default-entry-level #f #f))
+  (%make-entry key description 'switches #f '() format #f #f choices %default-entry-level #f #f #f))
 
 (define (%switches-arguments e)
   (let-values ([(before after) (%format-parts 'transient:switches (%entry-argument e))])
@@ -191,7 +202,7 @@
     (assertion-violation 'transient:at-level "not an entry" e))
   (%make-entry (%entry-key e) (%entry-description e) (%entry-type e) (%entry-command e) (%entry-command-arguments e)
                (%entry-argument e) (%entry-reader e) (%entry-variable e) (%entry-choices e) level (%entry-shown? e)
-               (%entry-inapt e)))
+               (%entry-inapt e) (%entry-dangerous? e)))
 
 ;; As Transient's :if: an entry drawn only while its predicate holds, so
 ;; a menu offers what its subject's state allows; keyed as every entry,
@@ -203,7 +214,7 @@
     (assertion-violation 'transient:shown-if "not an entry" e))
   (%make-entry (%entry-key e) (%entry-description e) (%entry-type e) (%entry-command e) (%entry-command-arguments e)
                (%entry-argument e) (%entry-reader e) (%entry-variable e) (%entry-choices e) (%entry-level e) predicate
-               (%entry-inapt e)))
+               (%entry-inapt e) (%entry-dangerous? e)))
 
 ;; As Transient's :inapt-if: an entry that stays where it is, dim, and says
 ;; why it runs nothing.
@@ -214,7 +225,15 @@
     (assertion-violation 'transient:inapt-if "not an entry" e))
   (%make-entry (%entry-key e) (%entry-description e) (%entry-type e) (%entry-command e) (%entry-command-arguments e)
                (%entry-argument e) (%entry-reader e) (%entry-variable e) (%entry-choices e) (%entry-level e)
-               (%entry-shown? e) reason))
+               (%entry-shown? e) reason (%entry-dangerous? e)))
+
+(define (dangerous e)
+  "Returns the entry E set apart from the rest of its menu, last and below a rule, as one that takes something away."
+  (unless (entry? e)
+    (assertion-violation 'transient:dangerous "not an entry" e))
+  (%make-entry (%entry-key e) (%entry-description e) (%entry-type e) (%entry-command e) (%entry-command-arguments e)
+               (%entry-argument e) (%entry-reader e) (%entry-variable e) (%entry-choices e) (%entry-level e)
+               (%entry-shown? e) (%entry-inapt e) #t))
 
 (define (%inapt-reason s e)
   (let ([reason (%entry-inapt e)])
@@ -364,10 +383,14 @@
   (haml (:div.transient-menu (views:draw-children view node))))
 
 (define (%draw-title node view)
-  (haml (:h1.transient-title (document:node-attribute node 'text ""))))
+  (let ([title (document:node-attribute node 'text "")] [subtitle (document:node-attribute node 'subtitle #f)])
+    (if subtitle
+        (haml (:hgroup.transient-title (:h1 title) (:p.transient-subtitle subtitle)))
+        (haml (:h1.transient-title title)))))
 
 (define (%draw-group node view)
-  (haml (:section.transient-group (views:draw-children view node))))
+  (haml (:section.transient-group ([data-dangerous (and (document:node-attribute node 'dangerous #f) "true")])
+          (views:draw-children view node))))
 
 (define (%draw-heading node view)
   (haml (:h2.transient-heading (document:node-attribute node 'text ""))))
@@ -392,11 +415,11 @@
 (define (%draw-entry node view)
   (let ([argument (document:node-attribute node 'argument #f)] [in (document:node-attribute node 'in 'none)]
         [choices (document:node-attribute node 'choices #f)] [switches (document:node-attribute node 'switches #f)]
-        [inapt (document:node-attribute node 'inapt #f)])
+        [inapt (document:node-attribute node 'inapt #f)] [dangerous (document:node-attribute node 'dangerous #f)])
     (haml
       (:button.ui-button.transient-entry
         ([type "button"] [tabindex "-1"] [aria-pressed (case in [(#t) "true"] [(#f) "false"] [else #f])]
-         [aria-disabled (and inapt "true")])
+         [aria-disabled (and inapt "true")] [data-dangerous (and dangerous "true")])
         (:kbd.transient-key ([data-face (symbol->string faces:keyword)]) (document:node-attribute node 'key ""))
         " "
         (ui:label (document:node-attribute node 'description ""))
@@ -492,6 +515,7 @@
       (append
         (list (cons 'key (%entry-key e)) (cons 'description description))
         (if reason (list (cons 'inapt reason)) '())
+        (if (%entry-dangerous? e) '((dangerous . #t)) '())
         (if (%entry-variable e) (list (cons 'choices (%variable-parts s (%entry-variable e)))) '())
         (if (%entry-choices e)
             (let-values ([(before after) (%format-parts 'transient:switches (%entry-argument e))])
@@ -567,16 +591,20 @@
   (let* ([menu (%showing-menu s)] [settings (tables:ref %menus menu #f)]
          [title (and settings (%settings-title settings)
                      (%text s 'transient:define-menu (%settings-title settings)))]
-         [drawn '()] [level (%menu-level menu)])
+         [subtitle (and title (%settings-subtitle settings)
+                        (%text s 'transient:define-menu (%settings-subtitle settings)))]
+         [drawn '()] [apart '()] [level (%menu-level menu)])
     (define (entry-datum e)
       (let ([description (and (fx<= (%entry-level e) level)
                               (or (not (%entry-shown? e))
                                   (%call s 'transient:shown-if (%entry-shown? e) (lambda (v) #t) "a predicate that raised"))
                               (%text s (%entry-maker e) (%entry-description e)))])
         (and description
-             (begin
+             (let ([datum (%entry-datum s e description)])
                (set! drawn (cons (cons (%entry-key e) e) drawn))
-               (%entry-datum s e description)))))
+               (cond
+                 [(%entry-dangerous? e) (set! apart (cons datum apart)) #f]
+                 [else datum])))))
     (define (computed-datum e)
       (let ([key (%entry-key e)])
         (cond
@@ -628,9 +656,12 @@
                                  (cons (%entry-atom (list (cons 'key (caar bs)) (cons 'description (%binding-description (cdar bs)))))
                                        acc))]))])
             (values (apply %root '()
-                      (append (if title (list (%title (list (cons 'text title)))) '())
+                      (append (if title
+                                  (list (%title (cons (cons 'text title) (if subtitle (list (cons 'subtitle subtitle)) '()))))
+                                  '())
                               (reverse acc)
-                              (if (null? last) '() (list (apply %group '() last)))))
+                              (if (null? last) '() (list (apply %group '() last)))
+                              (if (null? apart) '() (list (apply %group '((dangerous . #t)) (reverse apart))))))
                     drawn))))))
 
 (define %buffer
@@ -656,7 +687,9 @@
   (let ([view (%live-view (%place-view-id place))] [anchor (%place-anchor place)])
     (and view (eq? (views:buffer view) (%place-buffer place)) (not (buffers:anchor-deleted? anchor))
          (let ([p (buffers:anchor-position anchor)])
-           (and (exists (lambda (range) (fx<= (car range) p (cdr range))) (views:drawn-ranges view)) p)))))
+           (and (or (%place-posn place)
+                    (exists (lambda (range) (fx<= (car range) p (cdr range))) (views:drawn-ranges view)))
+                p)))))
 
 (define (%edges-at place)
   (let ([edges (views:edges (%live-view (%place-view-id place)) (%place-client place))])
@@ -671,9 +704,10 @@
 
 (define (%display-at place position)
   (lambda (b)
-    (if position
-        (layout-float:show-at! (%live-view (%place-view-id place)) position b 'content 'content)
-        (layout-float:display-palette b 'content))))
+    (cond
+      [(not position) (layout-float:display-palette b 'content)]
+      [(%place-posn place) (layout-float:show-at! (%place-posn place) b 'content 'content)]
+      [else (layout-float:show-at! (%live-view (%place-view-id place)) position b 'content 'content)])))
 
 ;; A menu takes every key while it is open, so one whose place leaves the
 ;; screen goes to the middle. It stays there when the place comes back,
@@ -686,7 +720,7 @@
              [v (call-as-owner %self (lambda () (layout:display-buffer %buffer (%display-at place position))))])
         (set! %popup-id (views:id v))
         (set! %popup-place place)
-        (set! %popup-edges (and position (%edges-at place)))))))
+        (set! %popup-edges (and position (not (%place-posn place)) (%edges-at place)))))))
 
 (define (%remove-popup!)
   (let ([v (%popup-view)])
@@ -752,8 +786,20 @@
                           %stack))
        (%draw!)])))
 
-(define (call-at view position thunk)
+(define call-at
+  (case-lambda
+    [(posn thunk) (%call-at-pointer posn thunk)]
+    [(view position thunk) (%call-at view position #f thunk)]))
+
+;; A press that runs no command, as one a page's own element tells of,
+;; would otherwise leave the open menus under the one it shows.
+(define (%call-at-pointer posn thunk)
   (%check-main-thread 'transient:call-at)
+  (let ([view (views:posn-view posn)])
+    (unless (%running?) (%close-all!))
+    (%call-at view (or (views:posn-point posn) 0) (and (views:posn-window posn) posn) thunk)))
+
+(define (%call-at view position posn thunk)
   (unless (views:view? view)
     (assertion-violation 'transient:call-at "not a view" view))
   (unless (procedure? thunk)
@@ -761,7 +807,7 @@
   (let ([b (or (views:buffer view) (assertion-violation 'transient:call-at "the view shows no buffer" view))])
     (unless (and (fixnum? position) (fx<= 0 position (document:length (buffers:document b))))
       (assertion-violation 'transient:call-at "not a position in the view's buffer" position))
-    (parameterize ([%current-place (%make-place (views:id view) b (buffers:anchor b position) (web:current-client))])
+    (parameterize ([%current-place (%make-place (views:id view) b (buffers:anchor b position) (web:current-client) posn)])
       (thunk))))
 
 ;; A command of a menu that stays may take away what the menu was shown at.
@@ -774,7 +820,7 @@
       (assertion-violation 'transient:move-to! "not a position in the view's buffer" position))
     (let ([old (and (pair? %stack) (%showing-place (car %stack)))])
       (when old
-        (let ([place (%make-place (views:id view) b (buffers:anchor b position) (%place-client old))])
+        (let ([place (%make-place (views:id view) b (buffers:anchor b position) (%place-client old) #f)])
           (for-each (lambda (s) (when (eq? old (%showing-place s)) (%showing-place-set! s place))) %stack))))))
 
 (define (scope)

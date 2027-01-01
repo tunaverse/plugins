@@ -762,19 +762,19 @@
   (let ([b (routes/page:buffer)])
     (when b (for-each (lambda (view) (views:set-point! view 0)) (views:showing b)))))
 
-(define (%ground-pressed m place modifiers)
+(define (%ground-pressed m place modifiers posn)
   (when (%pressed m)
     (routes/page:stop-find!)
     (routes/model:add-point! place #f (memq 'shift modifiers))
     (%leave-map!)))
 
-(define (%line-pressed m from to place modifiers)
+(define (%line-pressed m from to place modifiers posn)
   (when (%pressed m)
     (routes/page:stop-find!)
     (routes/model:insert-point! place #f from)
     (%leave-map!)))
 
-(define (%point-pressed m key)
+(define (%point-pressed m key posn)
   (when (eq? m (routes/page:the-map))
     (routes/page:select! (if (eqv? key (routes/page:selected)) #f key))
     (%leave-map!)))

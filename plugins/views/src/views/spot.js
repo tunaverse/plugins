@@ -86,7 +86,7 @@ export function spotUnder(target, x, y) {
   const mark = target.closest(MARKS)
   if (mark === null) return null
   const r = boxOf(mark)
-  const spot = { at: marksFrom(mark), in: [share((x - r.left) / r.width), share((y - r.top) / r.height)] }
+  const spot = { at: marksFrom(mark), in: [share((x - r.left) / r.width), share((y - r.top) / r.height)], window: [Math.round(x), Math.round(y)] }
   if (target.shadowRoot?.elementFromPoint(x, y)?.classList.contains('strip')) {
     const row = rowBeside(target, linesUnder(target, x, y), y)
     if (row !== null) spot.caret = caretName(row, 0) ?? [row.getAttribute('data-tuna-at'), 0]
@@ -182,7 +182,11 @@ function wheel(ctx, e) {
 // caret, show the handles and open the keyboard: the selection it makes
 // is told as an input of its own.
 let touching = false
-window.addEventListener('pointerdown', (e) => { touching = e.pointerType === 'touch' }, { capture: true })
+let held = false
+window.addEventListener('pointerdown', (e) => {
+  touching = e.pointerType === 'touch'
+  held = false
+}, { capture: true })
 
 function acts(target, host) {
   for (let e = target; e !== null && e !== host; e = e.parentElement) {
@@ -220,10 +224,61 @@ function clicksOf(e) {
   return clicks
 }
 
+// A finger held still is a right press. Android raises contextmenu for one and
+// iOS nothing, so it is timed here for both.
+const holdFor = 500
+const holdApart = 8
+let hold = null
+
+function unhold() {
+  if (hold !== null) clearTimeout(hold.timer)
+  hold = null
+}
+
+function holdStart(e) {
+  unhold()
+  if (e.pointerType !== 'touch' || !e.isPrimary || !(e.target instanceof Element)) return
+  if (e.target.closest('[data-finger-holds]') === null || e.target.closest(fingerDrags) !== null) return
+  const { target, pointerId, clientX: x, clientY: y } = e
+  hold = { pointerId, x, y, timer: setTimeout(() => {
+    hold = null
+    if (!target.isConnected) return
+    held = true
+    target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, composed: true, view: window, button: 2, clientX: x, clientY: y }))
+  }, holdFor) }
+}
+
+for (const type of ['pointermove', 'pointerup', 'pointercancel'])
+  window.addEventListener(type, (e) => {
+    if (hold === null || e.pointerId !== hold.pointerId) return
+    if (type !== 'pointermove' || Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > holdApart) unhold()
+  }, { capture: true, passive: true })
+
+// A browser may make a click of a held finger's release, which would be a
+// second press.
+for (const type of ['mousedown', 'mouseup', 'click'])
+  window.addEventListener(type, (e) => {
+    if (!held || !e.isTrusted) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }, { capture: true })
+
 action({
   name: 'tunaPointer',
   apply(ctx, e) {
+    if (e.type === 'pointerdown') holdStart(e)
     switch (e.type) {
+      // A press being Tuna's, the browser's menu for it is not shown. A mouse's
+      // right press comes as mousedown, so only a held finger's event is one here.
+      case 'contextmenu': {
+        e.preventDefault()
+        if (e.isTrusted || !(e.target instanceof Element)) return
+        const found = spotUnder(e.target, e.clientX, e.clientY)
+        if (found === null) return
+        const pressed = { type: 'pointer', button: 3, clicks: 1, mods: mods(e), ...found.spot }
+        event({ ...pressed, action: 'down' })
+        return event({ ...pressed, action: 'up' })
+      }
       case 'pointerdown': {
         if (e.pointerType !== 'touch' || !e.isPrimary || press !== null || !(e.target instanceof Element) || e.target.closest(fingerDrags) === null) return
         const found = spotUnder(e.target, e.clientX, e.clientY)

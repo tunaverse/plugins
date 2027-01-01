@@ -1,4 +1,5 @@
 import { action, rocket } from "datastar";
+import { spotUnder } from "views-spot";
 import { event as send, report } from "tuna";
 
 const streets = "https://tiles.openfreemap.org/styles/positron";
@@ -82,8 +83,8 @@ function ask(id, change) {
 
 const numberOf = (host) => Number(host.id.split("-").at(-1));
 
-document.addEventListener("map-point-press", (e) => send({ type: "map-point", map: numberOf(e.target), key: e.detail.key }));
-for (const name of ["map-switch", "map-press", "map-drag"]) {
+document.addEventListener("map-point-press", (e) => send({ type: "map-point", map: numberOf(e.target), ...e.detail }));
+for (const name of ["map-switch", "map-press", "map-drag", "map-menu"]) {
   document.addEventListener(name, (e) => send({ type: name, map: numberOf(e.target), ...e.detail }));
 }
 
@@ -101,6 +102,8 @@ action({
     );
   },
 });
+
+const spotAt = (event) => spotUnder(event.target, event.clientX, event.clientY)?.spot;
 
 const held = (event) =>
   [["control", event.ctrlKey], ["alt", event.altKey], ["shift", event.shiftKey], ["super", event.metaKey]]
@@ -1215,6 +1218,8 @@ rocket("tuna-map", {
       if (has("press")) map.doubleClickZoom.disable();
       else map.doubleClickZoom.enable();
       canvas.toggleAttribute("data-drag", has("drag"));
+      // On the map alone, so a finger held on a switch is no right press.
+      canvas.toggleAttribute("data-finger-holds", has("menu"));
       if (!has("drag")) {
         cancelPress();
         handle.remove();
@@ -1414,12 +1419,12 @@ rocket("tuna-map", {
 
     const pressPoint = (event, key) => {
       if (has("press")) clickBuffer(event, true);
-      tellOf("map-point-press", { key });
+      tellOf("map-point-press", { key, spot: spotAt(event) });
     };
 
     const pressLine = (event, hit) => {
       clickBuffer(event, has("press"));
-      if (has("press")) tellOf("map-press", { line: true, from: hit.from, to: hit.to, place: hit.place, mods: held(event) });
+      if (has("press")) tellOf("map-press", { line: true, from: hit.from, to: hit.to, place: hit.place, mods: held(event), spot: spotAt(event) });
     };
 
     function released(event) {
@@ -1472,9 +1477,27 @@ rocket("tuna-map", {
     }, true);
     host.addEventListener("mousedown", (event) => {
       if (!event.isTrusted) return;
-      if (event.button !== 0 && !event.target.closest("a, button, summary")) return;
+      const asksMenu = event.button === 2 && has("menu") && pressable(event.target);
+      if (event.button !== 0 && !asksMenu && !event.target.closest("a, button, summary")) return;
       event.stopPropagation();
       event.preventDefault();
+    });
+    // A right press, or a finger held still, which views makes this event of.
+    // Android raises its own for the finger too.
+    host.addEventListener("contextmenu", (event) => {
+      if (!map || !has("menu")) return;
+      const onMap = pressable(event.target);
+      if (!onMap && event.isTrusted) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!onMap || (event.isTrusted && event.pointerType === "touch") || press?.dragging) return;
+      cancelPress();
+      const label = event.target.closest(".map-point[data-map-point]");
+      const marker = label && points.find((one) => one.getElement() === label);
+      const hit = !marker && hitLine(pointerAt(event), event.isTrusted ? reach.mouse : reach.touch);
+      const at = map.unproject(pointerAt(event)).wrap();
+      const what = marker ? { key: marker.key } : hit ? { line: true, from: hit.from, to: hit.to } : {};
+      tellOf("map-menu", { ...what, place: hit ? hit.place : [at.lng, at.lat], spot: spotAt(event) });
     });
     // The wheel moves a map that takes it, and is not the view's to scroll.
     host.addEventListener("wheel", (event) => {
@@ -1492,7 +1515,7 @@ rocket("tuna-map", {
       if (hit) return pressLine(event, hit);
       clickBuffer(event, true);
       const at = map.unproject(pointerAt(event)).wrap();
-      tellOf("map-press", { place: [at.lng, at.lat], mods: held(event) });
+      tellOf("map-press", { place: [at.lng, at.lat], mods: held(event), spot: spotAt(event) });
     });
 
     cleanup(() => {

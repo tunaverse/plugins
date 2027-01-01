@@ -51,9 +51,9 @@
   (thunk)
   heard)
 
-(hooks:add! map:ground-pressed (lambda (m place mods) (hear 'ground place mods)))
+(hooks:add! map:ground-pressed (lambda (m place mods posn) (hear 'ground place mods posn)))
 
-(hooks:add! map:line-pressed (lambda (m from to place mods) (hear 'line from to place mods)))
+(hooks:add! map:line-pressed (lambda (m from to place mods posn) (hear 'line from to place mods posn)))
 
 (hooks:add! map:point-dragged (lambda (m key place) (hear 'point key place)))
 
@@ -232,7 +232,7 @@
     (map:set-stretches! m '())))
 
 (test "a press and a drag a page tells of reach their hooks, with the modifiers in one order"
-  (check-equal? '((ground (10.0 . 50.0) (control shift)) (line 1 2 (10.0 . 50.0) ()))
+  (check-equal? '((ground (10.0 . 50.0) (control shift) #f) (line 1 2 (10.0 . 50.0) () #f))
     (hearing (lambda ()
                (post! "map-press" '("place" . #(10.0 50.0)) '("mods" . #("shift" "control")))
                (post! "map-press" '("line" . #t) '("from" . 1) '("to" . 2) '("place" . #(10.0 50.0)) '("mods" . #())))))

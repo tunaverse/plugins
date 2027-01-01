@@ -168,7 +168,7 @@
    place-view! draw-view current-context context-view context-client in-line? make-context children-html drawing? own-element
    claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill note-withdrawn after-batch view-facts pointer-item posn-of-item listed-preview-kind input-endpoint note-receipt posn-keymaps forget-client!
    posn-record? make-posn-record posn-record-view posn-record-point posn-record-node posn-record-keymaps
-   posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark text-mark view-mark-text
+   posn-record-column posn-record-row posn-record-part posn-record-window keymap-id marked-keymaps click-state token-mark text-mark view-mark-text
    view-client page-view! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
    foot-position edges-in view-edges? view-edges-start view-edges-end view-edges-first view-edges-last view-edges-across view-edges-at-end?
    watch-in move-to-row! bare-answer? skip-undrawn-questions! landing-carried move-rows
@@ -6709,12 +6709,12 @@
   (define-record-type posn-record
     (nongenerative)
     (sealed #t)
-    (fields view point node keymaps column row part beside)
+    (fields view point node keymaps column row part beside window)
     (protocol
       (lambda (new)
         (case-lambda
-          [(view point node keymaps column row part) (new view point node keymaps column row part 0)]
-          [(view point node keymaps column row part beside) (new view point node keymaps column row part beside)]))))
+          [(view point node keymaps column row part) (new view point node keymaps column row part 0 #f)]
+          [(view point node keymaps column row part beside window) (new view point node keymaps column row part beside window)]))))
 
   ;; The page holds no Scheme value, so it names a marked keymap by a
   ;; number. Both tables hold the keymap weakly, so a keymap made for a
@@ -6995,7 +6995,13 @@
           [cell (and b (spot-cell b sm (let-values ([(p node) (spot-place b sm (spot-marks-position sm) (spot-marks-token? sm))]) p) item))])
       (make-posn-record (view-record-id v) (and (fixnum? p) p) (and (not strip?) node) (spot-marks-keymaps sm)
                         (and cell (car cell)) (and cell (cdr cell)) (spot-marks-part sm)
-                        (cond [strip? #f] [(and b (fixnum? p)) (nodes-beside b sm p item)] [else 0]))))
+                        (cond [strip? #f] [(and b (fixnum? p)) (nodes-beside b sm p item)] [else 0])
+                        (window-place item))))
+
+  (define (window-place item)
+    (let ([at (field-or-false item "window")])
+      (and (vector? at) (fx= (vector-length at) 2) (fixnum? (vector-ref at 0)) (fixnum? (vector-ref at 1))
+           (cons (vector-ref at 0) (vector-ref at 1)))))
 
   ;; A drag held past a view's edge moves point a row each tick, and the
   ;; view keeps it in view. A still pointer sends nothing, so a run goes
@@ -7311,7 +7317,7 @@
     (let ([start (mouse-press-anchor press)] [from (mouse-press-posn press)])
       (make-posn-record (view-record-id v) (and start (buffers:anchor-position start)) (posn-record-node from)
                         (posn-record-keymaps from) (posn-record-column from) (posn-record-row from) (posn-record-part from)
-                        (posn-record-beside from))))
+                        (posn-record-beside from) (posn-record-window from))))
 
   (define (posn-keymaps posn)
     (let* ([ok? (posn-record? posn)]
@@ -8393,6 +8399,11 @@
   (%check-posn 'views:posn-part posn)
   (posn-record-part posn))
 
+(define (posn-window posn)
+  "Returns the pointer's place in the window as (x . y) in CSS pixels, or #f when no page told one."
+  (%check-posn 'views:posn-window posn)
+  (posn-record-window posn))
+
 (define (item-posn item)
   (check-main-thread 'views:item-posn)
   (posn-of-item item))
@@ -8462,15 +8473,13 @@
 (tables:set! previews keys:undefined #f)
 (for-each (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event) "@tunaPointer(evt)"))
           '("mousedown__window" "mouseup__window" "mousemove__window__throttle.32ms.trailing"
-            "pointerdown__window" "pointerup__window" "pointercancel__window"))
+            "pointerdown__window" "pointerup__window" "pointercancel__window" "contextmenu__window"))
 ;; Captured are a key, which keys posts at the window, and an item, which
 ;; the body posts: each has to be seen before that. Datastar documents
 ;; __capture for built-in events alone, and passes it on for an item too.
 (for-each (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event) "@tunaInput(evt)"))
           '("selectionchange__document" "keydown__document__capture" "keyup__document__capture" "beforeinput" "input"
             "compositionstart" "compositionend" "tuna-post__document__capture"))
-;; A press is Tuna's, so the browser's menu for it is not shown.
-(tables:set! web:page-attributes "data-on:contextmenu__window" "evt.preventDefault()")
 (tables:set! web:stylesheets 'views "views/views.css")
 (tables:set! web:input-handlers "view" %view-facts)
 (tables:set! web:unclaimed-answers "view" %unclaimed-answer)
