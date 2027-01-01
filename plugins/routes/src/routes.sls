@@ -1,7 +1,8 @@
 #!tuna
 (plugin routes)
 (import (routes model) (routes screen) (routes page) (routes list) (routes form) (brouter) (timers) (activities text) (map)
-        (buffers) (views) (layout) (editing) (commands) (keys) (modes) (ask) (files) (hooks) (options) (tables) (transient))
+        (buffers) (views) (layout) (editing) (commands) (keys) (modes) (ask) (files) (hooks) (options) (tables) (transient)
+        (web))
 
 (define %self (current-owner))
 
@@ -359,12 +360,12 @@
 (commands:define-command (delete-point)
   "Deletes the marked points, or else the selected one; their neighbours are joined."
   (%planning 'routes:delete-point)
-  (let ([marked (routes/page:marked-points)])
-    (if (pair? marked)
-        (begin
-          (routes/model:delete-points! marked)
-          (routes/page:select! #f))
-        (%delete! (%selected 'routes:delete-point)))))
+  (let ([marked (routes/page:marked-points)] [count (length (%points))])
+    (cond
+      [(null? marked) (%delete! (%selected 'routes:delete-point))]
+      [(or (< (length marked) count) (ask:y-or-n? (format "Delete all ~a? " (%points-text count))))
+       (routes/model:delete-points! marked)
+       (routes/page:select! #f)])))
 
 (commands:define-command (mark-point)
   "Marks the selected point, to delete several at once, and selects the next."
@@ -535,6 +536,108 @@
     [(routes/page:selected) (routes/page:select! #f)]
     [else (commands:run keys:keyboard-quit)]))
 
+;;; Menus at the pointer
+
+;; What a menu at a point, KIND point with its INDEX, or at a place of the
+;; map, KIND place, is about. FROM is the stretch the place is on, and
+;; HEIGHT the ground's there, #f until it is looked up. NAME is the one the
+;; map shows at the place.
+(define-record-type %about
+  (sealed #t)
+  (fields kind index position name from height))
+
+(define (%about-point)
+  (let ([about (transient:scope)])
+    (and about (eq? (%about-kind about) 'point)
+         (< (%about-index about) (length (%points)))
+         (%about-index about))))
+
+(define (%height-text about)
+  (let ([height (%about-height about)])
+    (and height (format "~a ~a" (routes/screen:height-number height) (activities/text:height-unit)))))
+
+(define (%menu-title)
+  (let ([about (transient:scope)])
+    (cond
+      [(%about-point) => (lambda (i) (or (%get (list-ref (%points) i) 'name) (format "Point ~a" (+ i 1))))]
+      [(%about-name about)]
+      [else (let ([at (%about-position about)])
+              (format "~,4f, ~,4f" (inexact (cdr at)) (inexact (car at))))])))
+
+(define (%along i)
+  (cond
+    [(= i 0) (if (%get (car (%points)) 'end) "Destination" "Start")]
+    [(for-all (lambda (s) (eq? (%get s 'state) 'done)) (list-head (routes/page:stretches) i))
+     (format "~a from the start" (routes/screen:length-text (%get (list-ref (%points) i) 'at)))]
+    [else #f]))
+
+(define (%menu-subtitle)
+  (let* ([about (transient:scope)]
+         [along (let ([i (%about-point)]) (and i (%along i)))]
+         [height (%height-text about)])
+    (cond [(and along height) (string-append along ", " height)]
+          [else (or along height "")])))
+
+(define (%show-menu-at! posn menu scope)
+  (let ([show (lambda () (transient:show! menu scope))])
+    (if posn (transient:call-at posn show) (show))))
+
+;; The height may need a terrain tile, so the menu shows before it is known.
+(define (%show-about! posn menu about)
+  (%show-menu-at! posn menu about)
+  (call-as-owner %self
+    (lambda ()
+      (spawn-task
+        (lambda (restore)
+          (let ([height (routes/model:height (%about-position about))])
+            (when (and height (eq? (transient:scope) about))
+              (transient:show! menu (make-%about (%about-kind about) (%about-index about) (%about-position about)
+                                      (%about-name about) (%about-from about) height)))))))))
+
+(define (%point-menu! i posn)
+  (%show-about! posn point-menu (make-%about 'point i (%get (list-ref (%points) i) 'position) #f #f #f)))
+
+(define (%place-menu! place name from posn)
+  (%show-about! posn (if (null? (%points)) empty-menu ground-menu) (make-%about 'place #f place name from #f)))
+
+(define (%point-chosen! i posn)
+  (routes/page:select! i)
+  (unless (routes/page:viewing) (%point-menu! i posn)))
+
+(define (%place who)
+  (%planning who)
+  (let ([about (transient:scope)])
+    (unless (and about (eq? (%about-kind about) 'place)) (error who "Press the map first"))
+    about))
+
+(commands:define-command (add-to-route)
+  "Adds the place pressed to the route: into the stretch nearest to it, or the one pressed."
+  (let ([about (%place 'routes:add-to-route)])
+    (if (< (length (%points)) 2)
+        (routes/model:add-point! (%about-position about) (%about-name about))
+        (routes/model:insert-point! (%about-position about) (%about-name about) (%about-from about)))))
+
+(commands:define-command (add-start)
+  "Makes the place pressed the start of the route."
+  (let ([about (%place 'routes:add-start)])
+    (routes/model:add-start! (%about-position about) (%about-name about))))
+
+(commands:define-command (add-end)
+  "Makes the place pressed the end of the route."
+  (let ([about (%place 'routes:add-end)])
+    (if (null? (%points))
+        (routes/model:add-end! (%about-position about) (%about-name about))
+        (routes/model:add-point! (%about-position about) (%about-name about)))))
+
+(commands:define-command (point-menu-here)
+  "Shows what can be done with the selected point."
+  (%point-menu! (%selected 'routes:point-menu-here) #f))
+
+(commands:define-command (toggle-one-click)
+  "Has a press on the map add a point at once, or ask what to do with the place."
+  (%on-page 'routes:toggle-one-click)
+  (routes/page:toggle-one-click!))
+
 ;;; Clicks on the page
 
 (define (%split text)
@@ -548,7 +651,7 @@
   (let* ([posn (keys:event-start event)] [view (views:posn-view posn)] [part (views:posn-part posn)])
     (values view part)))
 
-(define (%press-part! part)
+(define (%press-part! part posn)
   (let-values ([(name rest) (%split part)])
     (let ([number (lambda () (string->number rest))] [symbol (lambda () (string->symbol rest))])
       (cond
@@ -562,16 +665,12 @@
         [(string=? name "add-way") (%add-chosen! #t)]
         [(string=? name "locate-add") (commands:run add-here)]
         [(string=? name "places") (commands:run add-saved-place)]
-        [(string=? name "point") (routes/page:select! (if (eqv? (number) (routes/page:selected)) #f (number)))]
-        [(string=? name "name") (%name! (number))]
+        [(string=? name "point") (%point-chosen! (number) posn)]
+        [(string=? name "name") (routes/page:select! (number)) (%name! (number))]
         [(string=? name "straight") (%toggle-straight! (number))]
-        [(string=? name "up") (%move-point! (number) -1)]
-        [(string=? name "down") (%move-point! (number) 1)]
         [(string=? name "delete") (%delete! (number))]
         [(string=? name "snap") (routes/model:snap-point! (number))]
         [(string=? name "straight-to") (%go-straight! (number))]
-        [(string=? name "mark") (routes/page:toggle-mark! (number))]
-        [(string=? name "start") (%start-here! (number))]
         [(string=? name "retry") (commands:run retry)]
         [(string=? name "avoid") (%set-preference! 'avoid (cons (symbol) (remq (symbol) (%get (%preferences) 'avoid))))]
         [(string=? name "fit")
@@ -600,8 +699,9 @@
         [(string=? name "reverse") (commands:run reverse)]
         [(string=? name "close") (commands:run close-loop)]
         [(string=? name "back") (commands:run out-and-back)]
-        [(string=? name "clear") (commands:run clear)]
-        [(string=? name "menu") (commands:run show-menu)]))))
+        [(string=? name "one-click") (commands:run toggle-one-click)]
+        [(string=? name "more") (%show-menu-at! posn more-menu 'clear)]
+        [(string=? name "more-all") (%show-menu-at! posn more-menu 'all)]))))
 
 (commands:define-command (press [event (keys:command-event)])
   "Does what the button or row clicked on the page of a route is for."
@@ -613,7 +713,7 @@
         (let-values ([(name rest) (%split part)])
           (unless (member name '("find" "found" "add-end" "add-way"))
             (routes/page:stop-find!)))
-        (%press-part! part)))))
+        (%press-part! part (keys:event-start event))))))
 
 ;;; The list
 
@@ -740,6 +840,13 @@
 
 (transient:define-menu menu "What the page of a route shows, and what is done on it.")
 (transient:define-menu list-menu "What is done in the list of routes.")
+(transient:define-menu point-menu "What is done with a point."
+  (title %menu-title) (subtitle %menu-subtitle))
+(transient:define-menu empty-menu "What a place of the map starts a route with."
+  (title %menu-title) (subtitle %menu-subtitle))
+(transient:define-menu ground-menu "What a place of the map adds to the route."
+  (title %menu-title) (subtitle %menu-subtitle))
+(transient:define-menu more-menu "What is done with the whole route.")
 
 (commands:define-command (show-menu)
   "Shows the menu of everything the page of a route can do."
@@ -784,22 +891,40 @@
   (let ([b (routes/page:buffer)])
     (when b (for-each (lambda (view) (views:set-point! view 0)) (views:showing b)))))
 
-(define (%ground-pressed m place modifiers posn)
+(define (%adds-at-once? modifiers)
+  (or (memq 'shift modifiers) (memq 'alt modifiers) (routes/page:one-click?)))
+
+(define (%ground-pressed m place modifiers posn name)
   (when (%pressed m)
     (routes/page:stop-find!)
-    (routes/model:add-point! place #f (memq 'shift modifiers))
-    (%leave-map!)))
+    (%leave-map!)
+    (if (%adds-at-once? modifiers)
+        (routes/model:add-point! place name (and (memq 'shift modifiers) #t))
+        (%place-menu! place name #f posn))))
 
 (define (%line-pressed m from to place modifiers posn)
   (when (%pressed m)
     (routes/page:stop-find!)
-    (routes/model:insert-point! place #f from)
-    (%leave-map!)))
+    (%leave-map!)
+    (if (%adds-at-once? modifiers)
+        (routes/model:insert-point! place #f from)
+        (%place-menu! place #f from posn))))
 
 (define (%point-pressed m key posn)
   (when (eq? m (routes/page:the-map))
-    (routes/page:select! (if (eqv? key (routes/page:selected)) #f key))
-    (%leave-map!)))
+    (%leave-map!)
+    (%point-chosen! key posn)))
+
+(define (%menu-asked m what place posn name)
+  (when (eq? m (routes/page:the-map))
+    (case (car what)
+      [(point) (%point-pressed m (cadr what) posn)]
+      [(line) (when (%pressed m)
+                (routes/page:stop-find!)
+                (%place-menu! place #f (cadr what) posn))]
+      [else (when (%pressed m)
+              (routes/page:stop-find!)
+              (%place-menu! place name #f posn))])))
 
 (define (%point-dragged m key place)
   (when (%pressed m)
@@ -816,6 +941,15 @@
     (when (and place (%pressed m))
       (routes/model:add-point! place))))
 
+(define (%reordered client item)
+  (let ([from (cond [(assoc "from" item) => cdr] [else #f])] [to (cond [(assoc "to" item) => cdr] [else #f])])
+    (when (and (routes/page:buffer) (not (routes/page:viewing)))
+      (let ([n (length (%points))])
+        ;; A page may drop a row of a route that has since changed.
+        (when (and (fixnum? from) (fixnum? to) (< -1 from n) (< -1 to n) (not (= from to)))
+          (routes/model:reorder-point! from to)
+          (routes/page:select! to))))))
+
 (define (%switched m)
   (when (eq? m (routes/page:the-map)) (routes/page:map-switched!)))
 
@@ -829,6 +963,12 @@
 
 (define (%revert-by-refresh)
   (options:set-local! buffers:revert-function refresh views:cursor-visible #f))
+
+(define (%new-end?)
+  (let ([points (%points)])
+    (and (>= (length points) 2) (not (routes/screen:loop? points)))))
+
+(define (%whole-route?) (eq? (transient:scope) 'all))
 
 ;; A raise here would skip the advice inside, which draws every client.
 (define %filtered "")
@@ -852,6 +992,7 @@
   (transient:shown-if (lambda () (routes/page:viewing)) (transient:command "c" "Copy" copy)))
 (transient:add! menu "Shape"
   (transient:command "/" "Find a place" find)
+  (transient:staying-command "A" "Add with one click" toggle-one-click)
   (transient:command "G" "Add this device's place" add-here)
   (transient:command "P" "Add a saved place" add-saved-place)
   (transient:command "S" "Save the selected point as a place" save-place)
@@ -914,6 +1055,44 @@
 (hooks:add! routes/page:mode-hook %revert-by-refresh)
 (hooks:add! routes/model:changed %changed)
 (hooks:add! activities/text:units-changed %units-changed)
+(transient:add! point-menu #f
+  (transient:with-icon 'edit (transient:command "n" "Name and note" name-point))
+  (transient:shown-if (lambda () (let ([i (%about-point)] [points (%points)])
+                                   (and i (< 0 i (- (length points) 1)) (routes/screen:loop? points))))
+    (transient:with-icon 'play-circle (transient:command "B" "Start here" start-here)))
+  (transient:shown-if (lambda () (let ([i (%about-point)]) (and i (< i (length (routes/page:stretches))))))
+    (transient:with-icon 'arrow-right
+      (transient:command "s"
+        (lambda () (let ([i (%about-point)])
+                     (if (eq? (%get (list-ref (routes/page:stretches) i) 'kind) 'straight)
+                         "Follow ways to the next point"
+                         "Straight to the next point")))
+        toggle-straight)))
+  (transient:with-icon 'star-empty (transient:command "S" "Save as a place" save-place))
+  (transient:dangerous
+    (transient:with-icon 'trash
+      (transient:command "d"
+        (lambda () (let ([marked (length (routes/page:marked-points))])
+                     (if (= marked 0) "Delete" (format "Delete the ~a marked" (%points-text marked)))))
+        delete-point))))
+
+(transient:add! empty-menu #f
+  (transient:with-icon 'play-circle (transient:command "RET" "Start here" add-start))
+  (transient:with-icon 'flag (transient:command "e" "End here" add-end)))
+
+(transient:add! ground-menu #f
+  (transient:with-icon 'add (transient:command "RET" "Add to route" add-to-route))
+  (transient:shown-if %new-end? (transient:with-icon 'flag (transient:command "e" "New end" add-end)))
+  (transient:with-icon 'play-circle (transient:command "s" "New start" add-start)))
+
+(transient:add! more-menu #f
+  (transient:shown-if %whole-route? (transient:unkeyed "Reverse" reverse))
+  (transient:shown-if %whole-route? (transient:unkeyed "Close the loop" close-loop))
+  (transient:shown-if %whole-route? (transient:unkeyed "Out and back" out-and-back))
+  (transient:dangerous (transient:unkeyed "Clear the route…" clear)))
+
+(hooks:add! map:menu-asked %menu-asked)
+(tables:set! web:input-handlers "routes-reorder" %reordered)
 (hooks:add! map:ground-pressed %ground-pressed)
 (hooks:add! map:line-pressed %line-pressed)
 (hooks:add! map:point-pressed %point-pressed)
@@ -923,6 +1102,8 @@
 (hooks:add! map:switched %switched)
 
 (%bind-click! routes/page:click-keymap press)
+(keys:bind! routes/page:click-keymap "<down-mouse-3>" keys:ignore)
+(keys:bind! routes/page:click-keymap "<mouse-3>" press)
 (%bind-click! routes/list:click-keymap press-list)
 (%bind-click! routes/list:row-keymap open-row)
 
@@ -933,6 +1114,7 @@
         (cons "C-/" undo) (cons "C-_" undo) (cons "C-?" redo) (cons "<down>" next-point) (cons "<up>" previous-point)
         (cons "n" name-point) (cons "s" toggle-straight) (cons "M-<up>" move-point-earlier)
         (cons "M-<down>" move-point-later) (cons "d" delete-point) (cons "o" choices) (cons "?" show-menu)
+        (cons "A" toggle-one-click) (cons "<contextmenu>" point-menu-here) (cons "S-<f10>" point-menu-here)
         (cons "m" mark-point) (cons "B" start-here) (cons "N" snap-point) (cons "a" go-straight) (cons "T" retry)
         (cons "C" next-colouring) (cons "K" next-kind) (cons "W" next-warning) (cons "L" toggle-line)))
 (for-each (lambda (pair) (keys:remap! routes/page:keymap (car pair) (cdr pair)))
@@ -978,11 +1160,11 @@
         find-cancel find-confirm find-add-on-way find-next find-previous add-here add-saved-place save-place next-point
         previous-point name-point toggle-straight move-point-earlier move-point-later delete-point mark-point start-here snap-point go-straight
         next-colouring next-kind next-warning toggle-line retry save save-as
-        rename export-gpx change copy activate refresh quit-selection show-menu))
+        rename export-gpx change copy activate refresh quit-selection show-menu point-menu-here toggle-one-click))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list routes/list:mode)))
   (list list-open list-rename list-copy list-mark list-delete list-take-back list-export list-filter list-filter-done
         list-filter-cancel list-sort show-list-menu))
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
-  (list press press-list open-row))
+  (list press press-list open-row add-to-route add-start add-end))
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
   (list plan show import-gpx list-plan delete-saved-place))

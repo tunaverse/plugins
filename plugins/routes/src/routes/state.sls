@@ -1,15 +1,16 @@
 (library (routes state)
   (export sports empty-state state-sport state-preferences state-name state-notes state-id state-points state-legs
           state-lineage
-          with-state position point point-position point-name point-note point-with
+          with-state position point point-position point-name point-note point-with point-end? point-ending
           given? given-id stretch-keys stretch-ends
-          append-point insert-point move-point delete-points reorder-point reverse-route close-loop out-and-back
+          append-point insert-point extend move-point delete-points reorder-point reverse-route close-loop out-and-back
           set-start set-straight)
   (import (chezscheme))
 
   ;; A route is plain data, so it is written as it stands: its sport,
   ;; preferences, name, notes, the id it was saved under, its points, each
-  ;; #(longitude latitude name note), and the stretches between them, each
+  ;; #(longitude latitude name note), with a fifth element on one chosen as the
+  ;; destination before there was a start, and the stretches between them, each
   ;; routed, straight or (given . ID), a line kept as it came. A route not
   ;; saved yet has no id, so its lineage is what tells it from another.
 
@@ -47,7 +48,13 @@
   (define (point-position p) (cons (vector-ref p 0) (vector-ref p 1)))
   (define (point-name p) (vector-ref p 2))
   (define (point-note p) (vector-ref p 3))
-  (define (point-with p name note) (vector (vector-ref p 0) (vector-ref p 1) name note))
+  (define (point-with p name note)
+    (let ([v (vector-copy p)])
+      (vector-set! v 2 name)
+      (vector-set! v 3 note)
+      v))
+  (define (point-end? p) (fx> (vector-length p) 4))
+  (define (point-ending p) (vector (vector-ref p 0) (vector-ref p 1) (vector-ref p 2) (vector-ref p 3) 'end))
 
   (define (given? leg) (and (pair? leg) (eq? (car leg) 'given)))
   (define (given-id leg) (cdr leg))
@@ -75,9 +82,19 @@
   (define (%replace items i new) (append (list-head items i) (list new) (list-tail items (+ i 1))))
 
   (define (append-point s p straight?)
-    (with-state s
-      'points (append (state-points s) (list p))
-      'legs (if (null? (state-points s)) '() (append (state-legs s) (list (if straight? 'straight 'routed))))))
+    "Returns S with P as its destination, or, where the one point so far was chosen as that, before it."
+    (let ([points (state-points s)] [leg (if straight? 'straight 'routed)])
+      (cond
+        [(null? points) (with-state s 'points (list p))]
+        [(and (null? (cdr points)) (point-end? (car points))) (with-state s 'points (list p (car points)) 'legs (list leg))]
+        [else (with-state s 'points (append points (list p)) 'legs (append (state-legs s) (list leg)))])))
+
+  (define (extend s p straight?)
+    "Returns S with the next point P: at its end, or in a loop before it returns to the start."
+    (if (%loop? s)
+        (let* ([at (- (length (state-points s)) 1)] [s (insert-point s at p)])
+          (if straight? (set-straight s (- at 1) #t) s))
+        (append-point s p straight?)))
 
   (define (insert-point s index p)
     "Returns S with P at INDEX, splitting the stretch before it."
@@ -96,7 +113,13 @@
            ;; A loop's start is its end too, or a drag of it would open the loop.
            [moved (if (and (> last 1) (%loop? s) (or (= i 0) (= i last))) (list 0 last) (list i))])
       (with-state s
-        'points (map (lambda (p k) (if (memv k moved) (point at (point-name p) (point-note p)) p))
+        'points (map (lambda (p k)
+                       (if (memv k moved)
+                           (let ([v (vector-copy p)])
+                             (vector-set! v 0 (car at))
+                             (vector-set! v 1 (cdr at))
+                             v)
+                           p))
                   points (iota (length points)))
         'legs (map (lambda (leg k) (if (or (memv k moved) (memv (+ k 1) moved)) (%without-given leg) leg))
                 legs (iota (length legs))))))
@@ -130,18 +153,30 @@
                 'routed)
             (loop (cdr points) (+ i 1) (if (eq? (car points) a) i from) (if (eq? (car points) b) i to))))))
 
-  (define (delete-points s indices)
+  (define (%without s indices)
     (%relink s (let loop ([points (state-points s)] [i 0])
                  (cond [(null? points) '()]
                        [(memv i indices) (loop (cdr points) (+ i 1))]
                        [else (cons (car points) (loop (cdr points) (+ i 1)))]))))
 
+  (define (delete-points s indices)
+    "Returns S without the points at INDICES; a loop without its first point starts at the next and stays a loop."
+    (if (and (%loop? s) (memv 0 indices))
+        (close-loop (%without s (cons (- (length (state-points s)) 1) indices)))
+        (%without s indices)))
+
+  (define (%moved points from to)
+    (let ([p (list-ref points from)] [rest (append (list-head points from) (list-tail points (+ from 1)))])
+      (append (list-head rest to) (list p) (list-tail rest to))))
+
   (define (reorder-point s from to)
-    "Returns S with the point at FROM moved to the place TO."
-    (let* ([points (state-points s)]
-           [p (list-ref points from)]
-           [rest (append (list-head points from) (list-tail points (+ from 1)))])
-      (%relink s (append (list-head rest to) (list p) (list-tail rest to)))))
+    "Returns S with the point at FROM moved to the place TO. A loop stays one when neither is its return."
+    (let* ([points (state-points s)] [last (- (length points) 1)])
+      (if (and (%loop? s) (< from last) (< to last))
+          (let* ([moved (%moved (list-head points last) from to)]
+                 [return (if (eq? (car moved) (car points)) (list-ref points last) (point-with (car moved) #f #f))])
+            (%relink s (append moved (list return))))
+          (%relink s (%moved points from to)))))
 
   (define (reverse-route s flip)
     "Returns S backwards; FLIP gives the stretch for a given one walked the other way."

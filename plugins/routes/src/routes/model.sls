@@ -383,13 +383,14 @@
           (loop (cdr points) (+ i 1)
             (+ at (if (< i (length results)) (%length-of (list-ref results i)) 0.0))
             (cons (list (cons 'position (point-position p)) (cons 'name (point-name p)) (cons 'note (point-note p))
+                        (cons 'end (point-end? p))
                         (cons 'far (and far (or (vector-ref far 3) +inf.0)))
                         (cons 'nearest (and far (vector-ref far 4)))
                         (cons 'at at))
               out))))))
 
 (define (points . id)
-  "Returns the points of the route, or of the saved route ID, each an association list: its position, name and note, how far in metres it is from any way or #f, the nearest position on a way, and the distance along the route to it."
+  "Returns the points of the route, or of the saved route ID, each an association list: its position, name and note, end, whether it was chosen as the destination before a start, how far in metres it is from any way or #f, the nearest position on a way, and the distance along the route to it."
   (let-values ([(state results) (%reading 'routes/model:points (and (pair? id) (car id)))])
     (%points-of state results)))
 
@@ -455,10 +456,16 @@
   (point (position (car at) (cdr at)) name #f))
 
 (define (add-point! at . rest)
-  "Adds a point at the (longitude . latitude) AT at the end of the route. A name, or #f, may follow, and then whether the way to it is a straight line."
+  "Adds a point at the (longitude . latitude) AT at the end of the route: in a loop before it returns to the start, and before a destination chosen first. A name, or #f, may follow, and then whether the way to it is a straight line."
   (%ensure!)
-  (%change! (append-point %state (%point-of 'routes/model:add-point! at (and (pair? rest) (car rest)))
+  (%change! (extend %state (%point-of 'routes/model:add-point! at (and (pair? rest) (car rest)))
               (and (pair? rest) (pair? (cdr rest)) (cadr rest) #t))))
+
+(define (add-end! at . name)
+  "Adds the (longitude . latitude) AT as the destination of a route with no start yet: the next point added goes before it."
+  (%ensure!)
+  (let ([p (%point-of 'routes/model:add-end! at (and (pair? name) (car name)))])
+    (%change! (append-point %state (if (null? (state-points %state)) (point-ending p) p) #f))))
 
 (define (%distance-to-stretch at i)
   (let-values ([(from to) (stretch-ends %state i)])
@@ -473,6 +480,13 @@
                   best)))
           (distance-to-segment at from to)))))
 
+(define (%nearest-stretch at)
+  (let loop ([i 1] [best 0] [most (%distance-to-stretch at 0)])
+    (if (< i (length (state-legs %state)))
+        (let ([d (%distance-to-stretch at i)])
+          (if (< d most) (loop (+ i 1) i d) (loop (+ i 1) best most)))
+        best)))
+
 (define (insert-point! at . rest)
   "Puts a point at the (longitude . latitude) AT into the stretch nearest to it, or at the end of a route of fewer than two points. A name, or #f, may follow, and then the index of the stretch to put it into instead."
   (%ensure!)
@@ -480,15 +494,20 @@
          [stretch (and (pair? rest) (pair? (cdr rest)) (cadr rest))]
          [n (length (state-legs %state))])
     (when stretch (%check-index 'routes/model:insert-point! stretch (state-legs %state)))
-    (cond
-      [(= n 0) (%change! (append-point %state p #f))]
-      [stretch (%change! (insert-point %state (+ stretch 1) p))]
-      [else
-       (let loop ([i 1] [best 0] [most (%distance-to-stretch at 0)])
-         (if (< i n)
-             (let ([d (%distance-to-stretch at i)])
-               (if (< d most) (loop (+ i 1) i d) (loop (+ i 1) best most)))
-             (%change! (insert-point %state (+ best 1) p))))])))
+    (%change! (if (= n 0)
+                  (append-point %state p #f)
+                  (insert-point %state (+ (or stretch (%nearest-stretch at)) 1) p)))))
+
+(define (add-start! at . name)
+  "Makes the (longitude . latitude) AT the start of the route; a loop takes it on the stretch nearest to it and starts there."
+  (%ensure!)
+  (let ([p (%point-of 'routes/model:add-start! at (and (pair? name) (car name)))]
+        [points (state-points %state)])
+    (%change!
+      (if (and (> (length points) 2) (equal? (point-position (car points)) (point-position (car (last-pair points)))))
+          (let ([i (+ (%nearest-stretch at) 1)])
+            (set-start (insert-point %state i p) i))
+          (insert-point %state 0 p)))))
 
 (define (move-point! i at)
   "Moves the point I to the (longitude . latitude) AT."
@@ -779,6 +798,12 @@
   (routes/store:set-deleted! id #f))
 
 ;;; Places
+
+(define (height at)
+  "Returns the height in metres of the ground at the (longitude . latitude) AT, or #f when it cannot be had."
+  (%check-position 'routes/model:height at)
+  (let ([h (flvector-ref (routes/terrain:heights (flvector (inexact (car at))) (flvector (inexact (cdr at)))) 0)])
+    (and (not (nan? h)) h)))
 
 (define (save-place! name at)
   "Keeps the (longitude . latitude) AT under NAME, to be found by it."

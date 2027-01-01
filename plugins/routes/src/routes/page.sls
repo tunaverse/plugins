@@ -16,6 +16,7 @@
 (saved:define-saved chosen-colour 'slope (%one-of '(slope surface way grade)))
 (saved:define-saved chosen-ground 'streets (lambda (v) (or (symbol? v) (not v))))
 (saved:define-saved chosen-terrain '(shading contours) (lambda (v) (and (list? v) (for-all symbol? v))))
+(saved:define-saved chosen-one-click #f boolean?)
 
 ;; One page shows the route being planned, or a saved one as it was saved.
 (define %buffer #f)
@@ -65,6 +66,10 @@
 (define (choosing?) "Returns whether the choices are open." %choosing?)
 (define (finding?) "Returns whether the search field takes text." %finding?)
 (define (locating?) "Returns whether the device's place, once found, is added as a point." %locating?)
+(define (one-click?) "Returns whether a press on the map adds a point at once." (chosen-one-click))
+(define (toggle-one-click!)
+  "Has a press on the map add a point at once, or ask what to do with the place."
+  (saved:set! chosen-one-click (not (chosen-one-click))))
 (define (downloading?) "Returns whether what the route needs is being downloaded." (and %downloading #t))
 
 (define (ask-download?)
@@ -146,9 +151,9 @@
 
 (define (%icon name text) (icons:icon name text))
 
-(define (%icon-button part name text title)
-  (haml (:button.routes-quiet ([type "button"] [tabindex "-1"] [title title] [aria-label (car (%split-title title))]
-                               [contenteditable "false"] [data-tuna-at (%mark part)])
+(define (%icon-button class part name text title)
+  (haml (:button ([class class] [type "button"] [tabindex "-1"] [title title] [aria-label (car (%split-title title))]
+                  [contenteditable "false"] [data-tuna-at (%mark part)])
           (%icon name text))))
 
 (define (%split-title title)
@@ -185,7 +190,7 @@
                 (list (%button "routes-button" "change" "Change it  e" "Change it" (%key "e"))
                       (%draw-export)
                       (%button "routes-button" "copy" "Copy  c" "Copy" (%key "c")))
-                (list (%button "routes-button" "save" "Save  C-x C-s" "Save" (%key "C-x C-s"))
+                (list (%button "routes-button routes-main" "save" "Save  C-x C-s" "Save" (%key "C-x C-s"))
                       (%draw-export)))))))
 
 (define (%draw-how)
@@ -255,27 +260,26 @@
                  (%button "routes-button" "add-end" "Add at the end  RET" "Add at the end" (%key "RET"))
                  (%button "routes-button" "add-way" "Add on the way  M-RET" "Add on the way" (%key "M-RET")))))])))
 
+(define (%draw-mark look current? style)
+  (haml (:span.routes-mark ([data-look (symbol->string look)] [data-current (and current? "true")] [style style]))))
+
 (define (%draw-point-row row i)
-  (let-values ([(number name facts kind) (apply values row)])
-    (haml (:li ([aria-current (and (eqv? i %selected) "true")] [data-marked (and (memv i %marked-points) "true")]
-                [data-tuna-at (%mark (format "point:~a" i))])
-            (:span.routes-num ([data-kind kind]) number)
-            (:span.routes-name (if name name (haml (:span.routes-muted (format "Point ~a" number)))))
-            (:span.routes-end ([class (if (equal? kind "lost") "routes-bad" "routes-muted")]) facts)
-            (when (and (eqv? i %selected) (not %viewing))
-              (:div.routes-row-acts
-                (%button "routes-quiet" (format "name:~a" i) "Name and note  n" "Name" (%key "n"))
-                (%toggle (format "mark:~a" i) "Mark, to delete several  m" (and (memv i %marked-points) #t) (%icon 'check "✓"))
-                (when (and (> i 0) (< i (- (length (%get %summary 'points)) 1))
-                           (routes/screen:loop? (%get %summary 'points)))
-                  (%button "routes-quiet" (format "start:~a" i) "Start the loop here  B" "Start here" (%key "B")))
-                (unless (= i (- (length (%get %summary 'points)) 1))
-                  (%toggle (format "straight:~a" i) "Straight to the next point  s"
-                    (and (< i (length %stretches)) (eq? (%get (list-ref %stretches i) 'kind) 'straight))
-                    "Straight" (%key "s")))
-                (%icon-button (format "up:~a" i) 'arrow-up "↑" "Earlier  M-<up>")
-                (%icon-button (format "down:~a" i) 'arrow-down "↓" "Later  M-<down>")
-                (%icon-button (format "delete:~a" i) 'trash "×" "Delete  d")))))))
+  (let-values ([(number name facts look) (apply values row)])
+    (let* ([points (%get %summary 'points)]
+           [return? (and (routes/screen:loop? points) (= i (- (length points) 1)))])
+      (haml (:li.routes-point ([aria-current (and (eqv? i %selected) "true")] [data-marked (and (memv i %marked-points) "true")]
+                               [data-fixed (and return? "true")] [data-finger-holds (and (not %viewing) "true")]
+                               ;; What the map outlines the pin by, and a loop's return has no pin.
+                               [data-map-point (number->string (if return? 0 i))] [data-tuna-at (%mark (format "point:~a" i))])
+              (%draw-mark look #f #f)
+              (:span.routes-name (if name name (haml (:span.routes-muted (format "Point ~a" number)))))
+              (:span.routes-row-tools
+                (unless %viewing
+                  (%icon-button "routes-quiet routes-edit" (format "name:~a" i) 'edit "✎" "Name and note  n"))
+                (unless (or %viewing return?)
+                  (:span.routes-grip ([data-finger-drags] [title "Drag to another place  M-<up>, M-<down>"])
+                    (%icon 'gripper "⠿"))))
+              (:span.routes-end ([class (if (eq? look 'failed) "routes-bad" "routes-muted")]) facts))))))
 
 ;; The box is drawn around the field's line, which the views draw, so an empty
 ;; field has a place the caret can go.
@@ -291,18 +295,24 @@
 (define (%draw-points view find-node)
   (let ([rows (routes/screen:point-rows (%get %summary 'points) %stretches)])
     (haml (:section.routes-points
-            (:h2 ([contenteditable %not-text]) "Points")
+            (:div.routes-points-head ([contenteditable %not-text])
+              (:h2 "Points")
+              (unless %viewing
+                (%toggle "one-click" "Add a point at once where the map is pressed, as Alt does  A" (chosen-one-click)
+                  (haml (:span.routes-switch ([aria-hidden "true"])))
+                  "Add with one click")))
             (when find-node
               (:div.routes-find
                 (:div.routes-find-line
                   (%draw-field view find-node)
-                  (%icon-button "locate-add" 'location "◎" "Add the place where this device is  G")
-                  (%icon-button "places" 'star-full "★" "Add a saved place  P"))
+                  (%icon-button "routes-quiet" "locate-add" 'location "◎" "Add the place where this device is  G")
+                  (%icon-button "routes-quiet" "places" 'star-full "★" "Add a saved place  P"))
                 (:div ([contenteditable %not-text]) (%draw-results))))
             (if (null? rows)
                 (haml (:p.routes-muted ([contenteditable %not-text])
                         (if %viewing "No points." "Press the map, or search for a place.")))
-                (haml (:ol ([contenteditable %not-text]) (map %draw-point-row rows (iota (length rows))))))))))
+                (haml (:ol ([contenteditable %not-text] [data-draggable (and (not %viewing) "true")])
+                        (map %draw-point-row rows (iota (length rows))))))))))
 
 (define (%draw-note note)
   (case (car note)
@@ -422,7 +432,9 @@
                                                     [style (format "--routes-at:~a;--routes-width:~a" (%percent at) (%percent width))])))))
                     (routes/screen:picture-gaps p))
                   (map (lambda (stop)
-                         (haml (:span.routes-stop ([style (format "--routes-at:~a" (%percent (cdr stop)))]) (car stop))))
+                         (let-values ([(i look x y) (apply values stop)])
+                           (%draw-mark look (eqv? i %selected)
+                             (format "--routes-at:~a;--routes-y:~a" (%percent x) (%percent y)))))
                     (routes/screen:picture-stops p))
                   (map (lambda (l)
                          (haml (:span.routes-level ([style (format "--routes-at:~a" (%percent (cdr l)))]) (car l))))
@@ -476,15 +488,15 @@
       '()
       (haml (:div.map-controls
               (:div.routes-group
-                (%icon-button "undo" 'discard "↶" "Undo  C-/")
-                (%icon-button "redo" 'redo "↷" "Redo  C-?"))
+                (%icon-button "routes-quiet" "undo" 'discard "↶" "Undo  C-/")
+                (%icon-button "routes-quiet" "redo" 'redo "↷" "Redo  C-?"))
               (:div.routes-group.routes-wide
                 (%tool "reverse" "Reverse" "Reverse the route  r")
                 (%tool "close" "Close the loop" "Close the loop  l")
-                (%tool "back" "Out and back" "Out and back  b")
-                (%tool "clear" "Clear" "Empty the route  C-c C-k"))
-              (:div.routes-group.routes-narrow
-                (%tool "menu" "More" "Reverse, close the loop, out and back, clear  ?"))))))
+                (%tool "back" "Out and back" "Out and back  b"))
+              (:div.routes-group
+                (%icon-button "routes-quiet routes-wide" "more" 'ellipsis "…" "More")
+                (%icon-button "routes-quiet routes-narrow" "more-all" 'ellipsis "…" "More"))))))
 
 ;; The browser reads the rows in the order of the text, so what holds the
 ;; search field is drawn before the map, which the style sheet places.
@@ -544,11 +556,8 @@
     (filter values
       (map (lambda (p i)
              (and (not (and loop? (= i (- count 1))))
-                  (map:pin (car (%get p 'position)) (cdr (%get p 'position)) (number->string (+ i 1)) i (%get p 'name)
-                    (cond [(%get p 'far) 'failed]
-                          [(= i 0) (if loop? 'both 'first)]
-                          [(and (= i (- count 1)) (not loop?)) 'last]
-                          [else 'way]))))
+                  (map:pin (car (%get p 'position)) (cdr (%get p 'position)) (format "Point ~a" (+ i 1)) i (%get p 'name)
+                    (if (and loop? (= i 0) (not (%get p 'far))) 'both (routes/screen:point-look points i)))))
         points (iota count)))))
 
 (define (%show-on-map! line points)
@@ -563,7 +572,7 @@
   (map:set-points! %map (%pins points))
   (map:bring-out! %map %out)
   (map:select-point! %map %selected)
-  (map:set-gestures! %map (if %viewing '(scroll) '(press drag scroll)))
+  (map:set-gestures! %map (if %viewing '(scroll) '(press drag scroll menu)))
   (buffers:with-buffer %buffer (options:set-local! map:units (activities/text:units))))
 
 ;; A route whose points are all new ones, such as an opened, imported or

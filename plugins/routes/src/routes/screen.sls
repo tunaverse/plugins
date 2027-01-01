@@ -228,7 +228,12 @@
                    (%levels lo hi y)
                    (%ticks (line-total line))
                    (%gaps line)
-                   (%stops line points))))))))
+                   (%stops line points
+                     (lambda (x)
+                       (let find ([k 0])
+                         (if (and (< (+ k 1) count) (< (%x line (vector-ref kept k)) (* 10 x)))
+                             (find (+ k 1))
+                             (y (vector-ref heights k)))))))))))))
 
 (define (%levels lo hi y)
   (let* ([f (activities/text:height-metres)]
@@ -274,13 +279,12 @@
   "Returns whether the route of POINTS ends where it starts."
   (and (> (length points) 2) (equal? (%get (car points) 'position) (%get (car (last-pair points)) 'position))))
 
-(define (%stops line points)
+(define (%stops line points height-at)
   (let ([starts (%starts line)])
-    (filter values
-      (map (lambda (p i)
-             (and (not (and (loop? points) (= i (- (length points) 1))))
-                  (cons (number->string (+ i 1)) (* 100 (/ (list-ref starts i) (line-total line))))))
-        points (iota (length points))))))
+    (map (lambda (i)
+           (let ([x (* 100 (/ (list-ref starts i) (line-total line)))])
+             (list i (point-look points i) x (height-at x))))
+      (iota (length points)))))
 
 (define (cursor-data line lines)
   "Returns what the page follows the pointer with: for each sample kept, its place along the profile as a share and as a longitude and latitude, and what the tip says of it; for each place of the map's LINES, its sample."
@@ -308,8 +312,15 @@
 
 ;;; Rows
 
+(define (point-look points i)
+  "Returns the look of the mark of the point I of POINTS where each has its own: first, last, way or failed."
+  (cond [(%get (list-ref points i) 'far) 'failed]
+        [(= i 0) (if (%get (list-ref points i) 'end) 'last 'first)]
+        [(= i (- (length points) 1)) 'last]
+        [else 'way]))
+
 (define (point-rows points stretches)
-  "Returns for each point of POINTS its number as a text, its name or #f, what its row says after it, and its look: start, end, lost or the empty text."
+  "Returns for each point of POINTS its number as a text, its name or #f, what its row says after it, and its look."
   (let ([count (length points)])
     (map (lambda (p i)
            (let* ([before (list-head stretches i)]
@@ -322,11 +333,11 @@
              (list (number->string (+ i 1)) name
                (cond
                  [lost "no way near"]
-                 [(= i 0) "start"]
+                 [(= i 0) (if (%get p 'end) "Destination" "Start")]
                  [(for-all (lambda (s) (eq? (%get s 'state) 'done)) before) (length-text (%get p 'at))]
                  [(exists (lambda (s) (eq? (%get s 'state) 'working)) before) "…"]
                  [else ""])
-               (cond [lost "lost"] [(= i 0) "start"] [(and (= i (- count 1)) (not (loop? points))) "end"] [else ""]))))
+               (point-look points i))))
       points (iota count))))
 
 (define (%area-bounds name)
