@@ -56,13 +56,16 @@
   "Called with a map, a point's key and the posn of the press, or #f, when the point is pressed.")
 
 (hooks:define-hook ground-pressed
-  "Called with a map that takes presses, the (longitude . latitude) of a press on its ground, the modifiers held, a list of control, alt, shift and super, and the posn of the press, or #f.")
+  "Called with a map that takes presses, the (longitude . latitude) of a press on its ground, the modifiers held, a list of control, alt, shift and super, the posn of the press, or #f, and the name the background shows at the press, or #f.")
 
 (hooks:define-hook line-pressed
   "Called with a map that takes presses, the from and to of the stretch pressed, the (longitude . latitude) on it, the modifiers held and the posn of the press, or #f.")
 
 (hooks:define-hook menu-asked
-  "Called with a map that takes menu, what was pressed with the right button or a finger held still, (point KEY), (line FROM TO) or (ground), the (longitude . latitude) there and the posn of the press.")
+  "Called with a map that takes menu, what was pressed with the right button or a finger held still, (point KEY), (line FROM TO) or (ground), the (longitude . latitude) there, the posn of the press and the name the background shows there, or #f.")
+
+(hooks:define-hook moved
+  "Called with a map after a page told where its view of it stands, which map:camera then returns.")
 
 (hooks:define-hook point-dragged
   "Called with a map, a point's key and the (longitude . latitude) it was dragged to. The point stays where it was until the plugin sets the points.")
@@ -388,6 +391,20 @@
     (assertion-violation 'map:fit-places! "not a list of (longitude . latitude) with one at least" places))
   (%camera-changed! m (%bounds (map %coordinates places)) #f))
 
+(define (camera m)
+  "Returns the view of M a page last told, a vector of a longitude, a latitude and a zoom, or #f before any has."
+  (%check-map 'map:camera m)
+  (%map-last-report m))
+
+(define (set-camera! m longitude latitude zoom)
+  "Shows the place at LONGITUDE and LATITUDE in the middle of M at ZOOM, from 0 for the world."
+  (%check-map 'map:set-camera! m)
+  (unless (%place? (cons longitude latitude))
+    (assertion-violation 'map:set-camera! "not a longitude and a latitude" longitude latitude))
+  (unless (and (real? zoom) (<= 0 zoom %max-zoom))
+    (assertion-violation 'map:set-camera! "not a zoom" zoom))
+  (%camera-changed! m (vector (%round longitude) (%round latitude) zoom) #f))
+
 (define (locate! m)
   "Asks the page of the client whose command runs where its device is, and fits M on it. The hook located says where it is."
   (%check-map 'map:locate! m)
@@ -633,7 +650,8 @@
          (let ([camera (vector (vector-ref center 0) (vector-ref center 1) zoom)])
            (eq-hashtable-set! (%map-reports m) client camera)
            (%map-last-report-set! m camera)
-           (when hand (%camera-changed! m camera by))))])))
+           (when hand (%camera-changed! m camera by))
+           (moved m)))])))
 
 (define (%item-field item name)
   (cond [(assoc name item) => cdr] [else #f]))
@@ -657,6 +675,10 @@
         (filter (lambda (name) (member (symbol->string name) (vector->list held))) '(control alt shift super))
         '())))
 
+(define (%item-name item)
+  (let ([name (%item-field item "name")])
+    (and (string? name) name)))
+
 (define (%item-posn item)
   (let ([spot (%item-field item "spot")])
     (and spot (views:item-posn spot))))
@@ -674,7 +696,7 @@
     (when m
       (if (%item-field item "line")
           (line-pressed m (%item-key item "from") (%item-key item "to") place (%item-modifiers item) (%item-posn item))
-          (ground-pressed m place (%item-modifiers item) (%item-posn item))))))
+          (ground-pressed m place (%item-modifiers item) (%item-posn item) (%item-name item))))))
 
 (define (%menu-asked client item)
   (let ([m (%item-map item)] [place (%item-place item)] [key (%item-key item "key")])
@@ -687,7 +709,7 @@
             [key (list 'point key)]
             [(%item-field item "line") (list 'line (%item-key item "from") (%item-key item "to"))]
             [else (list 'ground)])
-          place posn)))))
+          place posn (%item-name item))))))
 
 ;; A drag is counted though no plugin moves anything, so that the next screen
 ;; differs and the page puts back what it moved.

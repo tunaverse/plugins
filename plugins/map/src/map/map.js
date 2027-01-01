@@ -132,6 +132,13 @@ export function shade(id, shares) {
   ask(id, { shares });
 }
 
+// ORDER has the keys of the points in the order that a drag of a list of them
+// would leave, and HELD is the one dragged: dashed lines join the points that
+// would newly follow each other. With no order the map is as it was.
+export function reorder(id, order, held) {
+  ask(id, { order, held: order ? held : null });
+}
+
 export function highlight(id, from, to) {
   ask(id, { stretch: from == null ? null : [from, to] });
 }
@@ -714,6 +721,8 @@ rocket("tuna-map", {
     // The dashed lines of a drag in progress, which a paint keeps.
     let preview = [];
     let changing;
+    // Whether the dashed lines are those of another order of the points.
+    let ordered = false;
     // The credits fill in as the sources load, after the names were placed.
     const creditsSized = new ResizeObserver(() => thin());
     let press = null;
@@ -1221,14 +1230,15 @@ rocket("tuna-map", {
         }
       }
       // While a point or the line is in hand, what would change says nothing.
-      const still = !press?.dragging;
+      const still = !press?.dragging && !ordered;
       if (still && done && props.details.includes("distances")) markDistances(lines, traces, samples, taken);
       chevrons = still && props.details.includes("arrows") ? chevronsOf(traces, samples, taken) : [];
       map.getSource("map-arrowed")?.setData(collection(chevrons));
       const pointedAt = pins.find((marker) => marker.getElement().hasAttribute("data-pointed"));
-      if (pointedAt && still && has("drag") && pointedAt.key !== undefined) {
+      if (pointedAt && still && pointedAt.key !== undefined && (!pointedAt.name || has("drag"))) {
         const name = pointedAt.getElement().querySelector(".map-pin-name");
-        name.append(Object.assign(document.createElement("small"), { textContent: "drag to move" }));
+        name.textContent = pointedAt.name ?? pointedAt.text;
+        if (has("drag")) name.append(Object.assign(document.createElement("small"), { textContent: "drag to move" }));
         placeName(pointedAt, samples, taken.filter((box) => box !== names.get(pointedAt)), true);
       }
     };
@@ -1326,6 +1336,16 @@ rocket("tuna-map", {
       const drawn = JSON.stringify(props.points);
       if (drawn === pointsDrawn) return;
       pointsDrawn = drawn;
+      // The points a drag of the list asked about are drawn anew.
+      if (ordered) {
+        ordered = false;
+        preview = [];
+        changing = undefined;
+        const page = asked.get(host.id);
+        delete page?.order;
+        delete page?.held;
+        paint();
+      }
       const old = Map.groupBy(points, (marker) => marker.point);
       points = props.points.map((given) => {
         const point = JSON.stringify(given);
@@ -1347,6 +1367,7 @@ rocket("tuna-map", {
         marker.key = key;
         marker.pinned = pinned;
         marker.name = name;
+        marker.text = text;
         marker.look = look;
         marker.given = [longitude, latitude];
         return marker;
@@ -1546,9 +1567,30 @@ rocket("tuna-map", {
       "units",
     );
 
+    const followOrder = () => {
+      const { order, held } = asked.get(host.id) ?? {};
+      for (const marker of points) marker.getElement().toggleAttribute("data-dragged", Boolean(order) && marker.key === held);
+      preview = [];
+      changing = undefined;
+      ordered = Boolean(order);
+      if (order) {
+        // A loop ends where it starts, at a point with no mark of its own.
+        const placeOf = (key) => (markerOf(key) ?? markerOf(order[0]))?.given;
+        const legs = order.slice(1).map((to, i) => [order[i], to]);
+        const joins = new Set(given.map(({ properties: { from, to } }) => `${from} ${to}`));
+        const stays = ([from, to]) => joins.has(`${from} ${to}`) && (markerOf(to) || order[0] === 0);
+        preview = legs.filter((leg) => !stays(leg)).map(([from, to]) => feature("LineString", [placeOf(from), placeOf(to)]));
+        const kept = new Set(legs.filter(stays).map(([from, to]) => `${from} ${to}`));
+        changing = ({ from, to }) => !kept.has(`${from} ${to}`);
+      }
+      paint();
+      thin();
+    };
+
     followers.set(host.id, (changed) => {
       if (!map) return;
-      if (changed.includes("place")) followMarker();
+      if (changed.includes("order")) followOrder();
+      else if (changed.includes("place")) followMarker();
       else paint();
     });
 
@@ -1721,10 +1763,22 @@ rocket("tuna-map", {
       endPress();
       swallow = true;
       if (!done.dragging) return done.marker ? pressPoint(event, done.marker.key) : pressLine(event, done.hit);
+      // The buffer's press, which this one was kept from, is what closes a
+      // menu open over the map. Made while the button is down it would have
+      // the browser select the buffer's text as the pointer moves.
+      clickBuffer(event, true);
       tellOf("map-drag", done.marker ? { key: done.marker.key, place: done.place } : { line: true, from: done.hit.from, to: done.hit.to, place: done.place });
     }
 
     const pressable = (target) => !target.closest("a, button, summary, .map-switches, .map-distance, .maplibregl-ctrl");
+
+    // What the background writes at a place: a peak, a trailhead or a town,
+    // and not a road, whose name runs along a line.
+    const nameAt = (at) => {
+      const around = [[at[0] - 4, at[1] - 4], [at[0] + 4, at[1] + 4]];
+      const found = map.queryRenderedFeatures(around).find((one) => one.layer.type === "symbol" && one.geometry.type === "Point" && (one.properties["name:latin"] || one.properties.name));
+      return found ? (found.properties["name:latin"] || found.properties.name) : null;
+    };
 
     // The point a press is on. The areas to grab of pins that stand close
     // lie over each other, so of those the nearest is meant.
@@ -1799,7 +1853,7 @@ rocket("tuna-map", {
       const marker = label && points.find((one) => one.getElement() === label);
       const hit = !marker && hitLine(pointerAt(event), event.isTrusted ? reach.mouse : reach.touch);
       const at = map.unproject(pointerAt(event)).wrap();
-      const what = marker ? { key: marker.key } : hit ? { line: true, from: hit.from, to: hit.to } : {};
+      const what = marker ? { key: marker.key } : hit ? { line: true, from: hit.from, to: hit.to } : { name: nameAt(pointerAt(event)) };
       tellOf("map-menu", { ...what, place: hit ? hit.place : [at.lng, at.lat], spot: spotAt(event) });
     });
     // The wheel moves a map that takes it, and is not the view's to scroll.
@@ -1818,7 +1872,7 @@ rocket("tuna-map", {
       if (hit) return pressLine(event, hit);
       clickBuffer(event, true);
       const at = map.unproject(pointerAt(event)).wrap();
-      tellOf("map-press", { place: [at.lng, at.lat], mods: held(event), spot: spotAt(event) });
+      tellOf("map-press", { place: [at.lng, at.lat], mods: held(event), spot: spotAt(event), name: nameAt(pointerAt(event)) });
     });
 
     cleanup(() => {

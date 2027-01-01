@@ -385,13 +385,10 @@
   }
 
   .map-pin-name small {
+    margin-inline-start: 0.375rem;
     font-size: 0.6875rem;
     font-weight: var(--tuna-font-weight-regular);
     color: var(--tuna-text-muted);
-  }
-
-  .map-pin-name:not(:empty) > small:not(:first-child) {
-    margin-inline-start: 0.375rem;
   }
 
   .map-pin[data-unnamed] > .map-pin-name {
