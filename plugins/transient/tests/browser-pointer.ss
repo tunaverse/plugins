@@ -87,6 +87,10 @@
 
 (define (settle!) (test-browser:wait-for-applied page))
 
+(define (evaluate expression)
+  (let ([field (lambda (name alist) (cdr (assoc name alist)))])
+    (field "value" (field "result" (cdp "Runtime.evaluate" (list (cons "expression" expression) (cons "returnByValue" #t)))))))
+
 (define (await n)
   (test-runner:wait-until (lambda () (settle!) (= n (length (menus))))))
 
@@ -125,9 +129,9 @@
   (check-equal? '("Royal Arch") (titles))
   (check-equal? '("1.7 mi from the start") (map text (query ".transient-subtitle")))
   (check-equal? '("Name and note" "Straight to the next point" "Delete") (map text (query ".transient-entry .ui-label")))
-  (let ([apart (car (query ".transient-group[data-dangerous]"))] [entry (car (query ".transient-entry[data-dangerous]"))])
+  (let ([entry (car (query ".transient-entry[data-dangerous]"))])
     (define (style element property) (test-browser:call (lambda () (element-style element property))))
-    (check-equal? "solid" (style apart "border-top-style"))
+    (check-equal? "solid" (evaluate "getComputedStyle(document.querySelector('.transient-group[data-dangerous]'), '::before').borderTopStyle"))
     (check (not (equal? (style entry "color") (style (car (query ".transient-entry")) "color"))))
     (test-browser:click! page entry))
   (await 0)
@@ -174,16 +178,18 @@
           '("keyDown" "keyUp")))
       (lambda () (test-browser:press! page "S-<f10>")))))
 
-(test "at 390 px a menu is in the window, at the pointer or flipped from it"
+(test "at 390 px a menu is a sheet at the foot of the window, wherever the pointer is"
   (cdp "Emulation.setDeviceMetricsOverride"
     (list (cons "width" 390) (cons "height" 700) (cons "deviceScaleFactor" 1) (cons "mobile" #f)))
   (settle!)
   (for-each
-    (lambda (x y down)
+    (lambda (x y)
       (open-at! x y)
       (check (inside? 390 700))
-      (check-equal? down (cadr (corner x y)))
+      (apply (lambda (left top width height)
+               (check (< (abs (- (+ left (/ width 2)) 195)) 2))
+               (check (< 660 (+ top height))))
+        (menu))
       (close!))
     '(20 340 195 195 340)
-    '(200 200 200 650 650)
-    '(below below below above above)))
+    '(200 200 200 650 650)))

@@ -51,7 +51,7 @@
   (thunk)
   heard)
 
-(hooks:add! map:ground-pressed (lambda (m place mods posn) (hear 'ground place mods posn)))
+(hooks:add! map:ground-pressed (lambda (m place mods posn name) (hear 'ground place mods posn)))
 
 (hooks:add! map:line-pressed (lambda (m from to place mods posn) (hear 'line from to place mods posn)))
 

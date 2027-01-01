@@ -25,12 +25,12 @@
 (define menus? #f)
 
 (hooks:add! map:menu-asked
-  (lambda (m what place posn)
+  (lambda (m what place posn name)
     (hear posn 'menu what)
     (when menus?
       (transient:call-at posn (lambda () (transient:show! point-menu))))))
 
-(hooks:add! map:ground-pressed (lambda (m place mods posn) (hear posn 'ground mods)))
+(hooks:add! map:ground-pressed (lambda (m place mods posn name) (hear posn 'ground mods)))
 
 (hooks:add! map:line-pressed (lambda (m from to place mods posn) (hear posn 'line mods)))
 
@@ -170,7 +170,8 @@
     (right-click! elsewhere)
     (await-menu-at elsewhere))
   (forget!)
-  (map-test/page:click! page (car on-ground) (cdr on-ground))
+  ;; Above the open menu, which starts where the last press was.
+  (map-test/page:click! page (car on-ground) (- (cdr on-ground) 20))
   (heard! 1)
   (test-runner:wait-until (lambda () (applied!) (null? (popups))))
   (check-equal? '((ground ())) heard)

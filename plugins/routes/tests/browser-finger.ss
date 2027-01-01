@@ -48,10 +48,10 @@
 
 ;; A pin is drawn before the camera has reached it.
 (define (pins-settled)
-  (let loop ([last (let-values ([(x y) (pin "1")]) (list x y))])
+  (let loop ([last (let-values ([(x y) (pin "Point 1")]) (list x y))])
     (cdp "Runtime.evaluate" (list (cons "expression" "new Promise((done) => setTimeout(() => done(true), 300))")
                                   (cons "awaitPromise" #t)))
-    (let ([now (let-values ([(x y) (pin "1")]) (list x y))])
+    (let ([now (let-values ([(x y) (pin "Point 1")]) (list x y))])
       (unless (equal? last now) (loop now)))))
 
 (define (touch type . at)
@@ -77,7 +77,7 @@
   (pins-settled))
 
 (define (tap-button! text)
-  (let ([expression (format "[...document.querySelectorAll('button')].find((e) => e.textContent.includes('~a') && e.getBoundingClientRect().height)" text)])
+  (let ([expression (format "[...document.querySelectorAll('button')].find((e) => (e.textContent.includes('~a') || e.getAttribute('aria-label') === '~a') && e.getBoundingClientRect().height)" text text)])
     (wait (format "Boolean(~a)" expression))
     (let-values ([(x y) (centre expression)])
       (tap! x y))))
@@ -94,23 +94,31 @@
 (applied!)
 (cdp "Emulation.setTouchEmulationEnabled" (list (cons "enabled" #t) (cons "maxTouchPoints" 5)))
 
-(test "on a phone a tap on the ground adds a point, a finger drags it, and the menu has the gestures of the route"
+(define (tap-entry! text)
+  (let ([expression (format "[...document.querySelectorAll('.transient-menu .ui-label')].find((e) => e.textContent === '~a')" text)])
+    (wait (format "Boolean(~a)" expression))
+    (applied!)
+    (let-values ([(x y) (centre expression)])
+      (tap! x y))))
+
+(test "on a phone a tap on the ground asks what to do with the place, a finger drags a pin, and the menu has the gestures of the route"
   (drawn!)
-  (let-values ([(x y) (pin "1")])
+  (let-values ([(x y) (pin "Point 1")])
     (tap! (+ x 80) y))
+  (tap-entry! "Add to route")
   (test-runner:wait-until (lambda () (= 3 (length (positions)))))
   (routes/model:wait)
   (drawn!)
   (let ([before (positions)])
-    (let-values ([(x y) (pin "3")])
+    (let-values ([(x y) (pin "Point 2")])
       (drag! x y 0 -60))
     (test-runner:wait-until (lambda () (not (equal? before (positions)))))
     (routes/model:wait)
-    (check (> (cdr (caddr (positions))) (cdr (caddr before)))))
+    (check (> (cdr (cadr (positions))) (cdr (cadr before)))))
   (drawn!)
   (let ([before (positions)])
     (tap-button! "More")
-    (tap-button! "Reverse")
+    (tap-entry! "Reverse")
     (test-runner:wait-until (lambda () (equal? (reverse before) (positions))))))
 
 (test "on a phone the list keeps each route's name readable, and a finger reaches what is done with a route"

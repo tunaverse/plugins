@@ -926,13 +926,17 @@
               (routes/page:stop-find!)
               (%place-menu! place name #f posn))])))
 
+;; A drag is no command, so a menu open over the map, which may be about the
+;; point moved, would stay.
 (define (%point-dragged m key place)
   (when (%pressed m)
+    (commands:run transient:quit)
     (routes/model:move-point! key place)
     (routes/page:select! key)))
 
 (define (%line-dragged m from to place)
   (when (%pressed m)
+    (commands:run transient:quit)
     (routes/model:insert-point! place #f from)))
 
 (define (%located m place accuracy)

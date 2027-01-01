@@ -46,9 +46,9 @@
   (test-user:settle)
   (test-browser:wait-for-applied page))
 
-;; The middle of the pin with the number TEXT.
+;; The middle of the pin of the point with the number TEXT.
 (define (pin text)
-  (let ([at (js (format "(() => { const b = [...document.querySelectorAll('.map-point')].find((e) => e.textContent === '~a').getBoundingClientRect();
+  (let ([at (js (format "(() => { const b = document.querySelector('.map-pin[aria-label=\"Point ~a\"]').getBoundingClientRect();
                                    return [b.x + b.width / 2, b.y + b.height / 2]; })()" text))])
     (values (vector-ref at 0) (vector-ref at 1))))
 
@@ -88,14 +88,18 @@
   (run! "routes:show")
   (wait "document.querySelectorAll('.routes-list .routes-row').length > 0"))
 
-(define (tool text)
-  (find (lambda (e) (string=? text (element-text e)))
-    (test-browser:call (lambda () (page-query page ".map-controls button")))))
+(define (clear-by-menu!)
+  (test-browser:click! page (car (test-browser:call (lambda () (page-query page ".map-controls button[aria-label=More]")))))
+  (wait "Boolean(document.querySelector('.transient-menu'))")
+  (applied!)
+  (test-browser:click! page
+    (find (lambda (e) (string=? "Clear the route…" (element-text e)))
+      (test-browser:call (lambda () (page-query page ".transient-menu .ui-label"))))))
 
 (define (not-saved name points)
   (format "~a, ~a points, is not saved.  [s]ave it, [g]o on without saving, or [c]ancel " name points))
 
-(test "only the button and C-c C-k clear the route, each after asking what goes"
+(test "only the menu behind the dots and C-c C-k clear the route, each after asking what goes"
   (routes/model:plan! (list a b) 'hiking)
   (routes/model:wait)
   (run! "routes:plan")
@@ -107,7 +111,7 @@
     (type-key! "C-g")
     (answered!)
     (check-equal? before (positions))
-    (test-browser:click! page (tool "Clear"))
+    (clear-by-menu!)
     (asks! "Clear this route and its 2 points? (y or n) ")
     (type-key! "y")
     (test-runner:wait-until (lambda () (null? (positions))))

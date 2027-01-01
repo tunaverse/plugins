@@ -192,7 +192,8 @@
     border: 0;
   }
 
-  layout-float-window-place + .float-child :not(:first-child).transient-group[data-dangerous]::before {
+  /* Views wraps each group in a node of its own. */
+  layout-float-window-place + .float-child .transient-menu > :not(:first-child) > .transient-group[data-dangerous]::before {
     content: "";
     margin: var(--tuna-space-2) 0.625rem;
     border-block-start: var(--tuna-border-width) solid var(--tuna-border);

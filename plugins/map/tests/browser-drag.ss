@@ -8,7 +8,7 @@
 
 (define (hear . what) (set! heard (append heard (list what))))
 
-(hooks:add! map:ground-pressed (lambda (m place mods posn) (hear 'ground place mods)))
+(hooks:add! map:ground-pressed (lambda (m place mods posn name) (hear 'ground place mods)))
 
 (hooks:add! map:line-pressed (lambda (m from to place mods posn) (hear 'line from to)))
 

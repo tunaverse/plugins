@@ -1763,10 +1763,6 @@ rocket("tuna-map", {
       endPress();
       swallow = true;
       if (!done.dragging) return done.marker ? pressPoint(event, done.marker.key) : pressLine(event, done.hit);
-      // The buffer's press, which this one was kept from, is what closes a
-      // menu open over the map. Made while the button is down it would have
-      // the browser select the buffer's text as the pointer moves.
-      clickBuffer(event, true);
       tellOf("map-drag", done.marker ? { key: done.marker.key, place: done.place } : { line: true, from: done.hit.from, to: done.hit.to, place: done.place });
     }
 

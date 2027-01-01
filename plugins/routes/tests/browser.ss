@@ -225,8 +225,12 @@
 (test "a drag moves a point, and one undo takes it back"
   (drawn!)
   (let ([before (positions)])
+    (let ([at (js "(() => { const b = document.querySelectorAll('.routes-points li .routes-name')[1].getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()")])
+      (click-at! (vector-ref at 0) (vector-ref at 1)))
+    (menu-opens! "Delete")
     (let-values ([(x y) (pin "Point 1")])
-      (drag! x y 0 60))
+      (drag! x y 0 60)
+      (menu-closed!))
     (test-runner:wait-until (lambda () (not (equal? before (positions)))))
     (routes/model:wait)
     (check (< (cdar (positions)) (cdar before)))
@@ -422,11 +426,12 @@
 
 (test "the planner's page comes back after a restart, showing what it did, with the switch as it was"
   (routes/page:toggle-one-click!)
-  (routes/page:show! (field 'id (car (routes/model:saved))))
-  (routes/page:make!)
-  (let ([name (lambda () (buffers:name (routes/page:buffer)))])
-    (test-runner:wait-until (lambda () (routes/page:summary)))
-    (putenv "ROUTES_PAGE" (name))
+  (let* ([id (field 'id (car (routes/model:saved)))]
+         [name (format "*Route: ~a*" (field 'title (routes/model:summary id)))])
+    (routes/page:show! id)
+    (routes/page:make!)
+    (test-runner:wait-until (lambda () (string=? name (buffers:name (routes/page:buffer)))))
+    (putenv "ROUTES_PAGE" name)
     (let-values ([(status errors) (test-runner:run-file "restart/page.ss" (getenv "HOME"))])
       (check-equal? "" errors)
       (check-equal? 0 status))))
