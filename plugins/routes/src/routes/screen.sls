@@ -423,6 +423,20 @@
       (map %need-row needs)
       (if (for-all (lambda (n) (%get n 'size)) needs) (format "Download ~a MB" (%megabytes total)) "Download"))))
 
+(define %kind-names
+  '(("path" . "Trail") ("bridleway" . "Trail") ("footway" . "Footway") ("residential" . "Street")
+    ("unclassified" . "Street") ("service" . "Street") ("tertiary" . "Street") ("secondary" . "Street")
+    ("primary" . "Street") ("saved" . "Saved place") ("yes" . "")))
+
+(define (kind-text kind)
+  "Returns the words for the kind of a found place, as the search service tags it."
+  (cond
+    [(assoc kind %kind-names) => cdr]
+    [(string=? kind "") ""]
+    [else
+     (string-append (string (char-upcase (string-ref kind 0)))
+       (list->string (map (lambda (c) (if (char=? c #\_) #\space c)) (cdr (string->list kind)))))]))
+
 (define (notes summary stretches)
   "Returns what to look out for: the points far from any way, counted in one, stretches with no way, and warnings, each a list that starts with far, failed or warning; far then has their count and whether any has a way near it."
   (let* ([lost (filter (lambda (p) (%get p 'far)) (%get summary 'points))]

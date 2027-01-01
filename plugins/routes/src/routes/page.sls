@@ -249,7 +249,10 @@
 (define (%draw-results)
   (let ([found (found)] [from (let ([points (%get %summary 'points)]) (and (pair? points) (%get (car (last-pair points)) 'position)))])
     (cond
-      [(not found) '()]
+      [(not found)
+       ;; The public search service takes only occasional searches, so none
+       ;; is made while the text is typed, which the page has to say.
+       (if %finding? (haml (:p.routes-muted "RET searches.")) '())]
       [(eq? found 'searching) (haml (:p.routes-muted ([role "status"]) "Searching…"))]
       [(null? found) (haml (:p.routes-muted "Nothing found."))]
       [else
@@ -258,9 +261,13 @@
                  (map (lambda (f i)
                         (haml (:li ([aria-current (and (= i %chosen) "true")] [data-tuna-at (%mark (format "found:~a" i))])
                                 (:span.routes-name (%get f 'name))
-                                (:span.routes-muted.routes-detail (%get f 'detail))
                                 (:span.routes-muted.routes-end
-                                  (if from (routes/screen:length-text (brouter:distance from (%get f 'position))) "")))))
+                                  (if from (routes/screen:length-text (brouter:distance from (%get f 'position))) ""))
+                                (:span.routes-muted.routes-detail
+                                  (let ([kind (routes/screen:kind-text (%get f 'kind))] [where (%get f 'detail)])
+                                    (cond [(string=? kind "") where]
+                                          [(string=? where "") kind]
+                                          [else (string-append kind " · " where)]))))))
                    found (iota (length found)))))
          (haml (:div.routes-acts
                  (%button "routes-button" "add-end" "Add at the end  RET" "Add at the end" (%key "RET"))
@@ -293,7 +300,7 @@
   (let ([range (%field-range)])
     (haml (:div.routes-field-box.routes-search ([data-editing (and %finding? "true")]
                                                 [data-empty (and range (= (car range) (cdr range))
-                                                                 "Place, address, or 46.67, 8.00")]
+                                                                 "Place or lat, lon, then RET")]
                                                 [data-tuna-at (and (not %finding?) (%mark "find"))])
             (%icon 'search "/")
             (:div.routes-typed (views:draw-children view find-node))))))

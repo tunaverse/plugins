@@ -24,7 +24,9 @@
          [value (lambda (key) (let ([v (%value key properties)]) (and (string? v) (not (string=? v "")) v)))]
          [street (and (value "street") (string-append (value "street") (if (value "housenumber") (format " ~a" (value "housenumber")) "")))]
          [name (or (value "name") street)]
-         [detail (filter values (list (and (value "name") street) (value "city") (value "state") (value "country")))])
+         [detail (filter values
+                   (list (and (value "name") street (not (string=? street name)) street)
+                     (or (value "city") (value "county")) (value "state") (value "country")))])
     (and name
          (list (cons 'name name)
                (cons 'detail (if (null? detail) "" (fold-left (lambda (all part) (string-append all ", " part)) (car detail) (cdr detail))))

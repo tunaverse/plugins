@@ -265,9 +265,9 @@
     border-radius: var(--tuna-control-radius);
     background-color: var(--tuna-surface-raised);
   }
-  .routes-found li { display: flex; gap: 0.5rem; padding: 0.125rem 0.375rem; border-radius: 0.25rem; white-space: nowrap; }
+  .routes-found li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 0.5rem; padding: 0.25rem 0.375rem; border-radius: 0.25rem; }
   .routes-found li[aria-current="true"] { background-color: var(--tuna-selected); }
-  .routes-detail { overflow: hidden; text-overflow: ellipsis; }
+  .routes-detail { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .routes-end { margin-inline-start: auto; text-align: end; white-space: nowrap; }
 
   .routes-points ol { position: relative; margin-inline: -0.625rem; }
