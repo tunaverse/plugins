@@ -550,9 +550,13 @@
     (routes/model:copy-name (%get (routes/model:summary) 'title))))
 
 (commands:define-command (rename)
-  "Asks the route's name."
-  (%planning 'routes:rename)
-  (%ask-route-name! "Rename the route" routes/model:set-name! "Renamed to ~a" (%get (routes/model:summary) 'title)))
+  "Asks the route's name, that of the saved route looked at where one is."
+  (%on-page 'routes:rename)
+  (let ([id (routes/page:viewing)])
+    (if id
+        (%ask-route-name! "Rename the route" (lambda (name) (routes/model:rename! id name)) "Renamed to ~a"
+          (%get (routes/page:summary) 'title))
+        (%ask-route-name! "Rename the route" routes/model:set-name! "Renamed to ~a" (%get (routes/model:summary) 'title)))))
 
 (define (%gpx-path title)
   (let* ([name (string-append (list->string (map (lambda (c) (if (char=? c #\/) #\- c)) (string->list title))) ".gpx")]
@@ -604,6 +608,17 @@
   (let ([id (routes/page:viewing)])
     (unless id (error 'routes:copy "This is the route being planned"))
     (routes/page:show! (routes/model:copy! id))))
+
+(commands:define-command (delete-route)
+  "Deletes the saved route looked at, once the user agrees, and goes to the list, where u takes it back."
+  (%on-page 'routes:delete-route)
+  (let ([id (routes/page:viewing)])
+    (unless id (error 'routes:delete-route "This is the route being planned"))
+    (when (ask:y-or-n? (format "Delete ~a? " (%get (routes/page:summary) 'title)))
+      (routes/model:delete! id)
+      (routes/list:note-deleted! (list id))
+      (commands:run show)
+      (ask:message "Deleted; u takes it back"))))
 
 (commands:define-command (activate)
   "Downloads what the page asks to, or fits the map to the selected point."
@@ -797,7 +812,8 @@
         [(string=? name "slower") (commands:run slower)]
         [(string=? name "save") (commands:run save)]
         [(string=? name "change") (commands:run change)]
-        [(string=? name "copy") (commands:run copy)]
+        [(string=? name "list") (commands:run show)]
+        [(string=? name "saved-more") (%show-menu-at! posn saved-menu #f)]
         [(string=? name "download") (commands:run download)]
         [(string=? name "cancel-download") (commands:run cancel-download)]
         [(string=? name "straight-only") (commands:run straight-only)]
@@ -978,6 +994,7 @@
 (transient:define-menu ground-menu "What a place of the map adds to the route."
   (title %menu-title) (subtitle %menu-subtitle))
 (transient:define-menu more-menu "What is done with the whole route.")
+(transient:define-menu saved-menu "What is done with a saved route looked at.")
 
 (commands:define-command (show-menu)
   "Shows the menu of everything the page of a route can do."
@@ -1158,7 +1175,8 @@
   (transient:command "x" "Export GPX" export-gpx)
   (transient:command "i" "Import GPX" import-gpx)
   (transient:command "e" "Change the saved route" change)
-  (transient:shown-if (lambda () (routes/page:viewing)) (transient:command "c" "Copy" copy)))
+  (transient:shown-if (lambda () (routes/page:viewing)) (transient:command "c" "Copy" copy))
+  (transient:shown-if (lambda () (routes/page:viewing)) (transient:dangerous (transient:command "D" "Delete the route" delete-route))))
 (transient:add! menu "Shape"
   (transient:command "/" "Find a place" find)
   (transient:staying-command "A" "Add with one click" toggle-one-click)
@@ -1275,6 +1293,11 @@
   (transient:unkeyed "Import GPX…" import-gpx)
   (transient:dangerous (transient:unkeyed "Clear the route…" clear)))
 
+(transient:add! saved-menu #f
+  (transient:unkeyed "Copy" copy)
+  (transient:unkeyed "Rename…" rename)
+  (transient:dangerous (transient:unkeyed "Delete the route…" delete-route)))
+
 (hooks:add! map:menu-asked %menu-asked)
 (tables:set! web:input-handlers "routes-reorder" %reordered)
 (tables:set! web:input-handlers "routes-lift" %lifted)
@@ -1312,7 +1335,7 @@
 (%bind! routes/page:keymap
   (list (cons "+" map:zoom-in) (cons "-" map:zoom-out) (cons "0" map:fit) (cons "v" map:switch-ground)
         (cons "h" map:toggle-shading) (cons "c" map:toggle-contours) (cons "." map:locate)))
-(%bind! routes/page:view-keymap (list (cons "c" copy) (cons "e" change)))
+(%bind! routes/page:view-keymap (list (cons "c" copy) (cons "e" change) (cons "D" delete-route)))
 (keys:remap! routes/page:view-keymap map:toggle-contours copy)
 
 (%bind! routes/page:find-keymap
@@ -1348,7 +1371,7 @@
         snap-points straight-points delete-far-points find-cancel find-confirm find-add-on-way find-next find-previous add-here add-saved-place save-place next-point
         previous-point name-point toggle-straight move-point-earlier move-point-later delete-point mark-point start-here snap-point go-straight
         next-colouring next-kind next-warning toggle-line retry save save-as
-        rename export-gpx change copy activate refresh quit-selection show-menu point-menu-here toggle-one-click))
+        rename export-gpx change copy delete-route activate refresh quit-selection show-menu point-menu-here toggle-one-click))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list routes/list:mode)))
   (list list-open list-rename list-copy list-mark list-delete list-take-back list-export list-filter list-filter-done
         list-filter-cancel list-sort show-list-menu))

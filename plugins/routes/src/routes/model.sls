@@ -826,8 +826,9 @@
   (%check-saved 'routes/model:rename! id)
   (unless (string? name) (assertion-violation 'routes/model:rename! "not a string" name))
   (routes/store:rename-route! id name)
-  (when (equal? (state-id %state) id)
-    (%saved-as! %state id name)))
+  (if (equal? (state-id %state) id)
+      (%saved-as! %state id name)
+      (changed 'route)))
 
 (define (copy-name name)
   "Returns NAME followed by copy, and by the first number from 2 where a saved route has that already."

@@ -202,9 +202,10 @@
                   [else "Saved"]))
           (:div.routes-acts ([data-viewing (and %viewing "true")])
             (if %viewing
-                (list (%button "routes-button" "change" "Change it  e" "Change it" (%key "e"))
+                (list (%icon-button "routes-quiet" "list" 'arrow-left "‹" "All routes")
+                      (%button "routes-button" "change" "Change it  e" "Change it" (%key "e"))
                       (%draw-export)
-                      (%button "routes-button" "copy" "Copy  c" "Copy" (%key "c")))
+                      (%icon-button "routes-quiet" "saved-more" 'ellipsis "…" "Copy, rename or delete"))
                 (list (%button "routes-button routes-main" "save" "Save  C-x C-s" "Save" (%key "C-x C-s"))
                       (%draw-export)))))))
 

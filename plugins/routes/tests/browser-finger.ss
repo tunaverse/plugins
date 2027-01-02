@@ -149,4 +149,6 @@
   (let-values ([(x y) (centre "document.querySelector('.routes-row .routes-title')")])
     (tap! x y))
   (wait "document.querySelector('.routes-head a[download]')?.getBoundingClientRect().height > 0")
-  (check-equal? #t (js "[...document.querySelectorAll('.routes-head button')].find((e) => e.textContent.includes('Copy')).getBoundingClientRect().height > 0")))
+  (tap-button! "Copy, rename or delete")
+  (tap-entry! "Copy")
+  (test-runner:wait-until (lambda () (= 3 (length (routes/model:saved))))))
