@@ -212,3 +212,25 @@
     (let-values ([(u v) (pin 1)])
       (check (< (abs (- x u)) 2))
       (check (< (abs (- y v)) 2)))))
+
+(test "a double click on the ground zooms the map and asks nothing"
+  (plan! a b c)
+  (let-values ([(x y) (center "document.querySelector('tuna-map')")]
+               [(u v) (pin 1)])
+    (define (press! type count)
+      (cdp "Input.dispatchMouseEvent"
+        (list (cons "type" type) (cons "x" (+ x 300.0)) (cons "y" (inexact y)) (cons "button" "left")
+              (cons "buttons" (if (string=? type "mousePressed") 1 0)) (cons "clickCount" count))))
+    (move! (+ x 300) y #f)
+    (for-each
+      (lambda (count)
+        (press! "mousePressed" count)
+        (press! "mouseReleased" count))
+      '(1 2))
+    ;; Past the wait for a second click, and the zoom's own move.
+    (js "new Promise((done) => setTimeout(() => done(true), 800))")
+    (applied!)
+    (check (js "!document.querySelector('.transient-menu')"))
+    (check-equal? 3 (length (positions)))
+    (let-values ([(s t) (pin 1)])
+      (check (> (abs (- s u)) 20)))))

@@ -10,6 +10,9 @@ const imagery = {
 const grounds = [["streets", "Streets"], ["aerial", "Aerial"]];
 // A press that moves further is the map's own drag, not a click.
 const clickDistance = 3;
+// How long a press waits for a second, which would make it a double click.
+// No event says that none is coming.
+const doubleClickTime = 250;
 const pointerReach = 24;
 const scaleNeeds = 420;
 // How near a finger or a mouse must be to take hold of a line, and how far
@@ -730,6 +733,10 @@ rocket("tuna-map", {
     // Set where a press has been dealt with, so the click that follows it
     // is nobody's.
     let swallow = false;
+    let telling = [];
+    let touched = false;
+    // Lines the map has been given and not yet drawn.
+    let undrawn = false;
     let marks = [];
     let chevrons = [];
     let handle = null;
@@ -1009,9 +1016,11 @@ rocket("tuna-map", {
       given = features;
       colourStretches();
       flatten();
+      undrawn = true;
       thin();
       paint();
       say();
+      map.triggerRepaint();
     };
 
     const followStretches = () => {
@@ -1213,7 +1222,8 @@ rocket("tuna-map", {
       for (const mark of marks) mark.remove();
       marks = [];
       const pins = points.filter((marker) => marker.pinned);
-      const done = given.every((one) => one.properties.state === null || one.properties.state === "tail");
+      // The distances come with their line.
+      const done = !undrawn && given.every((one) => one.properties.state === null || one.properties.state === "tail");
       const lines = (given.length ? joined(given.filter((one) => one.properties.state === null)) : data.runs).filter((line) => line.length > 1);
       const traces = lines.map((line) => traced(line.map((place) => map.project(place))));
       const samples = samplesOf(traces, canvas.clientWidth, canvas.clientHeight);
@@ -1493,9 +1503,6 @@ rocket("tuna-map", {
     const followGestures = () => {
       if (has("scroll")) map.cooperativeGestures.disable();
       else map.cooperativeGestures.enable();
-      // A double click would be two presses at once, so it is one.
-      if (has("press")) map.doubleClickZoom.disable();
-      else map.doubleClickZoom.enable();
       canvas.toggleAttribute("data-drag", has("drag"));
       // On the map alone, so a finger held on a switch is no right press.
       canvas.toggleAttribute("data-finger-holds", has("menu"));
@@ -1765,9 +1772,18 @@ rocket("tuna-map", {
       tellOf("map-point-press", { key, spot: spotAt(event) });
     };
 
+    const tellPress = (detail) => {
+      telling.push(setTimeout(() => tellOf("map-press", detail), doubleClickTime));
+    };
+
+    const doubled = () => {
+      for (const timer of telling) clearTimeout(timer);
+      telling = [];
+    };
+
     const pressLine = (event, hit) => {
       clickBuffer(event, has("press"));
-      if (has("press")) tellOf("map-press", { line: true, from: hit.from, to: hit.to, place: hit.place, mods: held(event), spot: spotAt(event) });
+      if (has("press")) tellPress({ line: true, from: hit.from, to: hit.to, place: hit.place, mods: held(event), spot: spotAt(event) });
     };
 
     function released(event) {
@@ -1843,6 +1859,7 @@ rocket("tuna-map", {
     let down = null;
     host.addEventListener("pointerdown", (event) => {
       down = event.button === 0 ? [event.clientX, event.clientY] : null;
+      touched = event.pointerType === "touch";
     }, true);
     host.addEventListener("mousedown", (event) => {
       if (!event.isTrusted) return;
@@ -1871,7 +1888,9 @@ rocket("tuna-map", {
     host.addEventListener("wheel", (event) => {
       if (has("scroll")) event.stopPropagation();
     });
+    host.addEventListener("dblclick", doubled);
     host.addEventListener("click", (event) => {
+      if (event.detail > 1) doubled();
       if (swallow) return void (swallow = false);
       if (!event.isTrusted || event.detail !== 1 || !down) return;
       if (Math.hypot(event.clientX - down[0], event.clientY - down[1]) > clickDistance) return;
@@ -1883,7 +1902,7 @@ rocket("tuna-map", {
       if (hit) return pressLine(event, hit);
       clickBuffer(event, true);
       const at = map.unproject(pointerAt(event)).wrap();
-      tellOf("map-press", { place: [at.lng, at.lat], mods: held(event), spot: spotAt(event), name: nameAt(pointerAt(event)) });
+      tellPress({ place: [at.lng, at.lat], mods: held(event), spot: spotAt(event), name: nameAt(pointerAt(event)) });
     });
 
     cleanup(() => {
@@ -1894,6 +1913,7 @@ rocket("tuna-map", {
       document.removeEventListener("mouseover", over);
       followers.delete(host.id);
       cancelPress();
+      doubled();
       creditsSized.disconnect();
       map?.remove();
     });
@@ -1981,8 +2001,16 @@ rocket("tuna-map", {
           attribute();
           thin();
         });
+        map.on("render", () => {
+          if (!undrawn || !map.getSource("map-runs") || !map.isSourceLoaded("map-runs")) return;
+          undrawn = false;
+          thin();
+        });
+        // A finger's tap has no pointer that moves on, so on a map that
+        // takes the tap as a press it points at nothing.
+        const pointUnder = (event) => point(touched && has("press") ? null : nearest(event.point));
         map.on("mousemove", (event) => {
-          point(nearest(event.point));
+          pointUnder(event);
           if (press || !has("drag")) return;
           const onMark = event.originalEvent.target.closest(".map-point, .map-distance");
           const hit = onMark ? null : hitLine([event.point.x, event.point.y], reach.mouse);
@@ -1990,7 +2018,7 @@ rocket("tuna-map", {
           if (hit) handle.setLngLat(hit.place).addTo(map);
           else handle.remove();
         });
-        map.on("click", (event) => point(nearest(event.point)));
+        map.on("click", pointUnder);
         map.on("mouseout", () => {
           point(null);
           if (!press) handle.remove();

@@ -27,7 +27,7 @@ A point without a key and without room for its label is a dot. An element of the
 
 ## Presses and drags
 
-`(map:set-gestures! m gestures)` takes a list of `press` (a press on the ground or a line is told), `drag` (points with keys are moved, and a line gives a new point out of it, by mouse or finger), `scroll` (the wheel and one finger move the map, for a page that does not scroll) and `menu` (a right press, or a finger held still, is told).
+`(map:set-gestures! m gestures)` takes a list of `press` (a press on the ground or a line is told, a quarter of a second after it, so that a double click zooms and is not told), `drag` (points with keys are moved, and a line gives a new point out of it, by mouse or finger), `scroll` (the wheel and one finger move the map, for a page that does not scroll) and `menu` (a right press, or a finger held still, is told).
 
 | Hook | Arguments |
 |---|---|

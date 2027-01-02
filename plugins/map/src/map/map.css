@@ -401,7 +401,7 @@
   }
 
   .map-canvas[data-grab] .maplibregl-canvas-container {
-    cursor: grab;
+    cursor: pointer;
   }
 
   .map-canvas[data-dragging] :is(.maplibregl-canvas-container, .map-point[data-map-point], .map-reach) {
