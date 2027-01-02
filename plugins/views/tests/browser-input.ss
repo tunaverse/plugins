@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (web) (views) (layout) (buffers) (document)
-        (editing) (keys) (commands) (undo) (ask) (options) (layout-split) (isearch) (web-test relay) (views-test box) (views-test settled))
+        (editing) (keys) (commands) (undo) (ask) (options) (layout-split) (isearch) (haml) (web-test relay) (views-test box) (views-test own) (views-test settled))
 
 (define page (test-browser:open (page-options [width 1000] [height 700]) web-test/relay:script))
 
@@ -275,6 +275,26 @@
     (check-equal? '("it names a view that no longer shows that text" "it names a view that no longer shows that text"
                     "~a more ~a typed before that showed ~a not run")
       (map condition-message reports))))
+
+(define (draw-labelled node view) (haml (:span (:b "/") (views:draw-children view node))))
+(buffers:define-kind labelled (inline) (draw draw-labelled))
+
+(test "a caret the browser puts in text no position names, as a drawn icon's, is told as no selection, and the next key runs at point"
+  (layout:switch-to-buffer
+    (buffers:make (buffers:free-name "labelled")
+      (views-test/own:page '() (views-test/own:plain '() "one " (labelled '() "two") " three\n"))))
+  (settle!)
+  (let ([page-buffer (views:buffer v)])
+    (test-browser:press! page "C-a C-f C-f")
+    (settle!)
+    (posted!)
+    (evaluate "(() => { const t = document.querySelector('.view-lines[contenteditable=\"true\"] b').firstChild; document.getSelection().setBaseAndExtent(t, 0, t, 0); return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))); })()")
+    (test-browser:press! page "DEL")
+    (settle!)
+    (check-equal? '((key "Backspace" "Backspace")) (inputs-of '(key edit select)))
+    (check-equal? "oe two three\n" (document:text (buffers:document page-buffer))))
+  (layout:switch-to-buffer b)
+  (settle!))
 
 (test "a split leaves one view edited natively, the selected one"
   (set-text! "hello\n")

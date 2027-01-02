@@ -44,8 +44,12 @@ function told() {
   if (host === null || composes() || quiet() || document.activeElement !== host) return
   const ends = nativeEnds()
   if (ends === null || selectionShown(ends)) return
+  const [anchor, head] = ends.map(pointName)
+  // The browser may put its caret in text no position names, such as a drawn
+  // icon's: Tuna would refuse that selection and drop what is typed after it.
+  if (anchor === null || head === null) return
   selectionTold(ends)
-  post({ type: 'select', anchor: pointName(ends[0]), head: pointName(ends[1]) })
+  post({ type: 'select', anchor, head })
 }
 
 const keyOf = (c) => (c === '\n' || c === '\r' ? 'Enter' : c === '\t' ? 'Tab' : c)
