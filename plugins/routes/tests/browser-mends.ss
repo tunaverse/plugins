@@ -121,6 +121,17 @@
     (test-browser:press! page "C-g")
     (menu-closed!)))
 
+(test "a route that returns already cannot go out and back again"
+  (plan! a b c)
+  (routes/model:out-and-back!)
+  (routes/model:wait)
+  (let ([there-and-back (positions)])
+    (check-equal? 5 (length there-and-back))
+    (wait "[...document.querySelectorAll('tuna-routes button')].find((e) => e.textContent.trim() === 'Out and back').disabled")
+    (routes/model:out-and-back!)
+    (routes/model:wait)
+    (check-equal? there-and-back (positions))))
+
 (define (lift-row! from to)
   (let-values ([(x y) (row from)] [(u v) (row to)])
     (down! x y)

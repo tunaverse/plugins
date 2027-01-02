@@ -205,7 +205,7 @@
 
   (define (out-and-back s flip)
     (let ([points (state-points s)])
-      (if (or (null? points) (null? (cdr points)))
+      (if (or (null? points) (null? (cdr points)) (%loop? s))
           s
           (with-state s
             'points (append points (map vector-copy (cdr (reverse points))))

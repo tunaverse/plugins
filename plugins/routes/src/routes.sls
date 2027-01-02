@@ -76,7 +76,10 @@
 (commands:define-command (out-and-back)
   "Comes back to the start the way the route went."
   (%planning 'routes:out-and-back)
+  (unless (%one-way?) (error 'routes:out-and-back "The route already returns to its start"))
   (routes/model:out-and-back!))
+
+(define (%one-way?) (not (routes/screen:loop? (%points))))
 
 (define (%points-text n) (format "~a point~a" n (if (= n 1) "" "s")))
 
@@ -1160,7 +1163,7 @@
   (transient:command "X" "Forget a saved place" delete-saved-place)
   (transient:command "r" "Reverse" reverse)
   (transient:command "l" "Close the loop" close-loop)
-  (transient:command "b" "Out and back" out-and-back)
+  (transient:shown-if %one-way? (transient:command "b" "Out and back" out-and-back))
   (transient:staying-command "L" "Hide the line" toggle-line)
   (transient:command "T" "Try again" retry)
   (transient:staying-command "C-/" "Undo" undo)
@@ -1260,7 +1263,7 @@
 (transient:add! more-menu #f
   (transient:shown-if %whole-route? (transient:unkeyed "Reverse" reverse))
   (transient:shown-if %whole-route? (transient:unkeyed "Close the loop" close-loop))
-  (transient:shown-if %whole-route? (transient:unkeyed "Out and back" out-and-back))
+  (transient:shown-if (lambda () (and (%whole-route?) (%one-way?))) (transient:unkeyed "Out and back" out-and-back))
   (transient:unkeyed "Open a route…" show)
   (transient:unkeyed "Rename…" rename)
   (transient:unkeyed "Save a copy…" save-as)

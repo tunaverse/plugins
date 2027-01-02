@@ -583,7 +583,10 @@
               (:div.routes-group.routes-wide
                 (%tool "reverse" "Reverse" "Reverse the route  r")
                 (%tool "close" "Close the loop" "Close the loop  l")
-                (%tool "back" "Out and back" "Out and back  b"))
+                (if (and %summary (routes/screen:loop? (%get %summary 'points)))
+                    (haml (:button.routes-quiet ([type "button"] [tabindex "-1"] [disabled] [title "The route already returns to its start"])
+                            "Out and back"))
+                    (%tool "back" "Out and back" "Out and back  b")))
               (:div.routes-group
                 (%icon-button "routes-quiet routes-wide" "more" 'ellipsis "…" "More")
                 (%icon-button "routes-quiet routes-narrow" "more-all" 'ellipsis "…" "More"))))))

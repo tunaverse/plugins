@@ -657,7 +657,7 @@
   (%change! (close-loop %state)))
 
 (define (out-and-back!)
-  "Comes back to the start the way the route went."
+  "Comes back to the start the way the route went, unless it returns there already."
   (%ensure!)
   (%change! (out-and-back %state %flip)))
 
