@@ -168,6 +168,8 @@
 
 ;;; Downloads
 
+(define %download #f)
+
 (define (%asked-needs)
   (if (routes/page:ask-download?)
       (routes/model:needs)
@@ -185,20 +187,21 @@
       (call-as-owner %self
         (lambda ()
           ;; No dynamic-wind, whose exit a task's every pause would run.
-          (spawn-task
-            (lambda (restore)
-              (guard (c [(not (or (cancelled? c) (warning-only? c)))
-                         (ask:message (format "The download failed: ~a"
-                                        (if (message-condition? c) (condition-message c) c)))])
-                ;; One at a time, to show which is being downloaded.
-                (for-each (lambda (need i)
-                            (routes/page:set-downloading! i)
-                            (%redraw)
-                            (brouter:fetch! (list need)))
-                  needs (iota (length needs)))
-                (routes/model:downloaded! needs))
-              (routes/page:set-downloading! #f)
-              (%redraw)))
+          (set! %download
+            (spawn-task
+              (lambda (restore)
+                (guard (c [(not (or (cancelled? c) (warning-only? c)))
+                           (ask:message (format "The download failed: ~a"
+                                          (if (message-condition? c) (condition-message c) c)))])
+                  ;; One at a time, to show which is being downloaded.
+                  (for-each (lambda (need i)
+                              (routes/page:set-downloading! i)
+                              (%redraw)
+                              (brouter:fetch! (list need)))
+                    needs (iota (length needs)))
+                  (routes/model:downloaded! needs))
+                (routes/page:set-downloading! #f)
+                (%redraw))))
           (spawn-task
             (lambda (restore)
               (let watch ()
@@ -206,6 +209,15 @@
                 (when (routes/page:downloading?)
                   (%redraw)
                   (watch))))))))))
+
+(commands:define-command (cancel-download)
+  "Stops the download for the route; what has arrived of a map area is dropped."
+  (unless (routes/page:downloading?) (error 'routes:cancel-download "Nothing is being downloaded"))
+  (brouter:stop-fetch!)
+  (cancel-task %download)
+  (routes/page:set-downloading! #f)
+  (%redraw)
+  (ask:message "Download cancelled"))
 
 (commands:define-command (not-now)
   "Stops asking for the map areas beside the route until Tuna restarts."
@@ -299,11 +311,15 @@
   (%planning 'routes:add-saved-place)
   (%add! "" (cdr place) (car place) #f))
 
-(commands:define-command (save-place [name (ask:line "Save the place as: ")])
-  "Keeps the selected point under a name, to be found by it."
-  (let ([i (%selected 'routes:save-place)])
-    (routes/model:save-place! name (%get (list-ref (%points) i) 'position))
-    (ask:message (format "Saved the place ~a" name))))
+(commands:define-command (save-place)
+  "Asks the name to keep the selected point under, to be found by it."
+  (let* ([i (%selected 'routes:save-place)] [p (list-ref (%points) i)] [position (%get p 'position)])
+    (%ask-name! 'point "Save as a place" (%get p 'name)
+      (lambda (name)
+        (if name
+            (begin (routes/model:save-place! name position)
+                   (ask:message (format "Saved the place ~a" name)))
+            (ask:message "A place needs a name; none was saved"))))))
 
 (commands:define-command (delete-saved-place [place (%read-place "Forget saved place: ")])
   "Forgets a saved place."
@@ -325,8 +341,22 @@
   "Selects the point before."
   (%move-selection! -1))
 
+;; What was clicked, so that a card opens there; a key gives none.
+(define (%clicked-at)
+  (let ([e (keys:command-event)])
+    (and (keys:event? e) (keys:event-start e))))
+
+(define (%ask-name! for title name keep)
+  (routes/form:show! (views:current) (%clicked-at) for title (or name "") #f
+    (lambda (name note) (keep name))))
+
 (define (%name! i)
-  (routes/form:show! i))
+  (let ([p (list-ref (%points) i)])
+    (routes/form:show! (views:current) (%clicked-at) 'point (format "Point ~a" (+ i 1))
+      (or (%get p 'name) "") (or (%get p 'note) "")
+      (lambda (name note)
+        (when (< i (length (routes/model:points)))
+          (routes/model:describe-point! i name note))))))
 
 (commands:define-command (name-point)
   "Names the selected point and writes its note."
@@ -410,6 +440,32 @@
   "Joins a point that no way reaches with straight lines."
   (%go-straight! (%far-point 'routes:go-straight)))
 
+(define (%far-points)
+  (let ([points (%points)])
+    (filter (lambda (i) (%get (list-ref points i) 'far)) (iota (length points)))))
+
+(commands:define-command (snap-points)
+  "Moves every point that no way reaches to the nearest way."
+  (%planning 'routes:snap-points)
+  (routes/model:snap-points!))
+
+;; Both stretches beside each such point, in one gesture.
+(commands:define-command (straight-points)
+  "Joins every point that no way reaches with straight lines."
+  (%planning 'routes:straight-points)
+  (let ([n (length (routes/page:stretches))] [far (%far-points)])
+    (routes/model:set-straight!
+      (filter (lambda (k) (or (memv k far) (memv (+ k 1) far))) (iota n))
+      #t)))
+
+(commands:define-command (delete-far-points)
+  "Deletes every point that no way reaches, asking first when there are several."
+  (%planning 'routes:delete-far-points)
+  (let ([far (%far-points)])
+    (when (or (null? (cdr far)) (ask:y-or-n? (format "Delete the ~a off any way? " (%points-text (length far)))))
+      (routes/model:delete-points! far)
+      (routes/page:select! #f))))
+
 (commands:define-command (next-colouring)
   "Colours the line, the profile and the lengths the next way."
   (%on-page 'routes:next-colouring)
@@ -446,32 +502,41 @@
                 (format "~a, ~a, is not saved.  " (%get summary 'title) (%points-text (length (%get summary 'points))))
                 (list (ask:option "s" "save it" 'save) (ask:option "g" "go on without saving" 'go)
                       (ask:option "c" "cancel" 'cancel)))
-          [(save) (routes/model:save!) #t]
+          [(save) (if (%get summary 'id) (routes/model:save!) (routes/model:save-as! (%read-name "Save as"))) #t]
           [(go) #t]
           [else #f]))))
 
 ;;; Saved routes, from the page
 
 (commands:define-command (save)
-  "Saves the route over the one it was opened or saved as, or as a new one."
+  "Saves the route over the one it was opened or saved as; asks the name of one not saved yet."
   (%planning 'routes:save)
-  (routes/model:save!)
-  (ask:message "Saved"))
+  (let ([summary (routes/model:summary)])
+    (if (or (%get summary 'id) (null? (%get summary 'points)))
+        (begin (routes/model:save!) (ask:message "Saved"))
+        (%ask-route-name! "Save the route" routes/model:save-as! "Saved ~a"))))
 
 (define (%read-name question)
   (let ([title (%get (routes/model:summary) 'title)])
     (ask:line (format "~a (default ~a): " question title) title)))
 
-(commands:define-command (save-as [name (%read-name "Save as")])
-  "Saves the route as a new one."
-  (%planning 'routes:save-as)
-  (routes/model:save-as! name)
-  (ask:message (format "Saved ~a" name)))
+(define (%ask-route-name! title keep done)
+  (let ([current (%get (routes/model:summary) 'title)])
+    (%ask-name! 'route title current
+      (lambda (name)
+        (let ([name (or name current)])
+          (keep name)
+          (ask:message (format done name)))))))
 
-(commands:define-command (rename [name (%read-name "Name the route")])
-  "Names the route."
+(commands:define-command (save-as)
+  "Asks a name and saves the route as a new one."
+  (%planning 'routes:save-as)
+  (%ask-route-name! "Save a copy" routes/model:save-as! "Saved ~a"))
+
+(commands:define-command (rename)
+  "Asks the route's name."
   (%planning 'routes:rename)
-  (routes/model:set-name! name))
+  (%ask-route-name! "Rename the route" routes/model:set-name! "Renamed to ~a"))
 
 (define (%gpx-path title)
   (let* ([name (string-append (list->string (map (lambda (c) (if (char=? c #\/) #\- c)) (string->list title))) ".gpx")]
@@ -598,7 +663,9 @@
     (lambda ()
       (spawn-task
         (lambda (restore)
-          (let ([height (routes/model:height (%about-position about))])
+          (let ([height (or (and (eq? (%about-kind about) 'point)
+                                 (routes/screen:point-height (routes/model:profile) (%about-index about)))
+                            (routes/model:height (%about-position about)))])
             (when (and height (eq? (transient:scope) about))
               (transient:show! menu (make-%about (%about-kind about) (%about-index about) (%about-position about)
                                       (%about-name about) (%about-from about) height)))))))))
@@ -690,9 +757,9 @@
         [(string=? name "point") (%point-chosen! (number) posn)]
         [(string=? name "name") (routes/page:select! (number)) (%name! (number))]
         [(string=? name "straight") (%toggle-straight! (number))]
-        [(string=? name "delete") (%delete! (number))]
-        [(string=? name "snap") (routes/model:snap-point! (number))]
-        [(string=? name "straight-to") (%go-straight! (number))]
+        [(string=? name "snap-all") (commands:run snap-points)]
+        [(string=? name "straight-all") (commands:run straight-points)]
+        [(string=? name "delete-far") (commands:run delete-far-points)]
         [(string=? name "retry") (commands:run retry)]
         [(string=? name "avoid") (%set-preference! 'avoid (cons (symbol) (remq (symbol) (%get (%preferences) 'avoid))))]
         [(string=? name "fit")
@@ -714,6 +781,7 @@
         [(string=? name "change") (commands:run change)]
         [(string=? name "copy") (commands:run copy)]
         [(string=? name "download") (commands:run download)]
+        [(string=? name "cancel-download") (commands:run cancel-download)]
         [(string=? name "straight-only") (commands:run straight-only)]
         [(string=? name "not-now") (commands:run not-now)]
         [(string=? name "undo") (commands:run undo)]
@@ -729,6 +797,7 @@
   "Does what the button or row clicked on the page of a route is for."
   (let-values ([(view part) (%clicked event)])
     (when (and view part)
+      (routes/form:dismiss!)
       (layout:select! view)
       (views:with-view view
         ;; A click leaves the field, unless it is one on what the field found.
@@ -856,7 +925,17 @@
             [(string=? name "plan") (commands:run list-plan)]
             [(string=? name "import") (commands:run import-gpx)]
             [(string=? name "filter") (commands:run list-filter)]
+            [(string=? name "key")
+             (commands:run (keys:lookup-in (list routes/list:keymap) (car (list-ref routes/list:hints (string->number rest)))))]
             [(string=? name "sort") (routes/list:sort-by! (string->symbol rest))]))))))
+
+(commands:define-command (row-menu [event (keys:command-event)])
+  "Shows what is done with the route clicked in the list of routes."
+  (let* ([posn (keys:event-start event)] [view (views:posn-view posn)] [at (views:posn-point posn)])
+    (when (and view at)
+      (layout:select! view)
+      (views:set-point! view at)
+      (views:with-view view (%show-menu-at! posn list-menu #f)))))
 
 (commands:define-command (open-row [event (keys:command-event)])
   "Shows the route clicked in the list of routes, or what is done with it."
@@ -922,6 +1001,7 @@
   (and (eq? m (routes/page:the-map)) (not (routes/page:viewing))))
 
 (define (%leave-map!)
+  (routes/form:dismiss!)
   (let ([b (routes/page:buffer)])
     (when b (for-each (lambda (view) (views:set-point! view 0)) (views:showing b)))))
 
@@ -1139,6 +1219,10 @@
                          "Follow ways to the next point"
                          "Straight to the next point")))
         toggle-straight)))
+  (transient:shown-if (lambda () (let ([i (%about-point)]) (and i (let ([far (%get (list-ref (%points) i) 'far)]) (and far (< far +inf.0))))))
+    (transient:with-icon 'location (transient:command "N" "Move to the nearest way" snap-point)))
+  (transient:shown-if (lambda () (let ([i (%about-point)]) (and i (%get (list-ref (%points) i) 'far))))
+    (transient:with-icon 'arrow-right (transient:command "a" "Go straight there" go-straight)))
   (transient:with-icon 'star-empty (transient:command "S" "Save as a place" save-place))
   (transient:dangerous
     (transient:with-icon 'trash
@@ -1160,6 +1244,10 @@
   (transient:shown-if %whole-route? (transient:unkeyed "Reverse" reverse))
   (transient:shown-if %whole-route? (transient:unkeyed "Close the loop" close-loop))
   (transient:shown-if %whole-route? (transient:unkeyed "Out and back" out-and-back))
+  (transient:unkeyed "Open a route…" show)
+  (transient:unkeyed "Rename…" rename)
+  (transient:unkeyed "Save a copy…" save-as)
+  (transient:unkeyed "Import GPX…" import-gpx)
   (transient:dangerous (transient:unkeyed "Clear the route…" clear)))
 
 (hooks:add! map:menu-asked %menu-asked)
@@ -1179,6 +1267,8 @@
 (keys:bind! routes/page:click-keymap "<mouse-3>" press-row)
 (%bind-click! routes/list:click-keymap press-list)
 (%bind-click! routes/list:row-keymap open-row)
+(keys:bind! routes/list:row-keymap "<down-mouse-3>" keys:ignore)
+(keys:bind! routes/list:row-keymap "<mouse-3>" row-menu)
 
 (%bind! routes/page:keymap
   (list (cons "RET" activate) (cons "C-x C-s" save) (cons "C-x C-w" save-as) (cons "R" rename) (cons "x" export-gpx)
@@ -1229,8 +1319,8 @@
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list routes/page:mode)))
   (list undo redo reverse close-loop out-and-back clear choices set-sport toggle-shortest set-surface set-trail-grade
-        toggle-signed avoid-main-roads avoid-hills avoid-steps avoid-ferries faster slower download not-now straight-only find
-        find-cancel find-confirm find-add-on-way find-next find-previous add-here add-saved-place save-place next-point
+        toggle-signed avoid-main-roads avoid-hills avoid-steps avoid-ferries faster slower download cancel-download not-now straight-only find
+        snap-points straight-points delete-far-points find-cancel find-confirm find-add-on-way find-next find-previous add-here add-saved-place save-place next-point
         previous-point name-point toggle-straight move-point-earlier move-point-later delete-point mark-point start-here snap-point go-straight
         next-colouring next-kind next-warning toggle-line retry save save-as
         rename export-gpx change copy activate refresh quit-selection show-menu point-menu-here toggle-one-click))
@@ -1238,6 +1328,6 @@
   (list list-open list-rename list-copy list-mark list-delete list-take-back list-export list-filter list-filter-done
         list-filter-cancel list-sort show-list-menu))
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
-  (list press press-row press-list open-row add-to-route add-on-way add-start add-end))
+  (list press press-row press-list open-row row-menu add-to-route add-on-way add-start add-end))
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
   (list plan show import-gpx list-plan delete-saved-place))

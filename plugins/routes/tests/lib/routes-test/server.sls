@@ -9,7 +9,7 @@
     (fields (mutable server) port mutex (mutable requests) (mutable holding?) (mutable held)))
 
   ;; A position here is in the middle of a lake.
-  (define (%lake? lon lat) (and (= lon 6.55) (= lat 46.45)))
+  (define (%lake? lon lat) (and (= lon 6.55) (<= 46.45 lat 46.46)))
 
   ;; A way from here goes far round.
   (define (%detour? lon lat) (and (= lon 7.5) (= lat 46.0)))

@@ -51,6 +51,7 @@
 (define %unsaved? #t)
 (define %data #f)
 (define %data-source #f)
+(define %old-data-source #f)
 (define %gpx #f)
 (define %gpx-source #f)
 (define %positions '())
@@ -250,7 +251,10 @@
 (define (%draw-results)
   (let ([found (found)] [from (let ([points (%get %summary 'points)]) (and (pair? points) (%get (car (last-pair points)) 'position)))])
     (cond
-      [(not found) '()]
+      [(not found)
+       ;; The public search service takes only occasional searches, so none
+       ;; is made while the text is typed, which the page has to say.
+       (if %finding? (haml (:p.routes-muted "RET searches.")) '())]
       [(eq? found 'searching) (haml (:p.routes-muted ([role "status"]) "Searching…"))]
       [(null? found) (haml (:p.routes-muted "Nothing found."))]
       [else
@@ -259,22 +263,29 @@
                  (map (lambda (f i)
                         (haml (:li ([aria-current (and (= i %chosen) "true")] [data-tuna-at (%mark (format "found:~a" i))])
                                 (:span.routes-name (%get f 'name))
-                                (:span.routes-muted.routes-detail (%get f 'detail))
                                 (:span.routes-muted.routes-end
-                                  (if from (routes/screen:length-text (brouter:distance from (%get f 'position))) "")))))
+                                  (if from (routes/screen:length-text (brouter:distance from (%get f 'position))) ""))
+                                (:span.routes-muted.routes-detail
+                                  (let ([kind (routes/screen:kind-text (%get f 'kind))] [where (%get f 'detail)])
+                                    (cond [(string=? kind "") where]
+                                          [(string=? where "") kind]
+                                          [else (string-append kind " · " where)]))))))
                    found (iota (length found)))))
          (haml (:div.routes-acts
                  (%button "routes-button" "add-end" "Add at the end  RET" "Add at the end" (%key "RET"))
                  (%button "routes-button" "add-way" "Add on the way  M-RET" "Add on the way" (%key "M-RET")))))])))
 
 (define (%draw-mark look current? style)
-  (haml (:span.routes-mark ([data-look (symbol->string look)] [data-current (and current? "true")] [style style]))))
+  (haml (:span.map-pin.routes-mark ([data-look (symbol->string look)] [data-current (and current? "true")] [style style]))))
 
 (define (%draw-point-row row i)
   (let-values ([(number name facts look) (apply values row)])
     (let* ([points (%get %summary 'points)]
            [return? (and (routes/screen:loop? points) (= i (- (length points) 1)))])
       (haml (:li.routes-point ([aria-current (and (eqv? i %selected) "true")] [data-marked (and (memv i %marked-points) "true")]
+                               [data-straight (and (< i (length %stretches)) (eq? (%get (list-ref %stretches i) 'kind) 'straight) "true")]
+                               [title (and (< i (length %stretches)) (eq? (%get (list-ref %stretches i) 'kind) 'straight)
+                                           "Straight to the next point")]
                                [data-fixed (and return? "true")] [data-finger-holds (and (not %viewing) "true")]
                                ;; What the map outlines the pin by, and a loop's return has no pin.
                                [data-map-point (number->string (if return? 0 i))] [data-tuna-at (%mark (format "point:~a" i))])
@@ -294,7 +305,7 @@
   (let ([range (%field-range)])
     (haml (:div.routes-field-box.routes-search ([data-editing (and %finding? "true")]
                                                 [data-empty (and range (= (car range) (cdr range))
-                                                                 "Place, address, or 46.67, 8.00")]
+                                                                 "Place or lat, lon, then RET")]
                                                 [data-tuna-at (and (not %finding?) (%mark "find"))])
             (%icon 'search "/")
             (:div.routes-typed (views:draw-children view find-node))))))
@@ -324,16 +335,19 @@
 (define (%draw-note note)
   (case (car note)
     [(far)
-     (let-values ([(tag i far) (apply values note)])
+     (let-values ([(tag count near?) (apply values note)])
        (haml (:li.routes-bad
                (%icon 'error "!")
-               (:div (:b (format "No way reaches point ~a." (+ i 1)))
-                 (if (< far +inf.0) (format " The nearest is ~a from it." (routes/screen:length-text far)) " None is near it.")
+               (:div (:b (if (= count 1) "1 point is off any way." (format "~a points are off any way." count)))
+                 (unless near? " No way is near.")
                  (unless %viewing
                    (:div.routes-row-acts
-                     (when (< far +inf.0) (%button "routes-button" (format "snap:~a" i) "Move it to the nearest way" "Move it to the way"))
-                     (%button "routes-button" (format "straight-to:~a" i) "Join it with straight lines" "Go straight there")
-                     (%button "routes-button" (format "delete:~a" i) "Delete the point  d" "Delete it"))))))) ]
+                     (when near?
+                       (%button "routes-button" "snap-all" "Move to the nearest way"
+                         (if (= count 1) "Move it to the nearest way" "Move all to the nearest way")))
+                     (%button "routes-button" "straight-all" "Join with straight lines" "Go straight")
+                     (%button "routes-button" "delete-far" "Delete, and one undo brings back"
+                       (if (= count 1) "Delete it" "Delete all"))))))))]
     [(failed)
      (let-values ([(tag i message) (apply values note)])
        (haml (:li.routes-bad
@@ -385,14 +399,27 @@
                                    (:span name (when words (:span.routes-muted " " words)))
                                    (:span.routes-end text)
                                    (:span.routes-end.routes-muted share)))))
-                    rows (iota (length rows)))))))))
+                    rows (iota (length rows))))
+                ;; The kinds count straight lines by their slope, so what is
+                ;; no way is said apart.
+                (let ([straight (fold-left (lambda (sum s)
+                                             (if (and (eq? (%get s 'kind) 'straight) (eq? (%get s 'state) 'done))
+                                                 (+ sum (%get s 'length))
+                                                 sum))
+                                  0.0 %stretches)])
+                  (when (> straight 0)
+                    (haml (:p.routes-straight (:i) (:span "Straight lines")
+                            (:span.routes-end (routes/screen:length-text straight)))))))))))
 
 (define (%figure name value unit . more)
   (haml (:div (:dd value (when unit (:small unit)))
           (:dt name (when (pair? more) (car more))))))
 
 (define (%draw-figures)
-  (let* ([s %summary] [none? (not %picture)] [waiting (%get s 'waiting)] [failed (%get s 'failed)]
+  (let* ([s %summary] [waiting (%get s 'waiting)] [failed (%get s 'failed)]
+         ;; A route none of whose stretches has a way is 0 long, which says
+         ;; more than dashes.
+         [none? (and (not %picture) (or (> waiting 0) (= failed 0)))]
          [more (if (and (> waiting 0) (not none?)) " …" "")]
          ;; An ellipsis reads as loading, which only a route being worked out is.
          [missing (if (> waiting 0) "…" (haml (:span.routes-muted "–")))]
@@ -409,6 +436,8 @@
               (unless none?
                 (list (%figure "Highest" (height 'highest) (activities/text:height-unit))
                       (%figure "Lowest" (height 'lowest) (activities/text:height-unit))))))
+      ;; The row is there with nothing to say, so that a message neither
+      ;; covers the figures nor moves the map when it comes.
       (cond
         [(and (> waiting 0) (not none?))
          (haml (:p.routes-busy.routes-muted ([role "status"]) (format "Working out ~a stretch~a" waiting (if (= waiting 1) "" "es"))))]
@@ -416,12 +445,15 @@
          (haml (:p.routes-busy.routes-bad ([role "status"])
                  (format "~a stretch~a no way and ~a not counted" failed (if (= failed 1) " has" "es have")
                    (if (= failed 1) "is" "are"))))]
-        [else '()]))))
+        [else (haml (:p.routes-busy ([role "status"])))]))))
 
 (define (%draw-profile)
   (let ([p %picture])
     (if (not p)
-        (haml (:div.routes-plot.routes-empty.routes-muted "The profile comes with the first way."))
+        (haml (:div.routes-plot.routes-empty.routes-muted
+                (if (and (> (%get %summary 'failed) 0) (= (%get %summary 'waiting) 0) (not (ask-download?)))
+                    "No way between these points yet."
+                    "The profile comes with the first way.")))
         (list
           (haml (:div.routes-plot
                   (:svg ([viewBox "0 0 1000 100"] [preserveAspectRatio "none"] [aria-hidden "true"])
@@ -445,23 +477,32 @@
                            (%draw-mark look (eqv? i %selected)
                              (format "--routes-at:~a;--routes-y:~a" (%percent x) (%percent y)))))
                     (routes/screen:picture-stops p))
-                  (map (lambda (l)
-                         (haml (:span.routes-level ([style (format "--routes-at:~a" (%percent (cdr l)))]) (car l))))
-                    (routes/screen:picture-levels p))
+                  (map (lambda (l top?)
+                         (haml (:span.routes-level ([style (format "--routes-at:~a" (%percent (cdr l)))])
+                                 (car l) (when top? (string-append " " (activities/text:height-unit))))))
+                    (routes/screen:picture-levels p) (%last-only (routes/screen:picture-levels p)))
                   (:span.routes-cursor)
                   (:span.routes-tip (:b) (:span))))
           (haml (:div.routes-axis
-                  (map (lambda (tick)
+                  (map (lambda (tick i)
                          (let-values ([(text at odd?) (apply values tick)])
-                           (haml (:span ([class (and odd? "routes-odd")] [style (format "--routes-at:~a" (%percent at))]) text))))
-                    (routes/screen:picture-ticks p))
-                  (:span.routes-unit (activities/text:length-unit))))))))
+                           (haml (:span ([class (and odd? "routes-odd")] [style (format "--routes-at:~a" (%percent at))])
+                                   text
+                                   ;; A narrow view drops the odd figures, so
+                                   ;; there the second says the unit.
+                                   (when (< i 2)
+                                     (:small ([class (if (= i 0) "routes-wide-unit" "routes-narrow-unit")])
+                                       " " (activities/text:length-unit)))))))
+                    (routes/screen:picture-ticks p) (iota (length (routes/screen:picture-ticks p))))))))))
+
+(define (%last-only items)
+  (map (lambda (i) (= i (- (length items) 1))) (iota (length items))))
 
 (define (%draw-ask)
   (if (not (or (ask-download?) (ask-nearby?)))
       '()
       (let*-values ([(needs) (if %downloading (car %downloading) (%asked))]
-                    [(title rows button) (routes/screen:download-question needs)])
+                    [(title rows button) (routes/screen:download-question needs %region)])
         (haml (:div.routes-ask ([contenteditable %not-text])
                 (:h2 (cond [(ask-download?) title]
                            [(null? (cdr needs)) "A map area next to the route"]
@@ -478,7 +519,7 @@
                       rows needs (iota (length needs)))))
                 (:div.routes-acts
                   (if %downloading
-                      (haml (:p.routes-muted ([role "status"]) "Downloading…"))
+                      (%button "routes-button" "cancel-download" "Stop downloading" "Cancel")
                       (list (%button "routes-button" "download" (string-append button "  RET") button (%key "RET"))
                             (if (ask-download?)
                                 (%button "routes-button" "straight-only" "Draw this route with straight lines  s" "Only straight lines"
@@ -488,7 +529,12 @@
 (define (%need-state need i size)
   (cond [(or (not %downloading) (> i (cdr %downloading))) size]
         [(< i (cdr %downloading)) "Done"]
-        [else (routes/screen:download-progress need (brouter:area-bytes-fetched))]))
+        [else
+         (let ([bytes (brouter:area-bytes-fetched)] [total (%get need 'size)])
+           (list (routes/screen:download-progress need bytes)
+             (if (and (eq? (%get need 'kind) 'area) total (> bytes 0))
+                 (haml (:progress ([max total] [value bytes])))
+                 '())))]))
 
 (define (%tool part text title) (%button "routes-quiet" part title text))
 
@@ -550,7 +596,9 @@
 
 (define (%publish-data! data)
   (unless (equal? data %data)
-    (when %data-source (web:withdraw! %data-source))
+    ;; The page may still be fetching the one just superseded.
+    (when %old-data-source (web:withdraw! %old-data-source))
+    (set! %old-data-source %data-source)
     (set! %data data)
     (set! %data-source (and data (web:publish! (json->bytevector data) "application/json" #f)))))
 
@@ -673,6 +721,7 @@
              [lines (routes/screen:map-lines line points)])
         (set! %summary summary)
         (set! %stretches stretches)
+        (when (and (pair? positions) (or (ask-download?) (ask-nearby?))) (%name-region! (car positions)))
         (set! %changed-at changed-at)
         (set! %unsaved? unsaved?)
         (set! %lines lines)
@@ -698,6 +747,23 @@
 
 (define %drawer #f)
 (define %stale? #f)
+
+;; The name of where the map areas asked about are, and the position it was
+;; looked up for.
+(define %region #f)
+(define %region-at #f)
+
+(define (%name-region! at)
+  (unless (equal? at %region-at)
+    (set! %region-at at)
+    (set! %region #f)
+    (spawn-task
+      (lambda (restore)
+        ;; A question that cannot name the region still asks.
+        (let ([name (guard (c [(not (or (cancelled? c) (warning-only? c))) #f]) (routes/model:region at))])
+          (restore (lambda ()
+                     (set! %region name)
+                     (redraw!))))))))
 
 (define (redraw!)
   "Works out what the page shows again, after the caller. Changes that come while it works are worked out together."

@@ -98,31 +98,33 @@
 
 (define-record-type line
   (sealed #t)
-  (fields colour total samples kept kinds xs runs stretches))
+  (fields colour total samples kept kinds xs runs stretches starts))
 
 (define (make-route-line colour profile points stretches)
-  "Works out where each sample of PROFILE stands along the whole route, counting the stretches with no way as straight lines, and what each is by COLOUR."
+  "Works out where each sample of PROFILE stands along the route, and where each point does, and what each sample is by COLOUR. A stretch with no way takes no length; one being worked out takes that of its straight line, so that the profile does not close up and open again."
   (let* ([column (lambda (name) (%get profile name))]
          [distance (column 'distance)] [stretch (column 'stretch)] [run (column 'run)]
          [n (vector-length distance)]
          [kinds (if (eq? colour 'slope) (vector-map slope-band (column 'slope)) (column colour))]
-         ;; The metres each stretch takes of the line, and before it what
-         ;; the missing ones add to what the samples count.
          [lengths (map (lambda (s i)
-                         (if (eq? (%get s 'state) 'done)
-                             (%get s 'length)
-                             (brouter:distance (%get (list-ref points i) 'position) (%get (list-ref points (+ i 1)) 'position))))
+                         (case (%get s 'state)
+                           [(done) (%get s 'length)]
+                           [(working) (brouter:distance (%get (list-ref points i) 'position) (%get (list-ref points (+ i 1)) 'position))]
+                           [else 0.0]))
                     stretches (iota (length stretches)))]
-         [gaps (let loop ([stretches stretches] [lengths lengths] [sum 0.0] [out '()])
-                 (if (null? stretches)
-                     (list->vector (reverse (cons sum out)))
-                     (loop (cdr stretches) (cdr lengths)
-                       (if (eq? (%get (car stretches) 'state) 'done) sum (+ sum (car lengths)))
-                       (cons sum out))))]
-         [total (max 1.0 (fold-left + 0.0 lengths))]
+         [starts (fold-left (lambda (starts metres) (cons (+ (car starts) metres) starts)) '(0.0) lengths)]
+         ;; What the stretches being worked out add before each stretch to
+         ;; what the samples count.
+         [waited (let loop ([stretches stretches] [lengths lengths] [sum 0.0] [out '()])
+                   (if (null? stretches)
+                       (list->vector (reverse (cons sum out)))
+                       (loop (cdr stretches) (cdr lengths)
+                         (if (eq? (%get (car stretches) 'state) 'working) (+ sum (car lengths)) sum)
+                         (cons sum out))))]
+         [total (max 1.0 (car starts))]
          [xs (let ([v (make-vector n 0.0)])
                (do ([k 0 (+ k 1)]) ((= k n) v)
-                 (vector-set! v k (+ (vector-ref distance k) (vector-ref gaps (vector-ref stretch k))))))]
+                 (vector-set! v k (+ (vector-ref distance k) (vector-ref waited (vector-ref stretch k))))))]
          ;; Thinned to what a picture a thousand units wide shows.
          [kept (let loop ([k 0] [last #f] [out '()])
                  (if (= k n)
@@ -135,7 +137,7 @@
                                       (not (= (vector-ref stretch k) (vector-ref stretch (min (- n 1) (+ k 1)))))
                                       (> (- (vector-ref xs k) (vector-ref xs last)) (/ total 1000)))])
                        (loop (+ k 1) (if keep? k last) (if keep? (cons k out) out)))))])
-    (make-line colour total profile kept kinds xs run stretches)))
+    (make-line colour total profile kept kinds xs run stretches (reverse starts))))
 
 (define (%sample line k name) (vector-ref (%get (line-samples line) name) k))
 
@@ -191,7 +193,7 @@
   (fields colour areas ridge levels ticks gaps stops))
 
 (define (profile-picture line points)
-  "Returns the profile as paths in a box 1000 wide and 100 high, its height levels and distance ticks, the stretches that are missing and where the points stand, or #f when no height is known."
+  "Returns the profile as paths in a box 1000 wide and 100 high, its height levels and distance ticks, the places and widths of the stretches that are missing and where the points stand, or #f when no height is known."
   (let* ([kept (line-kept line)] [count (vector-length kept)]
          [heights (let loop ([i 0] [last #f] [out '()])
                     (if (= i count)
@@ -204,36 +206,76 @@
                 [least (max (- top low) 60)]
                 [lo (- low (* least 0.08))] [hi (+ lo (* least 1.3))]
                 [y (lambda (h) (- 100 (* 100 (/ (- (or h lo) lo) (- hi lo)))))]
-                [point (lambda (i) (cons (%x line (vector-ref kept i)) (y (vector-ref heights i))))]
+                [x (lambda (i) (%x line (vector-ref kept i)))]
+                [point (lambda (i) (cons (x i) (y (vector-ref heights i))))]
                 [run-of (lambda (i) (%sample line (vector-ref kept i) 'run))]
-                ;; A sample's kind is that of the segment ending at it.
-                [kind-of (lambda (i)
-                           (let ([after (if (and (< (+ i 1) count) (= (run-of (+ i 1)) (run-of i))) (+ i 1) i)])
-                             (vector-ref (line-kinds line) (vector-ref kept after))))])
-           (let loop ([i 0] [areas '()] [ridge '()])
-             (if (< i count)
-                 (let* ([end (let find ([j i])
-                               (if (and (< (+ j 1) count) (= (run-of (+ j 1)) (run-of i)) (equal? (kind-of (+ j 1)) (kind-of i)))
-                                   (find (+ j 1))
-                                   j))]
-                        [last (if (and (< (+ end 1) count) (= (run-of (+ end 1)) (run-of i))) (+ end 1) end)]
-                        [part (map point (map (lambda (k) (+ i k)) (iota (- (+ last 1) i))))])
-                   (loop (+ end 1)
-                     (cons (cons (kind-of i)
-                             (format "M~,1f 100L~aL~,1f 100Z" (inexact (car (car part))) (%path part)
-                               (inexact (car (car (last-pair part))))))
-                       areas)
-                     (cons (string-append "M" (%path part)) ridge)))
-                 (make-picture (line-colour line) (reverse areas) (apply string-append (reverse ridge))
-                   (%levels lo hi y)
-                   (%ticks (line-total line))
-                   (%gaps line)
-                   (%stops line points
-                     (lambda (x)
-                       (let find ([k 0])
-                         (if (and (< (+ k 1) count) (< (%x line (vector-ref kept k)) (* 10 x)))
-                             (find (+ k 1))
-                             (y (vector-ref heights k)))))))))))))
+                [runs (let loop ([i 0] [out '()])
+                        (if (= i count)
+                            (reverse out)
+                            (let ([end (let find ([j i])
+                                         (if (and (< (+ j 1) count) (= (run-of (+ j 1)) (run-of i))) (find (+ j 1)) j))])
+                              (loop (+ end 1) (cons (cons i end) out)))))]
+                [from-to (lambda (from to) (map point (map (lambda (k) (+ from k)) (iota (- (+ to 1) from)))))]
+                [area (lambda (segment)
+                        (let-values ([(kind from to) (apply values segment)])
+                          (let ([part (from-to from to)])
+                            (cons kind
+                              (format "M~,1f 100L~aL~,1f 100Z" (inexact (car (car part))) (%path part)
+                                (inexact (car (car (last-pair part)))))))))]
+                [segments (lambda (run)
+                            ;; A segment's kind is that of the sample ending it.
+                            (let loop ([i (car run)] [out '()])
+                              (if (>= i (cdr run))
+                                  (if (null? out)
+                                      (list (list (vector-ref (line-kinds line) (vector-ref kept i)) i i))
+                                      (reverse out))
+                                  (let ([kind (vector-ref (line-kinds line) (vector-ref kept (+ i 1)))])
+                                    (loop (+ i 1)
+                                      (if (and (pair? out) (equal? kind (car (car out))))
+                                          (cons (list kind (cadr (car out)) (+ i 1)) (cdr out))
+                                          (cons (list kind i (+ i 1)) out)))))))])
+           (make-picture (line-colour line)
+             (apply append (map (lambda (run)
+                                  (map area (%calm (segments run) (lambda (s) (- (x (caddr s)) (x (cadr s)))))))
+                             runs))
+             (apply string-append (map (lambda (run) (string-append "M" (%path (from-to (car run) (cdr run))))) runs))
+             (%levels lo hi y)
+             (%ticks (line-total line))
+             (%gaps line)
+             (%stops line points
+               (lambda (at)
+                 (let find ([k 0])
+                   (if (and (< (+ k 1) count) (< (x k) (* 10 at)))
+                       (find (+ k 1))
+                       (y (vector-ref heights k)))))))))))
+
+;; A run of one kind thinner than this, in the thousandth parts of the
+;; profile's width, reads as noise among its colours.
+(define %speck 6)
+
+(define (%calm segments width)
+  "Returns SEGMENTS, each a list of a kind and where it starts and ends, the narrowest joined to its wider neighbour until none is a speck; the lengths by kind still count them all."
+  (let loop ([segments segments])
+    (let ([narrowest (fold-left (lambda (a b) (if (< (width b) (width a)) b a)) (car segments) (cdr segments))])
+      (if (or (null? (cdr segments)) (>= (width narrowest) %speck))
+          segments
+          (loop
+            (let join ([rest segments] [done '()])
+              (if (not (eq? (car rest) narrowest))
+                  (join (cdr rest) (cons (car rest) done))
+                  (let* ([after (cdr rest)]
+                         [left? (and (pair? done) (or (null? after) (>= (width (car done)) (width (car after)))))]
+                         [merged (if left?
+                                     (cons (list (car (car done)) (cadr (car done)) (caddr narrowest)) (cdr done))
+                                     done)]
+                         [after (if left?
+                                    after
+                                    (cons (list (car (car after)) (cadr narrowest) (caddr (car after))) (cdr after)))])
+                    ;; What stood on both sides may be one kind.
+                    (if (and (pair? merged) (pair? after) (equal? (car (car merged)) (car (car after))))
+                        (append (reverse (cdr merged))
+                          (cons (list (car (car merged)) (cadr (car merged)) (caddr (car after))) (cdr after)))
+                        (append (reverse merged) after))))))))))
 
 (define (%levels lo hi y)
   (let* ([f (activities/text:height-metres)]
@@ -252,39 +294,40 @@
           (reverse out)
           (loop (+ v every) (not odd) (cons (list (number->string v) (* 100 (/ v span)) odd) out))))))
 
-(define (%starts line)
-  ;; Where each point stands along the line, in metres.
-  (let loop ([stretches (line-stretches line)] [i 0] [at 0.0] [out '(0.0)])
-    (if (null? stretches)
-        (reverse out)
-        (let* ([s (car stretches)]
-               [next (let ([samples (filter (lambda (k) (= (%sample line k 'stretch) i)) (vector->list (line-kept line)))])
-                       (if (and (eq? (%get s 'state) 'done) (pair? samples))
-                           (vector-ref (line-xs line) (car (last-pair samples)))
-                           (+ at (if (eq? (%get s 'state) 'done) (%get s 'length) 0))))])
-          (loop (cdr stretches) (+ i 1) next (cons next out))))))
-
 (define (%gaps line)
-  (let ([starts (%starts line)])
-    (filter values
-      (map (lambda (s i)
-             (and (not (eq? (%get s 'state) 'done))
-                  (let* ([from (list-ref starts i)]
-                         [to (list-ref starts (+ i 1))]
-                         [state (if (or (eq? (%get s 'state) 'working) (eq? (%get s 'reason) 'missing)) "waiting" "failed")])
-                    (list state (* 100 (/ from (line-total line))) (* 100 (/ (max 0 (- to from)) (line-total line)))))))
-        (line-stretches line) (iota (length (line-stretches line)))))))
+  (let ([share (lambda (metres) (* 100 (/ metres (line-total line))))])
+    (fold-right
+      (lambda (s from to out)
+        (if (eq? (%get s 'state) 'done)
+            out
+            (let ([gap (list (if (or (eq? (%get s 'state) 'working) (eq? (%get s 'reason) 'missing)) "waiting" "failed")
+                         (share from) (share (- to from)))])
+              ;; Stretches with no way one after another break the profile at
+              ;; one place.
+              (if (and (pair? out) (equal? gap (car out))) out (cons gap out)))))
+      '()
+      (line-stretches line)
+      (list-head (line-starts line) (length (line-stretches line)))
+      (if (null? (line-stretches line)) '() (cdr (line-starts line))))))
 
 (define (loop? points)
   "Returns whether the route of POINTS ends where it starts."
   (and (> (length points) 2) (equal? (%get (car points) 'position) (%get (car (last-pair points)) 'position))))
 
 (define (%stops line points height-at)
-  (let ([starts (%starts line)])
-    (map (lambda (i)
-           (let ([x (* 100 (/ (list-ref starts i) (line-total line)))])
-             (list i (point-look points i) x (height-at x))))
-      (iota (length points)))))
+  (let ([stretches (line-stretches line)] [count (length points)])
+    ;; A point with no way on either side has no place on the profile.
+    (define (placed? i)
+      (or (null? stretches)
+          (exists (lambda (k) (and (< -1 k (length stretches)) (memq (%get (list-ref stretches k) 'state) '(done working))))
+            (list (- i 1) i))))
+    (fold-right
+      (lambda (i out)
+        (if (placed? i)
+            (let ([x (* 100 (/ (list-ref (line-starts line) i) (line-total line)))])
+              (cons (list i (point-look points i) x (height-at x)) out))
+            out))
+      '() (iota count))))
 
 (define (cursor-data line lines)
   "Returns what the page follows the pointer with: for each sample kept, its place along the profile as a share and as a longitude and latitude, and what the tip says of it; for each place of the map's LINES, its sample."
@@ -361,24 +404,12 @@
                (point-look points i))))
       points (iota count))))
 
-(define (%area-bounds name)
-  "Returns the degrees the 5° map area NAME covers, in words."
-  (let* ([under (let find ([i 0]) (if (char=? (string-ref name i) #\_) i (find (+ i 1))))]
-         [side (lambda (part)
-                 (let ([letter (string-ref part 0)] [degrees (string->number (substring part 1 (string-length part)))])
-                   (case letter
-                     [(#\E) (format "~a° to ~a° E" degrees (+ degrees 5))]
-                     [(#\N) (format "~a° to ~a° N" degrees (+ degrees 5))]
-                     [(#\W) (format "~a° to ~a° W" (- degrees 5) degrees)]
-                     [(#\S) (format "~a° to ~a° S" (- degrees 5) degrees)])))])
-    (format "~a, ~a" (side (substring name 0 under)) (side (substring name (+ under 1) (string-length name))))))
-
 (define (%megabytes bytes) (max 1 (exact (round (/ bytes 1000000)))))
 
-(define (%need-row need)
+(define (%need-row need region)
   (let ([kind (%get need 'kind)] [server (%get need 'server)])
     (list (case kind
-            [(area) (format "Paths and roads, ~a" (%area-bounds (%get need 'name)))]
+            [(area) (if region (format "Paths and roads, ~a and around" region) "Paths and roads around the route")]
             [else (%get need 'title)])
       (cond [(eq? kind 'java) (string-append server ", since this computer has none")]
             [(and (eq? kind 'area) (equal? server "brouter.de")) "brouter.de, run by volunteers"]
@@ -391,21 +422,46 @@
       (format "~a of ~a MB" (%megabytes bytes) (%megabytes (%get need 'size)))
       "Downloading…"))
 
-(define (download-question needs)
-  "Returns the question that asks for NEEDS as three values: its title, a row for each need of what, from where and how large, and the button's text."
+(define (download-question needs region)
+  "Returns the question that asks for NEEDS as three values: its title, a row for each need of what, from where and how large, and the button's text. REGION names where the map areas are, or is #f."
   (let ([count (length needs)]
         [total (fold-left (lambda (sum n) (+ sum (or (%get n 'size) 0))) 0 needs)])
     (values
       (format "Working out ways needs ~a"
         (case count [(1) "a download"] [(2) "two downloads"] [(3) "three downloads"] [else (format "~a downloads" count)]))
-      (map %need-row needs)
+      (map (lambda (need) (%need-row need region)) needs)
       (if (for-all (lambda (n) (%get n 'size)) needs) (format "Download ~a MB" (%megabytes total)) "Download"))))
 
+(define (point-height profile i)
+  "Returns the height of PROFILE, as routes/model:profile has it, where the point I stands, or #f, so that what a point says agrees with the highest and lowest of its route."
+  (let ([stretch (%get profile 'stretch)] [height (%get profile 'height)])
+    (let loop ([k 0] [before #f])
+      (cond
+        [(= k (vector-length stretch)) before]
+        [(= (vector-ref stretch k) i) (or (vector-ref height k) before)]
+        [(= (vector-ref stretch k) (- i 1)) (loop (+ k 1) (or (vector-ref height k) before))]
+        [else (loop (+ k 1) before)]))))
+
+(define %kind-names
+  '(("path" . "Trail") ("bridleway" . "Trail") ("footway" . "Footway") ("residential" . "Street")
+    ("unclassified" . "Street") ("service" . "Street") ("tertiary" . "Street") ("secondary" . "Street")
+    ("primary" . "Street") ("saved" . "Saved place") ("yes" . "")))
+
+(define (kind-text kind)
+  "Returns the words for the kind of a found place, as the search service tags it."
+  (cond
+    [(assoc kind %kind-names) => cdr]
+    [(string=? kind "") ""]
+    [else
+     (string-append (string (char-upcase (string-ref kind 0)))
+       (list->string (map (lambda (c) (if (char=? c #\_) #\space c)) (cdr (string->list kind)))))]))
+
 (define (notes summary stretches)
-  "Returns what to look out for: far points, stretches with no way, and warnings, each a list that starts with far, failed or warning."
-  (let* ([points (%get summary 'points)]
-         [far (filter values
-                (map (lambda (p i) (and (%get p 'far) (list 'far i (%get p 'far)))) points (iota (length points))))]
+  "Returns what to look out for: the points far from any way, counted in one, stretches with no way, and warnings, each a list that starts with far, failed or warning; far then has their count and whether any has a way near it."
+  (let* ([lost (filter (lambda (p) (%get p 'far)) (%get summary 'points))]
+         [far (if (null? lost)
+                  '()
+                  (list (list 'far (length lost) (exists (lambda (p) (< (%get p 'far) +inf.0)) lost))))]
          [failed (filter values
                    (map (lambda (s i)
                           (and (eq? (%get s 'state) 'failed) (not (memq (%get s 'reason) '(missing far)))

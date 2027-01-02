@@ -149,6 +149,31 @@
   (routes/model:wait)
   (check-equal? '(done done) (states)))
 
+(test "a stretch with no way takes none of the profile, whose axis then ends at the route's distance"
+  (define lake '(6.55 . 46.45))
+  (let* ([summary (routes/model:plan! (list a b lake) 'hiking)]
+         [points (field 'points summary)]
+         [line (routes/screen:make-route-line 'slope (routes/model:profile) points (routes/model:stretches))]
+         [picture (routes/screen:profile-picture line points)])
+    (check-equal? 1 (field 'failed summary))
+    (check (close? (field 'distance summary) (routes/screen:line-total line)))
+    (check-equal? '("failed") (map car (routes/screen:picture-gaps picture)))
+    (check-equal? '(0 1) (map car (routes/screen:picture-stops picture))))
+  (check (not (string=? "New route" (field 'title (routes/model:plan! (list a lake) 'hiking))))))
+
+(test "every point of a run off any way is found, the route's last one too"
+  (routes/model:plan! (list a '(6.55 . 46.45) '(6.55 . 46.451)) 'hiking)
+  (check-equal? '(#f #t #t) (map (lambda (p) (and (field 'far p) #t)) (routes/model:points))))
+
+(test "the points off any way move to the nearest ways in one gesture"
+  (routes/model:plan! (list a '(6.55 . 46.45) b '(6.55 . 46.451)) 'hiking)
+  (let ([before (positions)])
+    (routes/model:snap-points!)
+    (routes/model:wait)
+    (check-equal? '(done done done) (states))
+    (routes/model:undo!)
+    (check-equal? before (positions))))
+
 (test "a straight stretch has the heights of the ground, a climb and a time"
   (routes/model:plan! (list '(8.02 . 46.67) '(8.0 . 46.675)) 'hand)
   (let ([figures (routes/model:figures)])
@@ -344,3 +369,13 @@
   (let-values ([(status errors) (test-runner:run-file "restart/undo.ss" (getenv "HOME"))])
     (check-equal? "" errors)
     (check-equal? 0 status)))
+
+(test "the route being planned counts as deleted while the route it was saved as is"
+  (routes/model:plan! (list a b) 'hiking)
+  (routes/model:wait)
+  (let ([id (routes/model:save!)])
+    (check-equal? #f (routes/model:draft-deleted?))
+    (routes/model:delete! id)
+    (check-equal? #t (routes/model:draft-deleted?))
+    (routes/model:restore! id)
+    (check-equal? #f (routes/model:draft-deleted?))))
