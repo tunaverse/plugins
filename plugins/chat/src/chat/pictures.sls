@@ -1,6 +1,6 @@
 #!tuna
 (plugin (chat pictures))
-(import (commands) (files) (hooks) (rich-text) (rich-text picture) (ui) (web) (saved) (base64) (plugins) (only (plugins files) make-folders!)
+(import (commands) (files) (hooks) (rich-text) (rich-text picture) (ui) (web) (saved) (base64) (plugins) (only (store) make-folders!)
         (on-thread) (chat source) (chat looking) (chat moves) (chat drawing) (chat text))
 
 (hooks:define-hook changed "Called with a conversation when a picture it draws is read, or is let go.")

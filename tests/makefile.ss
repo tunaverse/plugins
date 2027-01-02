@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (plugins process))
+(import (tuna) (test) (test-runner) (only (store) run-program shell-quote))
 
 ;; A copy of the Makefile in a repository of its own, with a tuna that
 ;; prints how it was called, so only the choice the Makefile makes runs.

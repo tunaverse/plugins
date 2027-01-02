@@ -1,7 +1,7 @@
 #!tuna
 (plugin (mail send))
 (import (mail store) (mail accounts) (mail sign-in) (on-thread) (mail disk) (processes) (timers) (options) (hooks) (tables) (ask) (plugins)
-        (only (plugins locks) try-lock-file! unlock-file!)
+        (only (store) try-lock-file! unlock! lock-mode)
         (only (mail html) clean-text)
         (only (mail address) sendable-address?))
 
@@ -251,7 +251,7 @@
 ;; whichever Tuna writes or sends the item, as a mail spooler locks a
 ;; queued message while it delivers it; another Tuna leaves a held item
 ;; alone. A lock ends with its process, so a crash leaves none held.
-(define (%try-lock id) (try-lock-file! (%id-path id ".lock") 'exclusive))
+(define (%try-lock id) (try-lock-file! (%id-path id ".lock") (lock-mode exclusive)))
 
 ;; A paused task on the main thread runs its winders at each pause, so a
 ;; lock held across pauses is released by a guard and on return; the
@@ -265,7 +265,7 @@
 ;; A sender that found the item held passed it over; once it is free and
 ;; still queued, it is offered again.
 (define (%release! item lock)
-  (unlock-file! lock)
+  (unlock! lock)
   (when (and (memq item %items) (eq? (%item-state item) (state queued)))
     (hashtable-delete! %passed item)
     (%start-runner! (%item-account-name item))))
@@ -282,7 +282,7 @@
 (define (%claim! item)
   (let ([lock (%try-lock (%item-id item))])
     (and lock
-         (guard (c [#t (unlock-file! lock) (raise c)])
+         (guard (c [#t (unlock! lock) (raise c)])
            (let ([found (%read-state (%item-id item))])
              (cond
                [(item? found)
@@ -295,12 +295,12 @@
                 lock]
                [(eq? found 'gone)
                 (delete-file (%path item ".lock") #f)
-                (unlock-file! lock)
+                (unlock! lock)
                 (when (memq item %items)
                   (set! %items (remq item %items))
                   (%tell-later!))
                 #f]
-               [else (unlock-file! lock) #f]))))))
+               [else (unlock! lock) #f]))))))
 
 (define (%take-stored! item found)
   (%item-state-set! item (%item-state found))
@@ -387,7 +387,7 @@
              (on-thread:call (lambda () (mail/disk:make-folder! %folder)))
              (let ([lock (%try-lock (%item-id item))])
                (unless lock (error who "a new message's lock is held"))
-               (guard (c [#t (guard (c [(error? c) (report c)]) (%delete-files! item)) (unlock-file! lock) (raise c)])
+               (guard (c [#t (guard (c [(error? c) (report c)]) (%delete-files! item)) (unlock! lock) (raise c)])
                  (on-thread:call (lambda () (mail/disk:write-file! (%path item ".eml") bytes)))
                  (%save! item))
                (set! %items (append %items (list item)))
@@ -873,7 +873,7 @@
     (lambda (id)
       (let ([lock (%try-lock id)])
         (when lock
-          (guard (c [#t (unlock-file! lock) (raise c)])
+          (guard (c [#t (unlock! lock) (raise c)])
             (on-thread:call
               (lambda ()
                 (let* ([own (filter (lambda (name) (equal? (%name-id name) id)) (%folder-names))]
@@ -881,7 +881,7 @@
                   (for-each (lambda (name) (delete-file (string-append %folder "/" name) #f))
                             (if complete? (filter (lambda (name) (%suffix? ".new" name)) own) own))
                   (mail/disk:sync-folder! %folder)))))
-          (unlock-file! lock))))
+          (unlock! lock))))
     (let ([names (%folder-names)])
       (%unique
         (%filter-map
@@ -913,7 +913,7 @@
                  (%item-error-set! found %ended-text)
                  (set! ended (fx+ ended 1)))
                (set! held (cons (cons found lock) held))]
-              [lock (unlock-file! lock)])
+              [lock (unlock! lock)])
             (and (item? found) found)))
         (%item-ids)))
     (spawn-task

@@ -1,0 +1,12 @@
+(library chez-libpq
+  (git "https://github.com/jaybonthius/chez-libpq.git")
+  (commit "0bd84e115e7eac00547ae076c7056a221d002a41"))
+(library chez-sqlite
+  (git "https://github.com/jaybonthius/chez-sqlite.git")
+  (commit "d85212428d5613fcc80d8ca1fdd81cb9aa80d53f"))
+(library chez-host
+  (git "https://github.com/jaybonthius/chez-host.git")
+  (commit "4a61b63a625e9f397da0d517a85daf6542e88e22"))
+(library chez-haml
+  (git "https://github.com/jaybonthius/chez-haml.git")
+  (commit "875adc461af41903944562c36020287915e31355"))

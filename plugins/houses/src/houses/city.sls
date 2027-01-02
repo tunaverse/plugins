@@ -1,6 +1,6 @@
 #!tuna
 (plugin (houses city))
-(import (options) (plugins) (only (plugins files) make-folders!) (only (json) string->json json-error?)
+(import (options) (plugins) (only (store) make-folders!) (only (json) string->json json-error?)
         (only (libcurl) make-http-client http-client-close! http-request http-options
               http-response-status http-response-body http-error?))
 

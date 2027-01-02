@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (eval-test caught-reports) (test-user) (test-runner) (buffers) (document) (views) (files) (options) (tables) (echo-area)
-        (undo-log) (processes) (only (plugins locks) try-lock-file! unlock-file!) (only (plugins) plugins:data-folder)
+        (undo-log) (processes) (only (store) try-lock-file! unlock! lock-mode) (only (plugins) plugins:data-folder)
         (mail) (mail store) (mail sync) (mail disk) (mail send) (mail list) (mail compose) (mail-test maildir) (mail-test sending) (mail-test screens) (mail-test writing))
 
 (mail-test/maildir:require-programs! '("notmuch" "msmtp" "python3"))
@@ -278,9 +278,9 @@
   (check-equal? '() (mail-test/writing:folders)))
 
 (test "a draft another Tuna holds is not sent, put away or deleted here"
-  (let* ([folder (start-draft! "dee@x.org" "Held" "x")] [lock (try-lock-file! (string-append folder "/.lock") 'exclusive)])
+  (let* ([folder (start-draft! "dee@x.org" "Held" "x")] [lock (try-lock-file! (string-append folder "/.lock") (lock-mode exclusive))])
     (for-each (lambda (keys) (check-equal? "This draft is being sent" (mail-test/screens:refused-by keys))) '("C-c C-c" "C-c C-p" "C-c C-k"))
-    (unlock-file! lock)
+    (unlock! lock)
     (check-equal? #f (buffers:read-only? (mail-test/screens:shown)))))
 
 (define (full-disk next . arguments) (error 'test "no room"))
@@ -462,17 +462,17 @@
       (lambda () (check-equal? "This draft is no longer here" (send-refused))))
     (check-equal? '(() 0) (list (mail/send:items) (mail-test/sending:sessions server)))
     ;; Its lock was let go.
-    (let ([lock (try-lock-file! (string-append folder "/.lock") 'exclusive)])
+    (let ([lock (try-lock-file! (string-append folder "/.lock") (lock-mode exclusive))])
       (check lock)
-      (unlock-file! lock))
+      (unlock! lock))
     (mail/compose:%close! (mail-test/screens:shown))
     (mail/send:delete-draft! folder)
     (mail-test/sending:stop! server)))
 
 (test "a folder with no draft yet is deleted at a start, but not while another Tuna makes a draft in it"
-  (let* ([folder (mail/send:make-draft-folder! "making")] [lock (try-lock-file! (string-append folder "/.lock") 'exclusive)])
+  (let* ([folder (mail/send:make-draft-folder! "making")] [lock (try-lock-file! (string-append folder "/.lock") (lock-mode exclusive))])
     (mail/compose:%delete-unfinished!)
     (check (file-exists? folder))
-    (unlock-file! lock)
+    (unlock! lock)
     (mail/compose:%delete-unfinished!)
     (check-equal? #f (file-exists? folder))))

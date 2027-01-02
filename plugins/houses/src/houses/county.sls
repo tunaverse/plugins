@@ -1,7 +1,7 @@
 #!tuna
 (plugin (houses county))
 (import (options) (plugins) (sqlite) (houses helpers)
-        (only (plugins files) make-folders!)
+        (only (store) make-folders!)
         (only (process) spawn-process process-options process-stdout process-wait process-kill!
               exit-status-success? exit-status-code)
         (only (libcurl) make-http-client http-client-close! call-with-http-response http-options

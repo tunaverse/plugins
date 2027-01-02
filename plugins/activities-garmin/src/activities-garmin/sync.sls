@@ -2,7 +2,7 @@
 (plugin (activities-garmin sync))
 (import (activities-garmin key) (activities-garmin requests) (activities-garmin ledger) (activities-garmin listing)
         (activities-garmin summary) (activities-garmin zip) (activities-garmin on-thread)
-        (activities store) (timers) (hooks) (options) (tables) (plugins) (plugins locks))
+        (activities store) (timers) (hooks) (options) (tables) (plugins) (only (store) try-lock-file! unlock! lock-mode))
 
 (define %self (current-owner))
 
@@ -293,7 +293,7 @@
 (define (%run-once! force)
   (when (activities-garmin/key:kept?)
     (activities-garmin/key:make-folder!)
-    (let ([lock (try-lock-file! (%lock-path) 'exclusive)])
+    (let ([lock (try-lock-file! (%lock-path) (lock-mode exclusive))])
       (when lock
         (let ([held? #t])
           (activities-garmin/on-thread:after
@@ -302,7 +302,7 @@
               (when held?
                 (set! held? #f)
                 (activities-garmin/ledger:call (lambda (db) (activities-garmin/ledger:set-meta! db "phase" #f)))
-                (unlock-file! lock)))))))))
+                (unlock! lock)))))))))
 
 (define (%stronger a b) (cond [(or (eq? a 'full) (eq? b 'full)) 'full] [(or a b) 'now] [else #f]))
 

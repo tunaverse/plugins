@@ -1,0 +1,4 @@
+(system linux)
+(library chez-parakeet
+  (git "https://github.com/jaybonthius/chez-parakeet.git")
+  (commit "f0f7e093911f1a6138502d54b468ab56df33133e"))

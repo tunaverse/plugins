@@ -1,0 +1,15 @@
+(library chez-json
+  (git "https://github.com/jaybonthius/chez-json.git")
+  (commit "64e81386f3ad2e7495c74c803278334550d904de"))
+(library chez-libcurl
+  (git "https://github.com/jaybonthius/chez-libcurl.git")
+  (commit "d551f1104b2b734905985e85b9664304682c0959"))
+(library chez-process
+  (git "https://github.com/jaybonthius/chez-process.git")
+  (commit "24a9abc9d651aad79f96dd3ef29f0c47b04b7078"))
+(library chez-sqlite
+  (git "https://github.com/jaybonthius/chez-sqlite.git")
+  (commit "d85212428d5613fcc80d8ca1fdd81cb9aa80d53f"))
+(library chez-haml
+  (git "https://github.com/jaybonthius/chez-haml.git")
+  (commit "875adc461af41903944562c36020287915e31355"))

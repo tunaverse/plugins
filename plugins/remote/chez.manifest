@@ -1,0 +1,6 @@
+(library remote-server
+  (git "https://github.com/tunaverse/remote-server.git")
+  (commit "e5820f445f6d189c56b8f03be430a7faeaa6eec0"))
+(library chez-host
+  (git "https://github.com/jaybonthius/chez-host.git")
+  (commit "4a61b63a625e9f397da0d517a85daf6542e88e22"))

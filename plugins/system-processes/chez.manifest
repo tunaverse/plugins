@@ -1,0 +1,13 @@
+(system linux)
+(library chez-procfs
+  (git "https://github.com/jaybonthius/chez-procfs.git")
+  (commit "932a2cedb331caadba843e71ebefd21f16a0bc8d"))
+(library chez-host
+  (git "https://github.com/jaybonthius/chez-host.git")
+  (commit "4a61b63a625e9f397da0d517a85daf6542e88e22"))
+(library chez-process
+  (git "https://github.com/jaybonthius/chez-process.git")
+  (commit "24a9abc9d651aad79f96dd3ef29f0c47b04b7078"))
+(library chez-timeseries
+  (git "https://github.com/jaybonthius/chez-timeseries.git")
+  (commit "1425d64f58c0662560958f281c1434b4bbe06132"))

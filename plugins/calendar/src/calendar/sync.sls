@@ -2,7 +2,7 @@
 (plugin (calendar sync))
 (import (calendar store) (calendar accounts) (calendar caldav) (calendar merge) (calendar reconcile) (calendar event) (calendar text) (calendar on-thread) (on-thread)
         (calendar secrets)
-        (timers) (hooks) (options) (plugins) (plugins locks) (ask) (only (ical) ical-not-calendar-error?)
+        (timers) (hooks) (options) (plugins) (only (store) try-lock-file! unlock! lock-mode) (ask) (only (ical) ical-not-calendar-error?)
         (only (datetime) make-instant instant->zoned-date-time zoned-date-time-hour zoned-date-time-minute))
 
 (define %self (current-owner))
@@ -539,7 +539,7 @@
 (define (%run-all! force?)
   (let ([accounts (calendar/store:synced-accounts)])
     (unless (null? accounts)
-      (let ([lock (try-lock-file! (string-append (plugins:data-folder) "/calendar/sync.lock") 'exclusive)])
+      (let ([lock (try-lock-file! (string-append (plugins:data-folder) "/calendar/sync.lock") (lock-mode exclusive))])
         (if (not lock)
             (when force? (ask:message "Another Tuna is syncing the calendars"))
             (let ([held? #t])
@@ -552,7 +552,7 @@
                                 (when now (%sync-account! now force?))))
                     accounts)
                   (calendar/store:notify!))
-                (lambda () (when held? (set! held? #f) (unlock-file! lock))))))))))
+                (lambda () (when held? (set! held? #f) (unlock! lock))))))))))
 
 (define (%start-run! force?)
   (cond

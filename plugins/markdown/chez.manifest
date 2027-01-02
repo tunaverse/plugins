@@ -1,0 +1,12 @@
+(library chez-haml
+  (git "https://github.com/jaybonthius/chez-haml.git")
+  (commit "875adc461af41903944562c36020287915e31355"))
+(library chez-md4c
+  (git "https://github.com/jaybonthius/chez-md4c")
+  (commit "dae6189fd48b12de20996f69dc7075efa3701777"))
+(library chez-unicode-width
+  (git "https://github.com/jaybonthius/chez-unicode-width")
+  (commit "01041706729c67d1dc227f420370ee0ee1413a22"))
+(library chez-host
+  (git "https://github.com/jaybonthius/chez-host.git")
+  (commit "4a61b63a625e9f397da0d517a85daf6542e88e22"))

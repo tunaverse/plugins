@@ -1,0 +1,3 @@
+(library chez-treesitter
+  (git "https://github.com/jaybonthius/chez-treesitter.git")
+  (commit "b6df46ba62472812e424e4ca4040b54fce1d3d36"))

@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (tables) (options) (processes) (only (plugins locks) try-lock-file! unlock-file!)
+(import (tuna) (test) (test-runner) (tables) (options) (processes) (only (store) try-lock-file! unlock! lock-mode)
         (mail store) (mail disk) (mail send) (mail-test maildir) (mail-test sending))
 
 (mail-test/maildir:require-programs! '("msmtp" "python3" "notmuch"))
@@ -284,11 +284,11 @@
 
 (test "an item another holds is told as being sent, whatever its file says"
   (let* ([draft (mail-test/sending:make-draft! "held")] [item (failed-item draft "held")]
-         [lock (try-lock-file! (outbox-file item ".lock") 'exclusive)])
+         [lock (try-lock-file! (outbox-file item ".lock") (lock-mode exclusive))])
     (check-equal? 'submitting (draft-state draft))
     (check-equal? 'failed (mail/send:item-state item))
     (check-equal? "This message is being sent" (raised-message (lambda () (mail/send:retry item))))
-    (unlock-file! lock)
+    (unlock! lock)
     (check-equal? 'failed (draft-state draft))
     (mail/send:cancel item)))
 

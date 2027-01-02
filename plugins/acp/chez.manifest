@@ -1,0 +1,12 @@
+(library chez-json-rpc
+  (git "https://github.com/jaybonthius/chez-json-rpc.git")
+  (commit "1c114b4718d332fd99caae66c141492f656e700c"))
+(library chez-json
+  (git "https://github.com/jaybonthius/chez-json.git")
+  (commit "64e81386f3ad2e7495c74c803278334550d904de"))
+(library chez-datetime
+  (git "https://github.com/jaybonthius/chez-datetime.git")
+  (commit "0d9a09c8c1bd0c4395b7529d2d42d600a40177d0"))
+(library chez-haml
+  (git "https://github.com/jaybonthius/chez-haml.git")
+  (commit "875adc461af41903944562c36020287915e31355"))

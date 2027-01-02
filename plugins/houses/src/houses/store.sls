@@ -1,6 +1,6 @@
 #!tuna
 (plugin (houses store))
-(import (hooks) (plugins) (sqlite) (only (plugins files) make-folders!) (houses county) (houses zillow))
+(import (hooks) (plugins) (sqlite) (only (store) make-folders!) (houses county) (houses zillow))
 
 (hooks:define-hook changed "Called on the main thread after any change to the homes, at most once per batch.")
 

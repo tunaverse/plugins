@@ -1,0 +1,9 @@
+(library chez-cdp
+  (git "https://github.com/jaybonthius/chez-cdp.git")
+  (commit "38abf0a55e6b46613f404407bf3d2f25e71f313b"))
+(library chez-json
+  (git "https://github.com/jaybonthius/chez-json.git")
+  (commit "64e81386f3ad2e7495c74c803278334550d904de"))
+(library chez-procfs
+  (git "https://github.com/jaybonthius/chez-procfs.git")
+  (commit "932a2cedb331caadba843e71ebefd21f16a0bc8d"))

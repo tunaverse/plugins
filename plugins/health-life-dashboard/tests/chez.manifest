@@ -1,0 +1,3 @@
+(library chez-sqlite
+  (git "https://github.com/jaybonthius/chez-sqlite.git")
+  (commit "d85212428d5613fcc80d8ca1fdd81cb9aa80d53f"))
