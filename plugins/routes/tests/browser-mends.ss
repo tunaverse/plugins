@@ -234,3 +234,51 @@
     (check-equal? 3 (length (positions)))
     (let-values ([(s t) (pin 1)])
       (check (> (abs (- s u)) 20)))))
+
+(test "the map marks the place a menu is about, and zooming closes the menu"
+  (plan! a b c)
+  (let-values ([(x y) (center "document.querySelector('tuna-map')")])
+    (click-at! (+ x 300) y)
+    (menu-opens! "Add to the end")
+    (wait "Boolean(document.querySelector('.map-marker'))")
+    (test-browser:press! page "C-g")
+    (menu-closed!)
+    (wait "!document.querySelector('.map-marker')")
+    (click-at! (+ x 300) y)
+    (menu-opens! "Add to the end")
+    (cdp "Input.dispatchMouseEvent"
+      (list (cons "type" "mouseWheel") (cons "x" (- x 200.0)) (cons "y" (inexact y))
+            (cons "deltaX" 0) (cons "deltaY" -300)))
+    (menu-closed!)
+    (wait "!document.querySelector('.map-marker')")))
+
+;; What scrolls the list of points.
+(define scroller
+  "(() => { for (let e = document.querySelector('.routes-points ol'); e; e = e.parentElement)
+              if (e.scrollHeight > e.clientHeight && /auto|scroll/.test(getComputedStyle(e).overflowY)) return e; })()")
+
+(test "a row dragged past the end of a long list scrolls no further than the list, and Escape scrolls back"
+  (apply plan!
+    (map (lambda (i) (cons (+ -105.29 (* i 0.001)) (+ 40.015 (* i 0.001)))) (iota 30)))
+  (js (format "(~a).scrollTop = 0" scroller))
+  (let-values ([(x y) (row 1)])
+    (down! x y)
+    (move! x (+ y 20) #t)
+    (move! x 895 #t)
+    (wait "Boolean(document.querySelector('.routes-points li[data-lifted]'))")
+    ;; The edge scrolls a little at each frame.
+    (wait (format "(async () => {
+                     for (let last = -1; ; ) {
+                       await new Promise((done) => setTimeout(done, 500));
+                       const now = (~a).scrollTop;
+                       if (now === last) return true;
+                       last = now;
+                     }
+                   })()" scroller))
+    (wait "(() => { const row = document.querySelector('.routes-points li[data-lifted]').getBoundingClientRect(); return row.top >= 0 && row.bottom <= innerHeight; })()")
+    (check (js "document.querySelector('.routes-points ol').getBoundingClientRect().bottom > innerHeight - 100"))
+    (for-each (lambda (type) (cdp "Input.dispatchKeyEvent" (list (cons "type" type) (cons "key" "Escape"))))
+      '("rawKeyDown" "keyUp"))
+    (dropped!)
+    (up! x 895)
+    (check-equal? 0 (js (format "(~a).scrollTop" scroller)))))

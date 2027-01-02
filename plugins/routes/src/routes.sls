@@ -606,7 +606,15 @@
 (define (%point-menu! i posn)
   (%show-about! posn point-menu (make-%about 'point i (%get (list-ref (%points) i) 'position) #f #f #f)))
 
+;; The map's view when the menu about a place opened.
+(define %menu-camera #f)
+
+(define (%menu-place)
+  (let ([about (transient:scope)])
+    (and (%about? about) (eq? (%about-kind about) 'place) (%about-position about))))
+
 (define (%place-menu! place name from posn)
+  (set! %menu-camera (map:camera (routes/page:the-map)))
   (%show-about! posn (if (null? (%points)) empty-menu ground-menu) (make-%about 'place #f place name from #f)))
 
 (define (%point-chosen! i posn)
@@ -1014,6 +1022,14 @@
 
 (define (%whole-route?) (eq? (transient:scope) 'all))
 
+;; A menu closes with no hook, so the map's mark of its place follows it here.
+(define %marked #f)
+
+;; A menu about a place stands at that place on the screen.
+(define (%map-moved m)
+  (when (and (eq? m (routes/page:the-map)) (%menu-place) (not (equal? (map:camera m) %menu-camera)))
+    (commands:run transient:quit)))
+
 ;; A raise here would skip the advice inside, which draws every client.
 (define %filtered "")
 
@@ -1023,7 +1039,11 @@
       (let ([text (routes/list:filter-text)])
         (unless (string=? text %filtered)
           (set! %filtered text)
-          (routes/list:retype!)))))
+          (routes/list:retype!))))
+    (let ([place (%menu-place)])
+      (unless (equal? place %marked)
+        (set! %marked place)
+        (routes/page:mark-place! place))))
   (ended))
 
 (transient:add! menu "Route"
@@ -1146,6 +1166,7 @@
 (tables:set! web:input-handlers "routes-reorder" %reordered)
 (tables:set! web:input-handlers "routes-lift" %lifted)
 (hooks:add! map:ground-pressed %ground-pressed)
+(hooks:add! map:moved %map-moved)
 (hooks:add! map:line-pressed %line-pressed)
 (hooks:add! map:point-pressed %point-pressed)
 (hooks:add! map:point-dragged %point-dragged)

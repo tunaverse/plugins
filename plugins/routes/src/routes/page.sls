@@ -766,6 +766,10 @@
       (make! (car kept))
       (show! (and (exists (lambda (e) (eqv? (%get e 'id) (cdr kept))) (routes/model:saved)) (cdr kept))))))
 
+(define (mark-place! place)
+  "Marks PLACE on the map, or nothing with #f."
+  (when %map (map:set-marker! %map place)))
+
 (define (select! i)
   "Selects the point I, or with #f none."
   (set! %selected i)

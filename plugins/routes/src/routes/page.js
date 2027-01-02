@@ -233,8 +233,11 @@ customElements.define("tuna-routes", class extends HTMLElement {
     const map = this.querySelector(".routes-map").getBoundingClientRect();
     const top = map.left < box.right && map.right > box.left && map.top <= box.top + 1 ? map.bottom : box.top;
     const by = drag.y < top + edge ? -edgeStep : drag.y > box.bottom - edge ? edgeStep : 0;
+    // No further than the list goes, or the row in hand would leave the view.
+    const list = drag.list.getBoundingClientRect();
+    const step = by < 0 ? Math.max(by, Math.min(0, list.top - top)) : Math.min(by, Math.max(0, list.bottom - box.bottom));
     const before = drag.scroller.scrollTop;
-    drag.scroller.scrollTop += by;
+    drag.scroller.scrollTop += step;
     if (drag.scroller.scrollTop === before) return;
     this.#move();
     drag.frame = requestAnimationFrame(() => this.#edgeScroll());
@@ -277,6 +280,7 @@ customElements.define("tuna-routes", class extends HTMLElement {
       send({ type: "routes-reorder", from: drag.from, to: drag.to });
       return;
     }
+    if (!there) drag.scroller.scrollTop = drag.scrolled;
     drag.list.removeAttribute("data-reordering");
     for (const row of drag.rows) {
       row.style.translate = "";

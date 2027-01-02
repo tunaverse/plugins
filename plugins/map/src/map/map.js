@@ -1772,8 +1772,13 @@ rocket("tuna-map", {
       tellOf("map-point-press", { key, spot: spotAt(event) });
     };
 
-    const tellPress = (detail) => {
-      telling.push(setTimeout(() => tellOf("map-press", detail), doubleClickTime));
+    // The buffer's press waits too: one a double click left would put point
+    // on the map, where a screen drawn later loses the page's selection.
+    const tellPress = (event, detail) => {
+      telling.push(setTimeout(() => {
+        clickBuffer(event, true);
+        tellOf("map-press", detail);
+      }, doubleClickTime));
     };
 
     const doubled = () => {
@@ -1782,8 +1787,8 @@ rocket("tuna-map", {
     };
 
     const pressLine = (event, hit) => {
-      clickBuffer(event, has("press"));
-      if (has("press")) tellPress({ line: true, from: hit.from, to: hit.to, place: hit.place, mods: held(event), spot: spotAt(event) });
+      if (!has("press")) return clickBuffer(event, false);
+      tellPress(event, { line: true, from: hit.from, to: hit.to, place: hit.place, mods: held(event), spot: spotAt(event) });
     };
 
     function released(event) {
@@ -1900,9 +1905,8 @@ rocket("tuna-map", {
       if (!has("press")) return clickBuffer(event, false);
       const hit = hitLine(pointerAt(event), reach[event.pointerType] ?? reach.mouse);
       if (hit) return pressLine(event, hit);
-      clickBuffer(event, true);
       const at = map.unproject(pointerAt(event)).wrap();
-      tellPress({ place: [at.lng, at.lat], mods: held(event), spot: spotAt(event), name: nameAt(pointerAt(event)) });
+      tellPress(event, { place: [at.lng, at.lat], mods: held(event), spot: spotAt(event), name: nameAt(pointerAt(event)) });
     });
 
     cleanup(() => {
@@ -1998,8 +2002,13 @@ rocket("tuna-map", {
             if (props.camera.fit && (props.follows || !fitted)) fit(0);
             else if (pendingBox && fitBox(pendingBox, 0)) pendingBox = null;
           }
-          attribute();
-          thin();
+          // MapLibre calls a control's resize listener though an earlier one
+          // removed it, so the credits are replaced after the event.
+          queueMicrotask(() => {
+            if (disposed) return;
+            attribute();
+            thin();
+          });
         });
         map.on("render", () => {
           if (!undrawn || !map.getSource("map-runs") || !map.isSourceLoaded("map-runs")) return;
