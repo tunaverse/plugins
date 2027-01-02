@@ -193,15 +193,28 @@
   (applied!)
   (check-equal? 4 (length (positions))))
 
+;; Whether every pin is inside the map.
+(define (pins-in-view?)
+  (js "(() => { const m = document.querySelector('tuna-map').getBoundingClientRect();
+         return [...document.querySelectorAll('tuna-map .map-pin')].every((e) => {
+           const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+           return x > m.left && x < m.right && y > m.top && y < m.bottom; }); })()"))
+
 (test "an edit leaves the map where the hand put it while the points are in view"
-  ;; The hand moves it sideways, which keeps every point on it.
   (plan! a b c)
+  ;; A point the model gains may be off the map, which the tests before
+  ;; have left anywhere.
+  (routes/page:refit!)
+  (drawn!)
+  (check (pins-in-view?))
+  ;; The hand moves it sideways, which keeps every point on it.
   (let-values ([(x y) (center "document.querySelector('tuna-map')")])
     (down! (+ x 250) (- y 100))
     (move! (+ x 220) (- y 100) #t)
     (move! (+ x 190) (- y 100) #t)
     (up! (+ x 190) (- y 100)))
   (drawn!)
+  (check (pins-in-view?))
   (let-values ([(x y) (pin 1)])
     (routes/model:clear!)
     (wait "document.querySelectorAll('.routes-points li').length === 0")
