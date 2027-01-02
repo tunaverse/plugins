@@ -427,15 +427,14 @@
          [height (lambda (name) (let ([h (%get s name)]) (if h (value (routes/screen:height-number h)) missing)))])
     (list
       (haml (:dl.routes-figures
-              (%figure "Distance" (value (routes/screen:distance-number (%get s 'distance))) (and (not none?) (activities/text:length-unit)))
+              (%figure "Distance" (value (routes/screen:distance-number (%get s 'distance))) (activities/text:length-unit))
               (%figure "Time " (value (routes/screen:clock (%get s 'time))) #f
                 (haml (:button.routes-quiet ([type "button"] [tabindex "-1"] [title "Set the speed"] [data-tuna-at (%mark "choices")])
                         "at " (routes/screen:speed-text (routes/model:speed (%get s 'sport))))))
-              (%figure "Climb" (height 'climb) (and (not none?) (activities/text:height-unit)))
-              (%figure "Descent" (height 'descent) (and (not none?) (activities/text:height-unit)))
-              (unless none?
-                (list (%figure "Highest" (height 'highest) (activities/text:height-unit))
-                      (%figure "Lowest" (height 'lowest) (activities/text:height-unit))))))
+              (%figure "Climb" (height 'climb) (activities/text:height-unit))
+              (%figure "Descent" (height 'descent) (activities/text:height-unit))
+              (%figure "Highest" (height 'highest) (activities/text:height-unit))
+              (%figure "Lowest" (height 'lowest) (activities/text:height-unit))))
       ;; The row is there with nothing to say, so that a message neither
       ;; covers the figures nor moves the map when it comes.
       (cond

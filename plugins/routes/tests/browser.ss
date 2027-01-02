@@ -343,4 +343,27 @@
     })()"))
   (width! 1440 900))
 
+(test "the map is as high with no route as with one, whose numbers come under it"
+  (define (map-height)
+    (applied!)
+    (js "document.querySelector('.routes-map').getBoundingClientRect().height"))
+  ;; The profile's line, which the empty one's height counts, is drawn with
+  ;; design tokens this page does not load.
+  (js "document.documentElement.style.setProperty('--tuna-border-width', '1px'); document.documentElement.style.setProperty('--tuna-border-strong', 'black')")
+  (for-each
+    (lambda (width)
+      (cdp "Emulation.setDeviceMetricsOverride"
+        (list (cons "width" width) (cons "height" 900) (cons "deviceScaleFactor" 1) (cons "mobile" #f)))
+      (wait (format "innerWidth === ~a" width))
+      (routes/model:clear!)
+      (wait "Boolean(document.querySelector('.routes-plot.routes-empty'))")
+      (let ([empty (map-height)])
+        (routes/model:plan! (list a b) 'hiking)
+        (routes/model:wait)
+        (wait "Boolean(document.querySelector('.routes-plot:not(.routes-empty)'))")
+        (check-equal? empty (map-height))))
+    '(1440 1100 900 800))
+  (js "document.documentElement.style.removeProperty('--tuna-border-width'); document.documentElement.style.removeProperty('--tuna-border-strong')")
+  (width! 1440 900))
+
 (stand-in-stop! server)

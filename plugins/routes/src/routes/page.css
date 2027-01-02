@@ -370,7 +370,9 @@
   .routes-straight { display: flex; gap: 0.5rem; align-items: center; margin-block: 0.25rem 0; padding-inline: 0.25rem; }
   .routes-straight i { inline-size: 0.75rem; border-block-start: 2px dashed var(--tuna-text-muted); }
 
-  .routes-figures { display: flex; flex-wrap: wrap; gap: 0.25rem 2.25rem; }
+  /* Columns of one width, so that the figures wrap by the room alone and the
+     map above keeps its size when a route's numbers come. */
+  .routes-figures { display: grid; grid-template-columns: repeat(auto-fill, 7rem); gap: 0.25rem 1rem; }
   .routes-figures > div { display: flex; flex-direction: column; }
   .routes-figures dd { font-size: 1.25rem; line-height: 1.5rem; font-weight: var(--tuna-font-weight-medium); letter-spacing: var(--tuna-letter-spacing-tight); white-space: nowrap; }
   .routes-figures dd small { margin-inline-start: 0.1875rem; font-size: var(--tuna-font-size-ui); font-weight: var(--tuna-font-weight-regular, 400); letter-spacing: 0; color: var(--tuna-text-muted); }
