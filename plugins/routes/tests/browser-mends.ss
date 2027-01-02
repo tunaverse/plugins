@@ -213,27 +213,38 @@
       (check (< (abs (- x u)) 2))
       (check (< (abs (- y v)) 2)))))
 
-(test "a double click on the ground zooms the map and asks nothing"
+(define (double-click-at! x y)
+  (move! x y #f)
+  (for-each
+    (lambda (count)
+      (for-each
+        (lambda (type held)
+          (cdp "Input.dispatchMouseEvent"
+            (list (cons "type" type) (cons "x" (inexact x)) (cons "y" (inexact y)) (cons "button" "left")
+                  (cons "buttons" held) (cons "clickCount" count))))
+        '("mousePressed" "mouseReleased") '(1 0)))
+    '(1 2)))
+
+(test "a double click on the ground adds one point with one-click adding, zooms nothing and loses no typing"
   (plan! a b c)
+  (test-browser:press! page "A")
+  (wait "document.querySelector('.routes-points-head button').getAttribute('aria-pressed') === 'true'")
+  (drawn!)
   (let-values ([(x y) (center "document.querySelector('tuna-map')")]
                [(u v) (pin 1)])
-    (define (press! type count)
-      (cdp "Input.dispatchMouseEvent"
-        (list (cons "type" type) (cons "x" (+ x 300.0)) (cons "y" (inexact y)) (cons "button" "left")
-              (cons "buttons" (if (string=? type "mousePressed") 1 0)) (cons "clickCount" count))))
-    (move! (+ x 300) y #f)
-    (for-each
-      (lambda (count)
-        (press! "mousePressed" count)
-        (press! "mouseReleased" count))
-      '(1 2))
-    ;; Past the wait for a second click, and the zoom's own move.
-    (js "new Promise((done) => setTimeout(() => done(true), 800))")
+    (double-click-at! (+ x 300) y)
+    (test-browser:press! page "/")
+    (test-browser:type! page "Donau")
+    (wait "document.querySelector('.routes-typed')?.textContent === 'Donau'")
+    (routes/model:wait)
     (applied!)
-    (check (js "!document.querySelector('.transient-menu')"))
-    (check-equal? 3 (length (positions)))
+    (check-equal? 4 (length (positions)))
     (let-values ([(s t) (pin 1)])
-      (check (> (abs (- s u)) 20)))))
+      (check (< (abs (- s u)) 2))
+      (check (< (abs (- t v)) 2))))
+  (test-browser:press! page "C-g")
+  (test-browser:press! page "A")
+  (wait "document.querySelector('.routes-points-head button').getAttribute('aria-pressed') === 'false'"))
 
 (test "the map marks the place a menu is about, and zooming closes the menu"
   (plan! a b c)

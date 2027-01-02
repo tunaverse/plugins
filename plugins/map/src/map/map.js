@@ -10,9 +10,6 @@ const imagery = {
 const grounds = [["streets", "Streets"], ["aerial", "Aerial"]];
 // A press that moves further is the map's own drag, not a click.
 const clickDistance = 3;
-// How long a press waits for a second, which would make it a double click.
-// No event says that none is coming.
-const doubleClickTime = 250;
 const pointerReach = 24;
 const scaleNeeds = 420;
 // How near a finger or a mouse must be to take hold of a line, and how far
@@ -728,7 +725,6 @@ rocket("tuna-map", {
     // Set where a press has been dealt with, so the click that follows it
     // is nobody's.
     let swallow = false;
-    let telling = [];
     let touched = false;
     let undrawn = false;
     let marks = [];
@@ -1491,6 +1487,9 @@ rocket("tuna-map", {
     const followGestures = () => {
       if (has("scroll")) map.cooperativeGestures.disable();
       else map.cooperativeGestures.enable();
+      // A double click would be two presses at once, so it is one.
+      if (has("press")) map.doubleClickZoom.disable();
+      else map.doubleClickZoom.enable();
       canvas.toggleAttribute("data-drag", has("drag"));
       // On the map alone, so a finger held on a switch is no right press.
       canvas.toggleAttribute("data-finger-holds", has("menu"));
@@ -1760,23 +1759,9 @@ rocket("tuna-map", {
       tellOf("map-point-press", { key, spot: spotAt(event) });
     };
 
-    // The buffer's press waits too: one a double click left would put point
-    // on the map, where a screen drawn later loses the page's selection.
-    const tellPress = (event, detail) => {
-      telling.push(setTimeout(() => {
-        clickBuffer(event, true);
-        tellOf("map-press", detail);
-      }, doubleClickTime));
-    };
-
-    const doubled = () => {
-      for (const timer of telling) clearTimeout(timer);
-      telling = [];
-    };
-
     const pressLine = (event, hit) => {
-      if (!has("press")) return clickBuffer(event, false);
-      tellPress(event, { line: true, from: hit.from, to: hit.to, place: hit.place, mods: held(event), spot: spotAt(event) });
+      clickBuffer(event, has("press"));
+      if (has("press")) tellOf("map-press", { line: true, from: hit.from, to: hit.to, place: hit.place, mods: held(event), spot: spotAt(event) });
     };
 
     function released(event) {
@@ -1881,9 +1866,7 @@ rocket("tuna-map", {
     host.addEventListener("wheel", (event) => {
       if (has("scroll")) event.stopPropagation();
     });
-    host.addEventListener("dblclick", doubled);
     host.addEventListener("click", (event) => {
-      if (event.detail > 1) doubled();
       if (swallow) return void (swallow = false);
       if (!event.isTrusted || event.detail !== 1 || !down) return;
       if (Math.hypot(event.clientX - down[0], event.clientY - down[1]) > clickDistance) return;
@@ -1894,7 +1877,8 @@ rocket("tuna-map", {
       const hit = hitLine(pointerAt(event), reach[event.pointerType] ?? reach.mouse);
       if (hit) return pressLine(event, hit);
       const at = map.unproject(pointerAt(event)).wrap();
-      tellPress(event, { place: [at.lng, at.lat], mods: held(event), spot: spotAt(event), name: nameAt(pointerAt(event)) });
+      clickBuffer(event, true);
+      tellOf("map-press", { place: [at.lng, at.lat], mods: held(event), spot: spotAt(event), name: nameAt(pointerAt(event)) });
     });
 
     cleanup(() => {
@@ -1905,7 +1889,6 @@ rocket("tuna-map", {
       document.removeEventListener("mouseover", over);
       followers.delete(host.id);
       cancelPress();
-      doubled();
       creditsSized.disconnect();
       map?.remove();
     });

@@ -155,8 +155,6 @@
     (click-at! (- x 150) (- y 90)))
   (applied!)
   (test-runner:wait-until (lambda () (= 5 (length (positions)))))
-  ;; The press is told after its click, so the page has yet to draw it.
-  (applied!)
   (test-browser:press! page "A")
   (wait "document.querySelector('.routes-points-head button').getAttribute('aria-pressed') === 'false'")
   (applied!)
