@@ -143,6 +143,15 @@
     (applied!)
     (check-equal? before (positions))))
 
+(test "a row let go over the map goes back"
+  (plan! a b c)
+  (let-values ([(x y) (lift-row! 1 3)] [(u v) (center "document.querySelector('tuna-map')")])
+    (move! u v #t)
+    (up! u v)
+    (dropped!))
+  (applied!)
+  (check-equal? (list a b c) (positions)))
+
 (test "a pin in hand when the route changes elsewhere moves no point"
   (plan! a b c)
   (let-values ([(x y) (pin 2)])

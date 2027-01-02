@@ -259,7 +259,11 @@ customElements.define("tuna-routes", class extends HTMLElement {
   #release(event) {
     const press = this.#press;
     if (!press || event.pointerId !== press.id) return;
-    if (press.drag) return this.#drop(true);
+    // A row let go off the panel, as over the map, goes back.
+    if (press.drag) {
+      const at = document.elementFromPoint(event.clientX, event.clientY);
+      return this.#drop(this.querySelector(".routes-side").contains(at));
+    }
     this.#drop(false);
     // A finger's tap comes as a mouse's press by itself.
     if (!press.finger) click(press.target, event);
