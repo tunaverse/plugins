@@ -9,4 +9,4 @@
   (commit "875adc461af41903944562c36020287915e31355"))
 (library chez-datastar
   (git "https://github.com/jaybonthius/chez-datastar.git")
-  (commit "a9058cc8d45ba86c49ffe0e1359891b405f2be54"))
+  (commit "cecf13b7eda9edb6426968452cab999901e65f43"))
