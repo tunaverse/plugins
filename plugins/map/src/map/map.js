@@ -1798,9 +1798,11 @@ rocket("tuna-map", {
     function released(event) {
       if (!press || event.pointerId !== press.id) return;
       const done = press;
-      // Let go off the map, what was in hand goes back.
+      // Let go off the map, or where it was taken hold of, what was in hand
+      // goes back.
       const [x, y] = pointerAt(event);
-      if (done.dragging && (x < 0 || y < 0 || x > canvas.clientWidth || y > canvas.clientHeight)) return cancelPress();
+      const off = x < 0 || y < 0 || x > canvas.clientWidth || y > canvas.clientHeight;
+      if (done.dragging && (off || Math.hypot(event.clientX - done.x, event.clientY - done.y) <= dragAfter[done.pointer])) return cancelPress();
       endPress();
       swallow = true;
       if (!done.dragging) return done.marker ? pressPoint(event, done.marker.key) : pressLine(event, done.hit);

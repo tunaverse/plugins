@@ -108,6 +108,21 @@
   (let-values ([(x y) (place 10.03 50.0)] [(u v) (map-test/page:centre page "[data-map-point=\"2\"]")])
     (check (< (abs (- y v)) 1))))
 
+(test "the line or a point let go where it was taken hold of changes nothing"
+  (for-each
+    (lambda (longitude)
+      (set! heard '())
+      (let-values ([(x y) (place longitude 50.0)])
+        (map-test/page:press! page x y)
+        (map-test/page:mouse page "mouseMoved" x (+ y 40) '("button" . "left") '("buttons" . 1))
+        (test-runner:wait-until (lambda () (js "Boolean(document.querySelector('[data-dragged]'))")))
+        (map-test/page:mouse page "mouseMoved" x y '("button" . "left") '("buttons" . 1))
+        (map-test/page:release! page x y))
+      (map-test/page:settled page 0)
+      (applied!)
+      (check-equal? '() heard))
+    '(10.0 10.03)))
+
 (test "a press that does not move is a press, on a point, the line or the ground with its modifiers"
   (set! heard '())
   (let-values ([(x y) (place 10.03 50.0)])
