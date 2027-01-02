@@ -116,7 +116,7 @@
     white-space: nowrap;
   }
 
-  .routes-plan :is(.routes-side, .routes-foot, .routes-ask, .map-controls) button:has(> [data-icon-set]:only-child) {
+  .routes-plan :is(.routes-side, .routes-foot, .routes-ask, .map-controls) button.routes-icon-only {
     inline-size: var(--routes-control);
     padding: 0;
   }

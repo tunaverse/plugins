@@ -160,8 +160,8 @@
 (define (%icon name text) (icons:icon name text))
 
 (define (%icon-button class part name text title)
-  (haml (:button ([class class] [type "button"] [tabindex "-1"] [title title] [aria-label (car (%split-title title))]
-                  [contenteditable "false"] [data-tuna-at (%mark part)])
+  (haml (:button ([class (string-append class " routes-icon-only")] [type "button"] [tabindex "-1"] [title title]
+                  [aria-label (car (%split-title title))] [contenteditable "false"] [data-tuna-at (%mark part)])
           (%icon name text))))
 
 (define (%split-title title)

@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (options) (brouter)
+(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (options) (brouter) (codicons)
         (buffers) (views) (layout) (minibuffer) (command-picker) (echo-area) (map) (routes) (routes model) (routes page)
         (routes-test server))
 
@@ -175,6 +175,26 @@
   (js "import('tuna').then((tuna) => tuna.event({ type: 'routes-reorder', from: 0, to: 2 }))")
   (test-runner:wait-until (lambda () (equal? (list b c a) (positions))))
   (menu-closed!))
+
+(define (press-choice! label)
+  (let-values ([(x y) (center (format "[...document.querySelectorAll('.routes-form .routes-seg button')].find((e) => e.textContent.includes('~a'))" label))])
+    (click-at! x y))
+  (routes/model:wait)
+  (applied!))
+
+(test "a choice with its tick is as wide as its words"
+  (plan! a b c)
+  (test-browser:press! page "o")
+  (wait "Boolean(document.querySelector('.routes-form'))")
+  (applied!)
+  (press-choice! "Signed routes")
+  (press-choice! "Steps")
+  (wait "document.querySelectorAll('.routes-form [aria-pressed=\"true\"] [data-icon-set]').length === 2")
+  (check (js "[...document.querySelectorAll('.routes-form .routes-seg button')].every((b) => b.scrollWidth <= b.clientWidth)"))
+  (press-choice! "Signed routes")
+  (press-choice! "Steps")
+  (test-browser:press! page "o")
+  (wait "!document.querySelector('.routes-form')"))
 
 (test "marking every pin of a loop and deleting asks first, as the route would be left empty"
   (plan! a b c)
