@@ -1,7 +1,7 @@
 #!tuna
 (plugin (mail compose))
 (import (buffers) (document) (views) (modes) (text) (layout) (files) (undo) (editing) (completion) (commands) (faces) (web)
-        (hooks) (options) (tables) (ask) (only (plugins locks) try-lock-file! unlock-file!) (only (files paths) true-path)
+        (hooks) (options) (tables) (ask) (only (store) try-lock-file! unlock! lock-mode) (only (files paths) true-path)
         (only (mime) make-message-id)
         (mail store) (mail send) (mail accounts) (mail on-thread) (mail parts) (mail cleanup) (mail draft) (mail address) (mail html))
 
@@ -66,11 +66,11 @@
 
 (define (%lock! folder)
   (unless (%there? folder) (%gone))
-  (let ([lock (try-lock-file! (string-append folder "/" %lock-name) 'exclusive)])
+  (let ([lock (try-lock-file! (string-append folder "/" %lock-name) (lock-mode exclusive))])
     (unless lock (%refuse "This draft is being sent"))
     ;; It may have been sent between the look and the lock.
     (unless (%there? folder)
-      (unlock-file! lock)
+      (unlock! lock)
       (%gone))
     lock))
 
@@ -78,7 +78,7 @@
   (when (%hold-held? h)
     (%hold-held?-set! h #f)
     (set! %holds (remq h %holds))
-    (unlock-file! (%hold-lock h))
+    (unlock! (%hold-lock h))
     (let ([b (%hold-buffer h)]) (when (buffers:live? b) (buffers:set-read-only! b (%hold-read-only? h))))))
 
 (define (%holding b ask)
@@ -142,7 +142,7 @@
 
 ;; The draft's text comes last, so what a crash leaves without it is no draft.
 (define (%create! headers body files)
-  (let* ([folder (mail/send:make-draft-folder! (%new-name))] [lock (try-lock-file! (string-append folder "/" %lock-name) 'exclusive)])
+  (let* ([folder (mail/send:make-draft-folder! (%new-name))] [lock (try-lock-file! (string-append folder "/" %lock-name) (lock-mode exclusive))])
     (mail/cleanup:after
       (lambda ()
         (guard (c [#t (guard (e [(error? e) (report e)]) (mail/send:delete-draft! folder)) (raise c)])
@@ -160,7 +160,7 @@
         (lambda ()
           (when held?
             (set! held? #f)
-            (unlock-file! lock)))))))
+            (unlock! lock)))))))
 
 (define (%line-end text start)
   (let loop ([i start]) (if (or (fx= i (string-length text)) (char=? (string-ref text i) #\newline)) i (loop (fx+ i 1)))))
@@ -487,7 +487,7 @@
             (when (and there? (not (%there? folder))) (%close! b)))))
       (lambda ()
         (when lock
-          (unlock-file! lock)
+          (unlock! lock)
           (set! lock #f))))))
 
 ;;; Attaching
@@ -685,10 +685,10 @@
 
 ;; Another Tuna may be sending it.
 (define (%delete-unheld! folder)
-  (let ([lock (try-lock-file! (string-append folder "/" %lock-name) 'exclusive)])
+  (let ([lock (try-lock-file! (string-append folder "/" %lock-name) (lock-mode exclusive))])
     (when lock
       (mail/send:delete-draft! folder)
-      (unlock-file! lock)
+      (unlock! lock)
       (changed))))
 
 ;; Before files asks of unsaved text.

@@ -1,7 +1,7 @@
 #!tuna
 (plugin (calendar store))
 (import (calendar event) (calendar merge) (calendar reconcile) (calendar words) (calendar on-thread) (calendar secrets)
-        (sqlite) (options) (hooks) (plugins) (plugins locks) (ask)
+        (sqlite) (options) (hooks) (plugins) (only (store) lock-file! unlock! lock-mode) (ask)
         (only (datetime) time-zone local-time-zone time-zone-not-found-error? plain-date? plain-date-add span
               make-plain-date make-plain-date-time plain-date-time->zoned-date-time plain-date-year plain-date-month
               plain-date-day zoned-date-time->plain-date zoned-date-time-hour zoned-date-time-minute))
@@ -170,7 +170,7 @@
        ;; Changing to a write-ahead log takes the database alone without
        ;; waiting, so two Tunas making one database take turns. Another can
        ;; make it between any two looks at it, so it is looked at again alone.
-       (let ([lock (lock-file! (string-append (%folder) "/sync.lock") 'exclusive)])
+       (let ([lock (lock-file! (string-append (%folder) "/sync.lock") (lock-mode exclusive))])
          (dynamic-wind
            void
            (lambda ()
@@ -180,7 +180,7 @@
                  (lambda () (when (%empty? db) (%create! db)))
                  (sqlite-transaction-mode immediate)))
              (unless (eqv? (%version db) %schema-version) (%refuse-version db)))
-           (lambda () (unlock-file! lock))))]
+           (lambda () (unlock! lock))))]
       [else (%refuse-version db)])))
 
 (define (%open-database)

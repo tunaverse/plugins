@@ -1,0 +1,3 @@
+(library chez-file-notify
+  (git "https://github.com/jaybonthius/chez-file-notify.git")
+  (commit "3c0d0f925e74a0d29d565ef880d819b95e678b84"))

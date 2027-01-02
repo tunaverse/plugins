@@ -1,0 +1,4 @@
+(system linux)
+(library chez-sysfs
+  (git "https://github.com/jaybonthius/chez-sysfs.git")
+  (commit "50c21036fd9b7d96184467d3d03240b3254a4360"))

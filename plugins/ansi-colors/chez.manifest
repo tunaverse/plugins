@@ -1,0 +1,3 @@
+(library chez-libghostty
+  (git "https://github.com/jaybonthius/chez-libghostty.git")
+  (commit "dfb2dc64ddd275955f3d8549abe46ab7d40b090a"))

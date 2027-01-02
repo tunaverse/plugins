@@ -1,0 +1,3 @@
+(library chez-h2o
+  (git "https://github.com/jaybonthius/chez-h2o.git")
+  (commit "5d53fb4b23a904b0cef575f35a592c86a582f367"))

@@ -1,0 +1,6 @@
+(library chez-cdp
+  (git "https://github.com/jaybonthius/chez-cdp.git")
+  (commit "38abf0a55e6b46613f404407bf3d2f25e71f313b"))
+(library chez-haml
+  (git "https://github.com/jaybonthius/chez-haml.git")
+  (commit "875adc461af41903944562c36020287915e31355"))

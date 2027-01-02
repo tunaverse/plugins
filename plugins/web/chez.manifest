@@ -1,0 +1,12 @@
+(library chez-h2o
+  (git "https://github.com/jaybonthius/chez-h2o.git")
+  (commit "5d53fb4b23a904b0cef575f35a592c86a582f367"))
+(library chez-json
+  (git "https://github.com/jaybonthius/chez-json.git")
+  (commit "64e81386f3ad2e7495c74c803278334550d904de"))
+(library chez-haml
+  (git "https://github.com/jaybonthius/chez-haml.git")
+  (commit "875adc461af41903944562c36020287915e31355"))
+(library chez-datastar
+  (git "https://github.com/jaybonthius/chez-datastar.git")
+  (commit "a9058cc8d45ba86c49ffe0e1359891b405f2be54"))

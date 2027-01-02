@@ -1,9 +1,9 @@
 #!tuna
 (plugin downloads)
 (import (ask) (processes) (commands) (options) (tables) (libcurl)
-        (only (plugins store) use-entry! try-use-entry entry-built? prune-entry!)
+        (only (store) hold-folder! try-hold-folder folder-filled? remove-unheld-folder! make-folders!)
         (only (plugins installs) call-off-main) (only (plugins lines) install-id?)
-        (only (plugins files) make-folders! string-prefix?) (only (host) host-open-regular-file))
+        (only (plugins files) string-prefix?) (only (host) host-open-regular-file))
 
 (define %self (current-owner))
 
@@ -225,7 +225,7 @@
     (and entry
          (let ([folder (%version-folder name a)])
            (and (or (hashtable-contains? %held folder)
-                    (let ([use (try-use-entry folder)])
+                    (let ([use (try-hold-folder folder)])
                       (and use (begin (hashtable-set! %held folder use) #t))))
                 (%file-in folder entry))))))
 
@@ -245,7 +245,7 @@
       (format "~a MB" (%megabytes (%entry-size entry)))))
 
 (define (%question name a entry)
-  (let ([update? (exists entry-built? (%other-folders name a))])
+  (let ([update? (exists folder-filled? (%other-folders name a))])
     (format "~a ~a ~a from ~a (~a) into ~a/? "
       (if update? "Update" "Download") (%artifact-title a)
       (if update? (string-append "to " (%artifact-version a)) (%artifact-version a))
@@ -355,8 +355,8 @@
           (when (%artifact-program a) (chmod target #o755))))))
 
 (define (%fill-and-prune! name a entry folder)
-  (let ([use (use-entry! 'downloads:fetch! folder (lambda (target) (%fill! name a entry target)))])
-    (for-each (lambda (other) (prune-entry! other %delete-part!)) (%other-folders name a))
+  (let ([use (hold-folder! folder (lambda (target) (%fill! name a entry target)))])
+    (for-each (lambda (other) (remove-unheld-folder! other %delete-part!)) (%other-folders name a))
     use))
 
 (define (%missing-tool entry)
@@ -429,13 +429,13 @@
 
 (define (%on-disk? name a)
   (let ([folder (%version-folder name a)])
-    (or (entry-built? folder) (file-exists? (%part folder)))))
+    (or (folder-filled? folder) (file-exists? (%part folder)))))
 
 (define (%annotation name a)
   (let ([entry (%entry-of a)] [version (%artifact-version a)])
     (cond
       [(not entry) (format "~a, no download for ~a" version (platform))]
-      [(entry-built? (%version-folder name a)) (format "~a, on disk" version)]
+      [(folder-filled? (%version-folder name a)) (format "~a, on disk" version)]
       [else (format "~a, ~a MB to fetch" version (%megabytes (%entry-size entry)))])))
 
 (define (%defined)
@@ -447,7 +447,7 @@
          (filter (lambda (pair) (keep? (car pair) (cdr pair))) (%defined)))))
 
 (define (%remove-version! folder)
-  (call-off-main (lambda () (prune-entry! folder %delete-part!))))
+  (call-off-main (lambda () (remove-unheld-folder! folder %delete-part!))))
 
 (commands:define-command (fetch [name (%read-artifact "Download the artifact: " (lambda (name a) #t))] [again (commands:prefix-argument)])
   "Downloads the artifact NAME ahead of use, whatever downloads:when-missing says and whether or not its program is on the PATH; with a prefix argument, removes its version first and downloads it again."
@@ -455,7 +455,7 @@
          [named (format "~a ~a" (%artifact-title a) (%artifact-version a))])
     (cond
       [(and again (not (%remove-version! folder))) (ask:message (%sentence (format "~a is in use by a running Tuna" named)))]
-      [(entry-built? folder) (ask:message (%sentence (format "~a is downloaded" named)))]
+      [(folder-filled? folder) (ask:message (%sentence (format "~a is downloaded" named)))]
       [else
        (guard (c [(not-fetched? c) (ask:message (%sentence (condition-message c)))])
          (%wait-for (%start-fetch! name a (%entry-or-raise a) (missing always))))])))
@@ -486,7 +486,7 @@
               (if (member folder kept)
                   removed
                   (let ([size (+ (%size folder) (%size (%part folder)))])
-                    (if (prune-entry! folder %delete-part!)
+                    (if (remove-unheld-folder! folder %delete-part!)
                         (cons (fx+ (car removed) 1) (+ (cdr removed) size))
                         removed)))))
           removed

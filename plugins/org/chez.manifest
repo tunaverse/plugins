@@ -1,0 +1,6 @@
+(library chez-org-syntax
+  (git "https://github.com/jaybonthius/chez-org-syntax")
+  (commit "e042da0ce064b74d8b2989de61036a3bad794693"))
+(library chez-unicode-width
+  (git "https://github.com/jaybonthius/chez-unicode-width")
+  (commit "01041706729c67d1dc227f420370ee0ee1413a22"))

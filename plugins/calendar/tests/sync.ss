@@ -1,7 +1,7 @@
 #!tuna
 (import (tuna) (test) (test-runner) (test-user) (calendar) (calendar store) (calendar accounts) (calendar sync) (calendar screen)
         (calendar-test server) (calendar-test account)
-        (processes) (plugins locks) (plugins) (sqlite) (buffers) (document) (echo-area)
+        (processes) (only (store) try-lock-file! unlock! lock-mode) (plugins) (sqlite) (buffers) (document) (echo-area)
         (only (datetime) make-plain-date))
 
 (putenv "TZ" "Europe/London")
@@ -389,12 +389,12 @@
   (check-equal? #f (the-state)))
 
 (test "another Tuna that is syncing is left to it, which G says"
-  (let ([lock (try-lock-file! (string-append (plugins:data-folder) "/calendar/sync.lock") 'exclusive)])
+  (let ([lock (try-lock-file! (string-append (plugins:data-folder) "/calendar/sync.lock") (lock-mode exclusive))])
     (calendar-test/server:clear-log! server)
     (sync!)
     (check (said? "Another Tuna is syncing the calendars"))
     (check-equal? '() (requests))
-    (unlock-file! lock)))
+    (unlock! lock)))
 
 (test "a removed account takes its events and password from this computer, and asks the server nothing"
   (let ([file (calendar/accounts:password-file (calendar/store:account-id (the-account)))])

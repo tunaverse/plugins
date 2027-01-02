@@ -1,6 +1,6 @@
 #!tuna
 (plugin server)
-(import (plugins) (plugins conditions) (only (plugins files) make-folders!) (only (host) host-path-owner-and-mode) (options) (ask) (jsonrpc) (json-rpc)
+(import (plugins) (plugins conditions) (only (store) make-folders!) (only (host) host-path-owner-and-mode) (options) (ask) (jsonrpc) (json-rpc)
         (net) (net unix) (server client)
         (only (tuna version) tuna-version))
 

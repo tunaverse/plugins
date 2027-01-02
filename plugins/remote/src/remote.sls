@@ -1,7 +1,7 @@
 #!tuna
 (plugin remote)
 (import (paths) (jobs) (tables) (processes) (program-requests) (askpass) (ask) (commands) (options) (saved) (files) (views) (ui) (status-line) (downloads) (echo-area) (plugins)
-        (only (plugins files) make-folders!) (only (plugins locks) try-lock-file! unlock-file!) (only (host) host-name)
+        (only (store) make-folders! try-lock-file! unlock! lock-mode) (only (host) host-name)
         (only (remote-server link) frame) (only (remote-server job) clock-with-sleep))
 
 (define %self (current-owner))
@@ -41,7 +41,7 @@
 
 (define (%lock-server! id name)
   (make-folders! %servers-folder #o700)
-  (let ([lock (try-lock-file! (%server-file id) 'exclusive)])
+  (let ([lock (try-lock-file! (%server-file id) (lock-mode exclusive))])
     (call-with-output-file (%server-file id) (lambda (p) (write (list (host-name) name) p)) 'truncate)
     lock))
 
@@ -49,11 +49,11 @@
   (let ([mine (list (host-name) name)])
     (fold-left
       (lambda (found id)
-        (let ([lock (try-lock-file! (%server-file id) 'exclusive)])
+        (let ([lock (try-lock-file! (%server-file id) (lock-mode exclusive))])
           (cond
             [(not lock) found]
             [(equal? mine (guard (c [#t #f]) (call-with-input-file (%server-file id) read))) (cons (cons id lock) found)]
-            [else (unlock-file! lock) found])))
+            [else (unlock! lock) found])))
       '() (if (file-directory? %servers-folder) (directory-list %servers-folder) '()))))
 
 (define-record-type %computer
@@ -157,7 +157,7 @@
                 ;; As when what came from there made no sense.
                 (lambda (ended)
                   (hashtable-delete! %computers name)
-                  (for-each unlock-file! (cons (%computer-lock c) (map cdr (%computer-left c))))
+                  (for-each unlock! (cons (%computer-lock c) (map cdr (%computer-left c))))
                   (%end-all! c (%computer-last-job c) (lambda (j) (%failure "the connection to it failed")))
                   (%end-login! c))))))
         c)))
@@ -379,7 +379,7 @@
   (for-each
     (lambda (left)
       (unless (member (car left) staying) (delete-file (%server-file (car left))))
-      (unlock-file! (cdr left)))
+      (unlock! (cdr left)))
     (%computer-left c))
   (%computer-left-set! c '()))
 

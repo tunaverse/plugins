@@ -2,7 +2,7 @@
 (plugin processes)
 (import (paths) (jobs) (tables) (timers) (saved) (buffers) (hooks) (options) (plugins) (commands) (ask) (ending)
         (prefix (paths text) text:) (prefix (processes running) running:) (only (host) host-name) (only (remote-server job) clock-with-sleep)
-        (only (plugins files) make-folders! runtime-folder string-prefix?)
+        (only (plugins files) runtime-folder string-prefix?) (only (store) make-folders!)
         (rename (only (chezscheme) command-line) (command-line chez:command-line)))
 
 (define %self (current-owner))

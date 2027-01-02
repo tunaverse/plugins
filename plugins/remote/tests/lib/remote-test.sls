@@ -1,6 +1,6 @@
 #!tuna
 (plugin remote-test)
-(import (options) (ask) (processes) (remote) (only (plugins files) runtime-folder make-folders!) (plugins) (processes-test holding))
+(import (options) (ask) (processes) (remote) (only (plugins files) runtime-folder) (only (store) make-folders!) (plugins) (processes-test holding))
 
 ;; An ssh that reaches a folder of the test's home in place of another
 ;; computer, and there a program that does in Scheme what the released one

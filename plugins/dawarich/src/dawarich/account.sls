@@ -1,6 +1,6 @@
 #!tuna
 (plugin (dawarich account))
-(import (plugins) (only (plugins files) make-folders!) (dawarich client))
+(import (plugins) (only (store) make-folders!) (dawarich client))
 
 (define (%folder) (string-append (plugins:data-folder) "/dawarich"))
 

@@ -1,0 +1,24 @@
+(library chez-datetime
+  (git "https://github.com/jaybonthius/chez-datetime.git")
+  (commit "0d9a09c8c1bd0c4395b7529d2d42d600a40177d0"))
+(library chez-ical
+  (git "https://github.com/jaybonthius/chez-ical.git")
+  (commit "7c66da8686e73f3e2cb39b08405cd57c03dbafe3"))
+(library chez-sqlite
+  (git "https://github.com/jaybonthius/chez-sqlite.git")
+  (commit "d85212428d5613fcc80d8ca1fdd81cb9aa80d53f"))
+(library chez-haml
+  (git "https://github.com/jaybonthius/chez-haml.git")
+  (commit "875adc461af41903944562c36020287915e31355"))
+(library chez-xml
+  (git "https://github.com/jaybonthius/chez-xml.git")
+  (commit "57184cb786770766229b1edbdebe7b6f3b53d711"))
+(library chez-libcurl
+  (git "https://github.com/jaybonthius/chez-libcurl.git")
+  (commit "d551f1104b2b734905985e85b9664304682c0959"))
+(library chez-url
+  (git "https://github.com/jaybonthius/chez-url.git")
+  (commit "ab9133ae0d5db203dee08393569cd09b0003182c"))
+(library chez-base64
+  (git "https://github.com/jaybonthius/chez-base64.git")
+  (commit "240370b7544372a8a7f3d5757f6b3e95071f27ec"))
