@@ -1,5 +1,7 @@
 #!tuna
-(import (tuna) (options) (test-pi) (pi client) (acp-test) (undo-log))
+;; A start may restore buffers before a test file's imports are loaded, and
+;; what restoring says goes to standard error with no echo area.
+(import (tuna) (options) (test-pi) (pi client) (acp-test) (undo-log) (echo-area))
 
 (acp-test:use-fake!)
 (use-plugin terminal
