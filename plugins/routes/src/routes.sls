@@ -275,16 +275,17 @@
       [(string=? text "") (routes/page:stop-find!)]
       [else
        (routes/page:set-found! text 'searching)
-       (call-as-owner %self
-         (lambda ()
-           (spawn-task
-             (lambda (restore)
-               (let ([found (guard (c [(not (or (cancelled? c) (warning-only? c)))
-                                       (ask:message (format "The search failed: ~a" (if (message-condition? c) (condition-message c) c)))
-                                       #f])
-                              (routes/model:search text))])
-                 (when (and (routes/page:finding?) (string=? text (routes/page:field-text)))
-                   (routes/page:set-found! text found)))))))])))
+       (let ([near (routes/page:middle)])
+         (call-as-owner %self
+           (lambda ()
+             (spawn-task
+               (lambda (restore)
+                 (let ([found (guard (c [(not (or (cancelled? c) (warning-only? c)))
+                                         (ask:message (format "The search failed: ~a" (if (message-condition? c) (condition-message c) c)))
+                                         #f])
+                                (routes/model:search text near))])
+                   (when (and (routes/page:finding?) (string=? text (routes/page:field-text)))
+                     (routes/page:set-found! text found))))))))])))
 
 (commands:define-command (find-add-on-way)
   "Adds the place chosen into the stretch nearest to it."

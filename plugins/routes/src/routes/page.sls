@@ -723,6 +723,11 @@
                  (map (lambda (p) (%get p 'position)) (routes/model:points (%get (car routes) 'id))))])
     (and (pair? at) at)))
 
+(define (middle)
+  "Returns the (longitude . latitude) in the middle of the map, or #f where it shows too much to say where."
+  (let ([c (map:camera %map)])
+    (and c (> (vector-ref c 2) 2) (cons (vector-ref c 0) (vector-ref c 1)))))
+
 (define (%keep-view!)
   (let ([c (or (map:camera %map) (last-camera))])
     (when c (map:set-camera! %map (vector-ref c 0) (vector-ref c 1) (vector-ref c 2)))))

@@ -1,12 +1,12 @@
 (library (routes-test server)
-  (export start-stand-in stand-in-stop! stand-in-url stand-in-asked stand-in-hold! stand-in-release!)
+  (export start-stand-in stand-in-stop! stand-in-url stand-in-asked stand-in-searched stand-in-hold! stand-in-release!)
   (import (chezscheme) (h2o))
 
   ;; Stands in for BRouter, the terrain tiles and Photon. Handlers run on
   ;; the server's threads, which no task owns, so this is a library of plain
   ;; Chez rather than a module of Tuna's.
   (define-record-type stand-in
-    (fields (mutable server) port mutex (mutable requests) (mutable holding?) (mutable held)))
+    (fields (mutable server) port mutex (mutable requests) (mutable holding?) (mutable held) (mutable searched)))
 
   ;; A position here is in the middle of a lake.
   (define (%lake? lon lat) (and (= lon 6.55) (<= 46.45 lat 46.46)))
@@ -132,13 +132,15 @@
 
   (define (%photon s)
     (lambda (request)
+      (with-mutex (stand-in-mutex s)
+        (stand-in-searched-set! s (query->alist (request-query request))))
       (response 200 '()
         "{\"features\":[{\"properties\":{\"name\":\"Faulhorn\",\"city\":\"Grindelwald\",\"country\":\"Schweiz\",\"osm_value\":\"peak\"},\"geometry\":{\"type\":\"Point\",\"coordinates\":[8.001,46.675]}}]}")))
 
   (define (start-stand-in)
     (let try ([tries 0])
       (let* ([port (+ 20000 (random 30000))]
-             [s (make-stand-in #f port (make-mutex) '() #f '())])
+             [s (make-stand-in #f port (make-mutex) '() #f '() #f)])
         (guard (c [(and (< tries 100) (format-condition? c)
                         (equal? "cannot listen on ~a port ~a: ~a" (condition-message c)))
                    (try (+ tries 1))])

@@ -877,8 +877,8 @@
   "Returns the name of the state or country AT is in, asked of the search service, or #f."
   (routes/search:region at))
 
-(define (search text)
-  "Returns the places TEXT names, each an association list of name, detail, kind and position: the coordinates it writes, or else saved places holding it and what the search service finds, asked only here."
+(define (search text . near)
+  "Returns the places TEXT names, each an association list of name, detail, kind and position: the coordinates it writes, or else saved places holding it and what the search service finds, asked only here. Those found come nearest to NEAR first, a (longitude . latitude), or without one to the route's last point."
   (unless (string? text) (assertion-violation 'routes/model:search "not a string" text))
   (cond
     [(parse-coordinates text)
@@ -891,7 +891,7 @@
      (append
        (map (lambda (p) (%found (car p) "" "saved" (cdr p)))
          (filter (lambda (p) (%contains? (car p) text)) (places)))
-       (routes/search:photon text (%near)))]))
+       (routes/search:photon text (or (and (pair? near) (car near)) (%near))))]))
 
 (define (%place who v)
   (cond

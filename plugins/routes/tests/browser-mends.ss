@@ -419,6 +419,23 @@
     (applied!)
     (check-equal? view (map:camera (routes/page:the-map)))))
 
+(test "a search on an empty route asks for places near the middle of the map"
+  (plan! a b)
+  (routes/model:clear!)
+  (wait "document.querySelectorAll('.routes-points li').length === 0")
+  (applied!)
+  (zoom-to! a 12)
+  (test-browser:press! page "C-g")
+  (test-browser:press! page "/")
+  (test-browser:type! page "Faulhorn")
+  (test-browser:press! page "RET")
+  (wait "document.querySelectorAll('.routes-found li').length > 0")
+  (let ([query (stand-in-searched server)])
+    (check-equal? "Faulhorn" (cdr (assoc "q" query)))
+    (check (centred? (vector (string->number (cdr (assoc "lon" query))) (string->number (cdr (assoc "lat" query))) 12) a)))
+  (test-browser:press! page "C-g")
+  (test-browser:press! page "C-g"))
+
 (test "opening a route and the whole-map button fit it, and turning to a point pans to it"
   (plan! a b c)
   (zoom-to! a 17)
