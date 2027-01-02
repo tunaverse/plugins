@@ -1,11 +1,10 @@
 #!tuna
 (import (tuna) (test) (test-runner) (test-user) (top) (top-test) (system-processes) (machine) (processes) (sampler) (buffers) (views) (layout) (layout-split) (options) (echo-area) (minibuffer) (completion) (command-picker))
-(import (only (procfs) make-procfs procfs-process-stat))
 
 (define a (top-test:start-sleep!))
 (define b (top-test:start-sleep!))
 
-(define (alive? p) (and (procfs-process-stat (make-procfs) (processes:pid p)) #t))
+(define (alive? p) (file-exists? (format "/proc/~a/stat" (processes:pid p))))
 
 (define (question) (let ([p (minibuffer:current-prompt)]) (and p (minibuffer:prompt-question p))))
 
