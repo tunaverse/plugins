@@ -29,7 +29,6 @@ const scrollerOf = (element) => {
   return element.parentElement;
 };
 
-// A press and release that views takes for a click, on TARGET.
 const click = (target, { clientX, clientY, screenX, screenY }) => {
   const pressed = { bubbles: true, cancelable: true, composed: true, view: window, detail: 1, button: 0, clientX, clientY, screenX, screenY };
   target.dispatchEvent(new MouseEvent("mousedown", { ...pressed, buttons: 1 }));

@@ -145,8 +145,6 @@
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --transient-below, --transient-above;
   }
 
-  /* A menu at the pointer is a context menu: one column of names, each with
-     its key at the end of its line, under what the menu is about. */
   layout-float-window-place + .float-child.anchored:has(.transient-menu) {
     --layout-float-radius: var(--tuna-radius-5);
     --layout-float-shadow: var(--tuna-shadow-5);
@@ -244,8 +242,6 @@
     display: none;
   }
 
-  /* On a narrow page the menu is a sheet at the foot of the screen, over a
-     scrim that takes the press which closes it. */
   @container layout-page (inline-size < 40rem) {
     layout-float-window-place + .float-child.anchored:has(.transient-menu) {
       inset: auto var(--tuna-space-4) var(--tuna-space-4);

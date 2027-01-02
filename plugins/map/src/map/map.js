@@ -481,8 +481,7 @@ const arrowLayer = {
   },
 };
 
-// A chevron on a round of the casing's colour, as wide as the line it lies
-// in, of a picture rather than a letter, so that it needs no fonts from the
+// A picture rather than a letter, so that it needs no fonts from the
 // background.
 function arrowImage(c) {
   const scale = 4;
@@ -508,8 +507,6 @@ const boxAt = (at, w, h = w) => ({ x: at.x - w / 2, y: at.y - h / 2, w, h });
 
 const overlaps = (a, b, gap = 0) => a.x - gap < b.x + b.w && a.x + a.w + gap > b.x && a.y - gap < b.y + b.h && a.y + a.h + gap > b.y;
 
-// A line as the screen shows it, to be asked where it is a length along it,
-// and which way it goes there.
 function traced(points) {
   const along = [0];
   for (let i = 1; i < points.length; i++) along.push(along[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y));
@@ -535,8 +532,6 @@ function traced(points) {
   return { points, along, length, at, heading };
 }
 
-// Places every few pixels of the lines where they cross the screen, to count
-// what of them a box would cover.
 function samplesOf(traces, wide, high) {
   const samples = [];
   for (const { points, along } of traces) {
@@ -735,7 +730,6 @@ rocket("tuna-map", {
     let swallow = false;
     let telling = [];
     let touched = false;
-    // Lines the map has been given and not yet drawn.
     let undrawn = false;
     let marks = [];
     let chevrons = [];
@@ -1093,7 +1087,6 @@ rocket("tuna-map", {
       );
     };
 
-    // What stands over the map, in the canvas's pixels.
     const controls = () => {
       const from = canvas.getBoundingClientRect();
       const around = host.closest(".map-place") ?? host.parentElement;
@@ -1134,8 +1127,6 @@ rocket("tuna-map", {
       return shown ? best.box : null;
     };
 
-    // A mark at a distance along the line: a figure beside it on the side
-    // with less of the line under it, and a tick from the line to the figure.
     const markDistance = (place, trace, d, text, samples, taken) => {
       const at = trace.at(d);
       if (!inside(at, 8) || taken.some((other) => overlaps(boxAt(at, 12), other, 3))) return;
@@ -1222,7 +1213,7 @@ rocket("tuna-map", {
       for (const mark of marks) mark.remove();
       marks = [];
       const pins = points.filter((marker) => marker.pinned);
-      // The distances come with their line.
+      // A distance shown before its line would point at nothing.
       const done = !undrawn && given.every((one) => one.properties.state === null || one.properties.state === "tail");
       const lines = (given.length ? joined(given.filter((one) => one.properties.state === null)) : data.runs).filter((line) => line.length > 1);
       const traces = lines.map((line) => traced(line.map((place) => map.project(place))));
@@ -1357,7 +1348,6 @@ rocket("tuna-map", {
         cancelPress();
         host.dispatchEvent(new CustomEvent("map-points", { bubbles: true }));
       }
-      // The points a drag of the list asked about are drawn anew.
       if (ordered) {
         ordered = false;
         preview = [];
@@ -1447,8 +1437,6 @@ rocket("tuna-map", {
     const fitBox = (box, duration) => {
       if (canvas.clientWidth === 0 || canvas.clientHeight === 0) return false;
       const [west, south, east, north] = box;
-      // Room for the buttons over the map, which a narrow one has more of at
-      // its end than its start.
       const side = Math.min(56, canvas.clientWidth / 11);
       const padding = props.buttons.length
         ? { top: 72, bottom: 44, left: side, right: canvas.clientWidth <= narrowMap ? 70 : side }

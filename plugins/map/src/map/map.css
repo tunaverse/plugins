@@ -95,8 +95,6 @@
     font-weight: var(--tuna-font-weight-semibold);
   }
 
-  /* What the buttons over a map share: one height, and a group of them the
-     same inside. A narrow map is a finger's. */
   .map-switches,
   .map-frame > .map-unfold,
   .map-tools,
@@ -234,9 +232,8 @@
     visibility: hidden;
   }
 
-  /* A pin is a mark for a point of a line: a shape, so that no font's digits
-     or arrows decide where its ink stands. A page may draw one elsewhere,
-     naming it by the same look. */
+  /* A shape, so that no font's digits or arrows decide where its ink
+     stands. */
   .map-pin {
     --map-pin-size: 1.375rem;
     --map-pin-ink: var(--tuna-text);
@@ -318,7 +315,6 @@
     background: linear-gradient(currentColor 0 62%, transparent 62% 80%, currentColor 80%);
   }
 
-  /* On the map a ring of paper parts the mark from the line and the ground. */
   tuna-map .maplibregl-marker.map-pin {
     z-index: 2;
     box-shadow: 0 0 0 0.125rem var(--map-pin-paper), 0 0.0625rem 0.25rem 0.125rem var(--tuna-shadow-color);
@@ -370,7 +366,6 @@
     box-shadow: 0 0 0 0.125rem var(--map-pin-paper), 0 0.375rem 0.75rem 0.125rem var(--tuna-shadow-color);
   }
 
-  /* A name: words on the ground, with the ground kept off them. */
   .map-pin-name {
     position: absolute;
     inset: 50% auto auto 50%;
@@ -437,9 +432,8 @@
     pointer-events: none;
   }
 
-  /* A distance: a figure with its unit beside the line, and a tick from the
-     line to it. A press on the figure is nobody's, so it lies over the areas
-     to grab of the points. */
+  /* A press on the figure is nobody's, so it lies over the areas to grab of
+     the points. */
   .map-distance {
     inline-size: max-content;
     padding-inline: 0.1875rem;
@@ -550,7 +544,6 @@
     color: inherit;
   }
 
-  /* Closed, the credits are their button alone. */
   tuna-map .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
     min-block-size: 1.5rem;
     min-inline-size: 1.5rem;
@@ -578,8 +571,6 @@
     mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1Zm0 1a6 6 0 1 0 0 12A6 6 0 0 0 8 2ZM7.25 7h1.5v4.5h-1.5Zm0-2.5h1.5V6h-1.5Z'/%3E%3C/svg%3E") center / 1rem no-repeat;
   }
 
-  /* A narrow map keeps the ground, the terrain and the layers behind one
-     button, and a finger's map its larger buttons. */
   @container (inline-size < 49rem) {
     .map-frame > .map-unfold {
       display: flex;
@@ -589,7 +580,6 @@
       display: none;
     }
 
-    /* The open switches stand under their button. */
     .map-switches[data-end] {
       flex-direction: column;
       align-items: flex-end;
