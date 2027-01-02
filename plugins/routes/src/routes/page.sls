@@ -178,13 +178,19 @@
   (let ([d (time-utc->date (make-time 'time-utc 0 seconds))])
     (format "~a ~a ~a" (date-day d) (vector-ref %month-names (- (date-month d) 1)) (date-year d))))
 
+;; The head of a narrow view has room for the icon alone.
+(define (%draw-export-label)
+  (list (haml (:span.routes-export-text "Export GPX"))
+        (haml (:span.routes-export-icon (%icon 'desktop-download "⤓")))))
+
 (define (%draw-export)
   (if %gpx-source
-      (haml (:a.routes-button ([href %gpx-source] [download (string-append (%get %summary 'title) ".gpx")]
-                               [title "Download the route as GPX  x writes it to a file"])
-              "Export GPX" (%key "x")))
-      (haml (:button.routes-button ([type "button"] [tabindex "-1"] [disabled] [title "There is no whole line to export yet"])
-              "Export GPX"))))
+      (haml (:a.routes-button.routes-export ([href %gpx-source] [download (string-append (%get %summary 'title) ".gpx")]
+                                             [title "Download the route as GPX  x writes it to a file"] [aria-label "Export GPX"])
+              (%draw-export-label) (%key "x")))
+      (haml (:button.routes-button.routes-export ([type "button"] [tabindex "-1"] [disabled] [title "There is no whole line to export yet"]
+                                                  [aria-label "Export GPX"])
+              (%draw-export-label)))))
 
 (define (%draw-head)
   (haml (:header.routes-head ([contenteditable %not-text])

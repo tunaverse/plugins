@@ -192,6 +192,7 @@
   }
 
   .routes-acts { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-block-start: 0.5rem; align-items: center; }
+  .routes-export-icon { display: none; }
   .routes-head p { margin-block: 0.125rem 0.75rem; }
   .routes-head .routes-acts { margin: 0; }
 
@@ -548,7 +549,9 @@
     .routes-plan .routes-head kbd,
     .routes-plan .routes-how kbd { display: none; }
     .routes-plan .routes-side .routes-how button.routes-button { padding-inline: 0.625rem; }
-    .routes-head .routes-acts:not([data-viewing]) > .routes-button:nth-child(n + 2) { display: none; }
+    .routes-plan .routes-head .routes-acts:not([data-viewing]) > .routes-export { inline-size: var(--routes-control); padding: 0; justify-content: center; }
+    .routes-head .routes-acts:not([data-viewing]) .routes-export-text { display: none; }
+    .routes-head .routes-acts:not([data-viewing]) .routes-export-icon { display: inline-flex; }
     /* A saved route is downloaded to the phone and copied from here alone. */
     .routes-head .routes-acts[data-viewing] { grid-area: 3 / 1 / 4 / 3; flex-wrap: wrap; margin-block-start: 0.5rem; }
     .routes-plan h1 { font-size: 1.125rem; line-height: 1.375rem; }
