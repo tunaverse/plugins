@@ -372,7 +372,7 @@
 
   /* Columns of one width, so that the figures wrap by the room alone and the
      map above keeps its size when a route's numbers come. */
-  .routes-figures { display: grid; grid-template-columns: repeat(auto-fill, 7rem); gap: 0.25rem 1rem; }
+  .routes-figures { display: grid; grid-template-columns: repeat(auto-fill, 6rem); gap: 0.25rem 1rem; }
   .routes-figures > div { display: flex; flex-direction: column; }
   .routes-figures dd { font-size: 1.25rem; line-height: 1.5rem; font-weight: var(--tuna-font-weight-medium); letter-spacing: var(--tuna-letter-spacing-tight); white-space: nowrap; }
   .routes-figures dd small { margin-inline-start: 0.1875rem; font-size: var(--tuna-font-size-ui); font-weight: var(--tuna-font-weight-regular, 400); letter-spacing: 0; color: var(--tuna-text-muted); }
@@ -469,6 +469,13 @@
     gap: 0.125rem;
   }
   .routes-plan .map-controls :is(.routes-narrow, button.routes-narrow) { display: none; }
+
+  /* A map too narrow for one row of the buttons keeps what is done with the
+     whole route in the menu. */
+  @container (inline-size < 34rem) {
+    .routes-plan .map-controls :is(.routes-wide, button.routes-wide) { display: none; }
+    .routes-plan .map-controls :is(.routes-narrow, button.routes-narrow) { display: inline-flex; }
+  }
 
   .routes-ask {
     grid-area: map;

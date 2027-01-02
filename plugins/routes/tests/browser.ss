@@ -366,4 +366,12 @@
   (js "document.documentElement.style.removeProperty('--tuna-border-width'); document.documentElement.style.removeProperty('--tuna-border-strong')")
   (width! 1440 900))
 
+(test "a map too narrow for a row of the buttons folds them into the menu"
+  (define (shown)
+    (js "String(['.map-controls .routes-wide', '.map-controls .routes-narrow'].map((s) => getComputedStyle(document.querySelector(s)).display !== 'none'))"))
+  (width! 800 900)
+  (check-equal? "false,true" (shown))
+  (width! 1440 900)
+  (check-equal? "true,false" (shown)))
+
 (stand-in-stop! server)
