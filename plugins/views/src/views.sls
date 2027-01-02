@@ -163,7 +163,7 @@
    cursor-record-side cursor-record-side-set! cursor-record-goal-x cursor-record-goal-x-set!
    row-landing? row-landing-position row-landing-side row-landing-goal-x
    spot-position point-of mark-of set-cursor-spots! move-point! add-cursor-at! primary-moved! mark-dirty!
-   bounds-of make-spot fold-from fold-to live-folds folds-holding open-folds! change-folds! tell-opened! replace-folds-in! narrow-view! widen-view! stop-after stop-before
+   bounds-of make-spot stop-within fold-from fold-to live-folds folds-holding open-folds! change-folds! tell-opened! replace-folds-in! narrow-view! widen-view! stop-after stop-before
    set-view-option! remove-view-option! own-option? replace-own-option! state-entry view-record-states view-record-states-set!
    place-view! draw-view current-context context-view context-client in-line? make-context children-html drawing? own-element
    claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill note-withdrawn after-batch view-facts pointer-item posn-of-item listed-preview-kind input-endpoint note-receipt posn-keymaps forget-client!
@@ -7292,11 +7292,14 @@
           (or (followed b (receipt-version r) (fx+ (receipt-start r) offset) end?)
               "the text it names has changed"))))
 
-  (define (input-endpoint v c at endpoint end? gone)
+  (define (input-endpoint v c at endpoint end? gone stopless)
     (let ([sm (and (string? at) (read-marks (vector at)))] [b (bound-buffer v)])
       (define (placed p)
         (let-values ([(lo hi) (bounds-of v)])
-          (if (and (fx<= lo p hi) (fx= p (buffers:stop b p))) p (gone "it names no place a cursor stands"))))
+          (cond
+            [(not (fx<= lo p hi)) (gone "it names no place a cursor stands")]
+            [(eqv? p (buffers:stop b p)) p]
+            [else (stopless b lo hi p)])))
       (cond
         [(not (or (caret-endpoint? endpoint) (inserted-endpoint? endpoint)))
          "the page could not name the place in the text it showed"]
@@ -8283,11 +8286,12 @@
   (check-view 'views:view-mark view)
   (view-mark-text view))
 
-(define (%input-position who view item endpoint end? gone)
+(define (%input-position who view item endpoint end? gone stopless)
   (check-view who view)
   (unless (and (list? item) (for-all pair? item))
     (assertion-violation who "not an item" item))
-  (let ([p (input-endpoint view (web:current-client) (cdr (or (assoc "view" item) '(#f . #f))) endpoint end? gone)])
+  (let ([p (input-endpoint view (web:current-client) (cdr (or (assoc "view" item) '(#f . #f))) endpoint end? gone
+             (or stopless (lambda (b lo hi p) (gone "it names no place a cursor stands"))))])
     (if (string? p)
         (web:refuse-input who p)
         p)))
@@ -8297,13 +8301,19 @@
 (define (input-position view item endpoint end?)
   (unless (boolean? end?)
     (assertion-violation 'views:input-position "not a boolean" end?))
-  (%input-position 'views:input-position view item endpoint end? values))
+  (%input-position 'views:input-position view item endpoint end? values #f))
 
 ;; A key typed behind a command runs where that command left point, so
 ;; text typed at a caret whose place went meanwhile goes there too, but
 ;; not into another buffer, which the user has not seen.
 (define (typed-position view item endpoint)
-  (%input-position 'views:typed-position view item endpoint #f (lambda (why) (point view))))
+  (%input-position 'views:typed-position view item endpoint #f (lambda (why) (point view)) #f))
+
+;; A finger puts the browser's caret in any text it taps, and a refusal
+;; would drop what is typed next.
+(define (selected-position view item endpoint)
+  "Returns the position a page's moved selection names, as views:input-position does, except that a place where no cursor stands gives the nearest where one does, as a press there."
+  (%input-position 'views:selected-position view item endpoint #f values stop-within))
 
 ;; Asked only of a command in the previews table, or in the place of
 ;; REPLACED, one in it, where keys:remap! put it there.

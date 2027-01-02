@@ -757,7 +757,7 @@
                   (cdp! "Input.insertText" '("text" . "word"))
                   (release!)
                   (quiet!)))])
-    (check-equal? '((views:input-position "the text it names has changed") (editing:edit-input "the text the cursor was put in has changed")) told))
+    (check-equal? '((views:selected-position "the text it names has changed") (editing:edit-input "the text the cursor was put in has changed")) told))
   (check-equal? "HELLO\nlast\n" (text)))
 
 (test "a screen puts the caret beside an escape in text, never in the escape"

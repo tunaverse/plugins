@@ -2730,8 +2730,8 @@
       (web:refuse-input 'editing:select-input "a selection moved in a view that takes no typing"))
     ;; Noted first, as a refusal leaves here.
     (%note-unplaced! client (%caret-at item (cdr (or (assoc "head" item) '(#f . #f)))))
-    (let ([anchor (views:input-position view item (cdr (or (assoc "anchor" item) '(#f . #f))) #f)]
-          [head (views:input-position view item (cdr (or (assoc "head" item) '(#f . #f))) #f)])
+    (let ([anchor (views:selected-position view item (cdr (or (assoc "anchor" item) '(#f . #f))))]
+          [head (views:selected-position view item (cdr (or (assoc "head" item) '(#f . #f))))])
       (hashtable-delete! %unplaced client)
       (views:call-selecting-by-finger view
         (lambda () (views:call-with-view view (lambda () (keys:run-as-input client %select-input view anchor head))))))))

@@ -106,7 +106,7 @@
     (define (refused! . item) (messages (lambda () (web:post-input! (test-user:client) (cons (cons "view" mark) item)) (test-user:settle))))
     (buffers:replace! (views:buffer (view)) 7 12 "WORLD")
     (views:set-point! (view) 1)
-    (check-equal? '((views:input-position "the text it names has changed"))
+    (check-equal? '((views:selected-position "the text it names has changed"))
       (refused! '("type" . "select") (cons "anchor" (end 9)) (cons "head" (end 9))))
     (let ([n 0])
       (define plain (tables:ref web:input-handlers "edit"))
