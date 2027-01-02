@@ -199,10 +199,13 @@
     (check-equal? "Ride" (field 'name (routes/model:summary)))
     (let ([copy (routes/model:copy! id)])
       (routes/model:delete! id)
-      (check-equal? '("Ride, copy") (map (lambda (r) (field 'name r)) (routes/model:saved)))
+      (check-equal? '("Ride copy") (map (lambda (r) (field 'name r)) (routes/model:saved)))
       (check-equal? (list id) (map (lambda (r) (field 'id r)) (routes/model:deleted)))
       (routes/model:restore! id)
       (check-equal? 2 (length (routes/model:saved)))
+      (let ([second (routes/model:copy! id)])
+        (check-equal? '("Ride copy" "Ride copy 2") (list-sort string<? (filter (lambda (n) (not (equal? n "Ride"))) (map (lambda (r) (field 'name r)) (routes/model:saved)))))
+        (routes/model:delete! second))
       (routes/model:delete! copy))))
 
 (test "the draft and its stretches are kept at once, so a restart finds them"

@@ -530,29 +530,29 @@
   (let ([summary (routes/model:summary)])
     (if (or (%get summary 'id) (null? (%get summary 'points)))
         (begin (routes/model:save!) (ask:message "Saved"))
-        (%ask-route-name! "Save the route" routes/model:save-as! "Saved ~a"))))
+        (%ask-route-name! "Save the route" routes/model:save-as! "Saved ~a" (%get summary 'title)))))
 
 (define (%read-name question)
   (let ([title (%get (routes/model:summary) 'title)])
     (ask:line (format "~a (default ~a): " question title) title)))
 
-(define (%ask-route-name! title keep done)
-  (let ([current (%get (routes/model:summary) 'title)])
-    (%ask-name! 'route title current
-      (lambda (name)
-        (let ([name (or name current)])
-          (keep name)
-          (ask:message (format done name)))))))
+(define (%ask-route-name! title keep done current)
+  (%ask-name! 'route title current
+    (lambda (name)
+      (let ([name (or name current)])
+        (keep name)
+        (ask:message (format done name))))))
 
 (commands:define-command (save-as)
   "Asks a name and saves the route as a new one."
   (%planning 'routes:save-as)
-  (%ask-route-name! "Save a copy" routes/model:save-as! "Saved ~a"))
+  (%ask-route-name! "Save a copy" routes/model:save-as! "Saved ~a"
+    (routes/model:copy-name (%get (routes/model:summary) 'title))))
 
 (commands:define-command (rename)
   "Asks the route's name."
   (%planning 'routes:rename)
-  (%ask-route-name! "Rename the route" routes/model:set-name! "Renamed to ~a"))
+  (%ask-route-name! "Rename the route" routes/model:set-name! "Renamed to ~a" (%get (routes/model:summary) 'title)))
 
 (define (%gpx-path title)
   (let* ([name (string-append (list->string (map (lambda (c) (if (char=? c #\/) #\- c)) (string->list title))) ".gpx")]

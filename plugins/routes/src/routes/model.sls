@@ -829,10 +829,18 @@
   (when (equal? (state-id %state) id)
     (%saved-as! %state id name)))
 
+(define (copy-name name)
+  "Returns NAME followed by copy, and by the first number from 2 where a saved route has that already."
+  (let ([taken (map (lambda (route) (cdr (assq 'name route))) (saved))])
+    (let next ([n 2] [copy (format "~a copy" name)])
+      (if (member copy taken)
+          (next (+ n 1) (format "~a copy ~a" name n))
+          copy))))
+
 (define (copy! id . name)
-  "Copies the saved route ID as NAME and returns the copy's id."
+  "Copies the saved route ID as NAME, or as routes/model:copy-name makes one of its own, and returns the copy's id."
   (%check-saved 'routes/model:copy! id)
-  (routes/store:copy-route! id (if (pair? name) (car name) (format "~a, copy" (cdr (assq 'name (routes/store:summary id)))))))
+  (routes/store:copy-route! id (if (pair? name) (car name) (copy-name (cdr (assq 'name (routes/store:summary id)))))))
 
 (define (delete! id)
   "Deletes the saved route ID; routes/model:restore! brings it back."

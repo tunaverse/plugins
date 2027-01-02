@@ -122,6 +122,8 @@
     (test-runner:wait-until (lambda () (equal? (reverse before) (positions))))))
 
 (test "on a phone what a search finds is brought up under the map"
+  (routes/model:wait)
+  (drawn!)
   (let-values ([(x y) (centre "document.querySelector('.routes-search')")])
     (tap! x y))
   (wait "Boolean(document.querySelector('.routes-search[data-editing]'))")
