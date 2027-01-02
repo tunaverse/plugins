@@ -975,72 +975,102 @@
   (let ([sport (and type (string->symbol (string-downcase type)))])
     (if (memq sport sports) sport (state-sport %state))))
 
+;; A file this planner wrote gives its points back; another gets its line's
+;; bends as points, and its waypoints as their names.
 (define (%imported data)
   (let* ([line (list->vector (gpx-line data))]
          [state (empty-state (%sport-of (gpx-type data)) (state-preferences %state))]
          [state (with-state state 'name (gpx-name data) 'notes (gpx-notes data))]
-         [waypoints (gpx-waypoints data)])
-    (if (< (vector-length line) 2)
-        (let ([points (map (lambda (w) (point (position (vector-ref w 0) (vector-ref w 1)) (vector-ref w 2) (vector-ref w 3)))
-                        waypoints)])
-          (with-state state 'points points 'legs (map (lambda (p) 'routed) (if (null? points) '() (cdr points)))))
-        (let*-values ([(named) (%on-line line waypoints)]
-                      [(indices) (let unique ([sorted (list-sort < (append (list 0 (- (vector-length line) 1)) (map car named) (%anchors line)))])
-                                   (cond [(null? (cdr sorted)) sorted]
-                                         [(= (car sorted) (cadr sorted)) (unique (cdr sorted))]
-                                         [else (cons (car sorted) (unique (cdr sorted)))]))]
-                      [(longitude latitude height) (%filled-heights line)])
-          (with-state state
-            'points (map (lambda (i)
-                           (let ([w (cond [(assv i named) => cdr] [else #f])])
-                             (if w
-                                 (point (position (vector-ref w 0) (vector-ref w 1)) (vector-ref w 2) (vector-ref w 3))
-                                 (point (position (flvector-ref longitude i) (flvector-ref latitude i)) #f #f))))
-                      indices)
-            'legs (map (lambda (from to)
-                         (%keep-line! (%slice longitude from to) (%slice latitude from to) (%slice height from to)
-                           (make-vector (+ 1 (- to from)) '())))
-                    (list-head indices (- (length indices) 1)) (cdr indices)))))))
+         [waypoints (gpx-waypoints data)]
+         [plan (gpx-plan data)])
+    (define (waypoint-point w) (point (position (vector-ref w 0) (vector-ref w 1)) (vector-ref w 2) (vector-ref w 3)))
+    (define (kept indices)
+      (let-values ([(longitude latitude height) (%filled-heights line)])
+        (map (lambda (from to)
+               (%keep-line! (%slice longitude from to) (%slice latitude from to) (%slice height from to)
+                 (make-vector (+ 1 (- to from)) '())))
+          (list-head indices (- (length indices) 1)) (cdr indices))))
+    (cond
+      [plan
+       (with-state state
+         'points (map (lambda (p)
+                        (let ([name (vector-ref p 2)])
+                          (point (position (vector-ref p 0) (vector-ref p 1))
+                            (if (and name (vector-ref p 4)) (make-found-name name) name)
+                            (vector-ref p 3))))
+                   plan)
+         'legs (map (lambda (leg p) (if (vector-ref p 6) 'straight leg))
+                 (kept (map (lambda (p) (vector-ref p 5)) plan))
+                 (list-head plan (- (length plan) 1))))]
+      [(< (vector-length line) 2)
+       (let ([points (map waypoint-point waypoints)])
+         (with-state state 'points points 'legs (map (lambda (p) 'routed) (if (null? points) '() (cdr points)))))]
+      [else
+       (let* ([named (%on-line line waypoints)]
+              [indices (let unique ([sorted (list-sort < (append (list 0 (- (vector-length line) 1)) (map car named) (%anchors line)))])
+                         (cond [(null? (cdr sorted)) sorted]
+                               [(= (car sorted) (cadr sorted)) (unique (cdr sorted))]
+                               [else (cons (car sorted) (unique (cdr sorted)))]))])
+         (with-state state
+           'points (map (lambda (i)
+                          (let ([w (cond [(assv i named) => cdr] [else #f])]
+                                [p (vector-ref line i)])
+                            (if w
+                                (waypoint-point w)
+                                (point (position (vector-ref p 0) (vector-ref p 1)) #f #f))))
+                     indices)
+           'legs (kept indices)))])))
 
 (define (%read-bytes path)
   (call-with-port (open-file-input-port path) (lambda (p) (let ([b (get-bytevector-all p)]) (if (eof-object? b) #vu8() b)))))
 
 (define (import-gpx! path)
-  "Makes the GPX file at PATH the route being planned, its line kept as it came with points found on it, and its waypoints beside the line naming points where the file puts them; one undo brings back the route before."
+  "Makes the GPX file at PATH the route being planned, its line kept as it came; one undo brings back the route before. A file written here gives its planned points back; on another's line points are found, and its waypoints beside the line name points where the file puts them."
   (%ensure!)
   (let ([data (read-gpx (%read-bytes path))])
     (%change! (%imported data))
-    (when (exists (lambda (p) (eq? p 'routed)) (state-legs %state)) (wait))))
+    (when (exists symbol? (state-legs %state)) (wait))))
 
+;; The second value is where in the line each stretch begins, and then the
+;; line's last place.
 (define (%line results)
-  (let loop ([results results] [out '()])
+  (let loop ([results results] [out '()] [count 0] [begins '()])
     (if (null? results)
-        (reverse out)
+        (values (reverse out) (reverse (cons (- count 1) begins)))
         (let ([longitude (vector-ref (car results) 1)]
               [latitude (vector-ref (car results) 2)]
               [height (vector-ref (car results) 3)])
-          (let take ([i 0] [out out])
+          (let take ([i 0] [out out] [count count] [begin #f])
             (if (< i (flvector-length longitude))
                 (let ([p (vector (flvector-ref longitude i) (flvector-ref latitude i) (flvector-ref height i))])
-                  (take (+ i 1)
-                    (if (and (= i 0) (pair? out) (= (vector-ref (car out) 0) (vector-ref p 0)) (= (vector-ref (car out) 1) (vector-ref p 1)))
-                        out
-                        (cons p out))))
-                (loop (cdr results) out)))))))
+                  (if (and (= i 0) (pair? out) (= (vector-ref (car out) 0) (vector-ref p 0)) (= (vector-ref (car out) 1) (vector-ref p 1)))
+                      (take (+ i 1) out count (- count 1))
+                      (take (+ i 1) (cons p out) (+ count 1) (or begin count))))
+                (loop (cdr results) out count (cons begin begins))))))))
+
+(define (%planned state begins)
+  (if (null? (state-legs state))
+      '()
+      (map (lambda (p at leg)
+             (let ([position (point-position p)])
+               (vector (car position) (cdr position) (point-name p) (point-note p) (point-found? p) at (eq? leg 'straight))))
+        (state-points state) begins (append (state-legs state) (list #f)))))
 
 (define (%gpx state results)
   (and (for-all %done? results)
-       (gpx-text (%title state results) (state-notes state)
-         (symbol->string (state-sport state)) (%line results)
-         (filter values
-           (map (lambda (p)
-                  (and (or (point-name p) (point-note p))
-                       (let ([at (point-position p)]) (vector (car at) (cdr at) (point-name p) (point-note p)))))
-             (state-points state)))
-         (gpx-as))))
+       (let-values ([(line begins) (%line results)])
+         (gpx-text (%title state results) (state-notes state)
+           (symbol->string (state-sport state)) line
+           (filter values
+             (map (lambda (p)
+                    (and (or (point-name p) (point-note p))
+                         (let ([at (point-position p)]) (vector (car at) (cdr at) (point-name p) (point-note p)))))
+               (state-points state)))
+           (%planned state begins)
+           (gpx-as)))))
 
 (define (gpx . id)
-  "Returns the route, or the saved route ID, as GPX text: its line with heights, as a track or, by routes/model:gpx-as, a route, and its named points; #f while a stretch has no way."
+  "Returns the route, or the saved route ID, as GPX text: its line with heights, as a track or, by routes/model:gpx-as, a route, its named points as waypoints, and in an extension all its planned points; #f while a stretch has no way."
   (let-values ([(state results) (%reading 'routes/model:gpx (and (pair? id) (car id)))])
     (%gpx state results)))
 

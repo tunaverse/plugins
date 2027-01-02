@@ -247,6 +247,36 @@
     (check (routes/model:undo!))
     (check-equal? '() (positions))))
 
+(test "a file the planner wrote gives the same plan back, and one whose line has changed since does not"
+  (define path (string-append (getenv "TMPDIR") "/plan.gpx"))
+  (define (plan)
+    (list (positions) (names) (map (lambda (p) (field 'note p)) (routes/model:points))
+      (map (lambda (k) (eq? k 'straight)) (kinds)) (field 'sport (routes/model:summary))))
+  (define (text) (call-with-input-file path get-string-all))
+  (routes/model:plan! (list a b c d a) 'running)
+  (routes/model:name-point! 1 "Ford & <stile>")
+  (routes/model:note-point! 2 "Gate > here")
+  (routes/model:set-straight! 2 #t)
+  (routes/model:wait)
+  (let ([before (plan)])
+    (routes/model:export-gpx! path)
+    (routes/model:plan! (list c d) 'gravel)
+    (routes/model:import-gpx! path)
+    (check-equal? before (plan))
+    ;; Written again, then changed as another program might.
+    (routes/model:export-gpx! path)
+    (let ([written (text)])
+      (call-with-output-file path
+        (lambda (p)
+          (let* ([tag "</trkseg>"]
+                 [at (let find ([i 0]) (if (string=? tag (substring written i (+ i (string-length tag)))) i (find (+ i 1))))])
+            (put-string p (substring written 0 at))
+            (put-string p "<trkpt lat=\"40.001\" lon=\"-105.25\"/>")
+            (put-string p (substring written at (string-length written)))))
+        'truncate))
+    (routes/model:import-gpx! path)
+    (check-equal? '(-105.25 . 40.001) (car (last-pair (positions))))))
+
 (test "a waypoint beside an imported line is a named point where the file puts it, so that one up to 250 m from its way comes back"
   (define path (string-append (getenv "TMPDIR") "/beside.gpx"))
   (call-with-output-file path

@@ -1,7 +1,7 @@
 (library (routes state)
   (export sports empty-state state-sport state-preferences state-name state-notes state-id state-points state-legs
           state-lineage
-          with-state position point point-position point-name point-note point-with point-end? point-ending make-found-name found-name?
+          with-state position point point-position point-name point-note point-with point-found? point-end? point-ending make-found-name found-name?
           given? given-id stretch-keys stretch-ends
           append-point insert-point extend move-point delete-points reorder-point reverse-route close-loop out-and-back
           set-start set-straight)
@@ -60,6 +60,7 @@
     (list->vector
       (append (list (vector-ref p 0) (vector-ref p 1) name note)
         (if (equal? name (point-name p)) (%flags p) (remq 'found (%flags p))))))
+  (define (point-found? p) (and (memq 'found (%flags p)) #t))
   (define (point-end? p) (and (memq 'end (%flags p)) #t))
   (define (point-ending p) (list->vector (append (vector->list p) '(end))))
 
@@ -122,7 +123,7 @@
       (with-state s
         'points (map (lambda (p k)
                        (if (memv k moved)
-                           (let ([v (vector-copy (if (memq 'found (%flags p)) (point-with p #f (point-note p)) p))])
+                           (let ([v (vector-copy (if (point-found? p) (point-with p #f (point-note p)) p))])
                              (vector-set! v 0 (car at))
                              (vector-set! v 1 (cdr at))
                              v)
