@@ -405,7 +405,7 @@
 (tables:define-table %scrim-keys)
 
 (define (%draw-root node view)
-  (haml (:div.transient-menu
+  (haml (:div.transient-menu ([data-at-place (and (document:node-attribute node 'at-place #f) "true")])
           (when (document:node-attribute node 'scrim #f)
             (:div.transient-scrim ([data-tuna-at (views:keymap-mark %scrim-keys)])))
           (views:draw-children view node))))
@@ -691,8 +691,12 @@
                                  (cons (%entry-atom (list (cons 'key (caar bs)) (cons 'description (%binding-description (cdar bs)))))
                                        acc))]))])
             ;; Only a menu at the pointer is drawn as a sheet, over a page it
-            ;; darkens.
-            (values (apply %root (let ([place (%showing-place s)]) (if (and place (%place-posn place)) '((scrim . #t)) '()))
+            ;; darkens. A press outside a menu at a place only closes it, but
+            ;; not while one of its commands asks something, which a press
+            ;; may answer.
+            (values (apply %root (let ([place (%showing-place s)])
+                                   (append (if (and place (%place-posn place)) '((scrim . #t)) '())
+                                           (if (and place (not (%running?))) '((at-place . #t)) '())))
                       (append (if title
                                   (list (%title (cons (cons 'text title) (if subtitle (list (cons 'subtitle subtitle)) '()))))
                                   '())
@@ -993,6 +997,10 @@
   "Closes every menu."
   (%close-all!))
 
+;; The page's own word of a press it kept from everything else.
+(define (%dismissed client item)
+  (unless (%running?) (%close-all!)))
+
 (commands:define-command (%keep-prefix)
   "Keeps the prefix argument for the click that follows a press on an entry."
   (keys:set-prefix-argument! (commands:prefix-argument)))
@@ -1053,6 +1061,8 @@
 (tables:set! commands:command-modes %keep-prefix '())
 (tables:set! commands:command-modes %dismiss '())
 (tables:set! web:stylesheets 'transient "transient/transient.css")
+(tables:set! web:scripts 'transient "transient/transient.js")
+(tables:set! web:input-handlers "transient-dismiss" %dismissed)
 (hooks:add! keys:find-keymaps %keymaps -50)
 (hooks:add! commands:before-command %leave)
 (hooks:add! buffers:kill-queries %keep-buffer)

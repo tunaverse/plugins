@@ -30,6 +30,9 @@
   (set! pressed (keys:event-start event))
   (transient:call-at pressed show!))
 
+(commands:define-command (menu-at-place) "Shows the menu at the start of the view's buffer."
+  (transient:call-at (layout:selected-view) 0 show!))
+
 (commands:define-command (pick) "Counts a click." (set! clicks (+ clicks 1)))
 
 (commands:define-command (menu-at-point) "Shows the menu with no pointer to open it at." (show!))
@@ -42,6 +45,7 @@
 (keys:bind! presses "<mouse-1>" pick)
 (keys:bind! keys:global "<contextmenu>" menu-at-point)
 (keys:bind! keys:global "S-<f10>" menu-at-point)
+(keys:bind! keys:global "C-c C-m" menu-at-place)
 
 (buffers:define-kind ground (content atom)
   (draw (lambda (node view)
@@ -137,12 +141,38 @@
   (await 0)
   (check-equal? '(remove) chosen))
 
-(test "a left click elsewhere closes the menu and does what it does"
-  (open-at! 300 200)
+(define (touch! type points)
+  (cdp "Input.dispatchTouchEvent"
+    (list (cons "type" type) (cons "touchPoints" (apply vector (map (lambda (p) (list (cons "x" (car p)) (cons "y" (cdr p)))) points))))))
+
+(test "a left click or a tap elsewhere only closes the menu, and the next one acts"
+  (for-each
+    (lambda (press!)
+      (open-at! 300 200)
+      (let ([had clicks])
+        (press!)
+        (await 0)
+        (check-equal? had clicks)
+        (press!)
+        (test-runner:wait-until (lambda () (settle!) (= (+ had 1) clicks)))))
+    (list (lambda () (click! 800 500 "left" 1))
+          (lambda () (touch! "touchStart" '((800 . 500))) (touch! "touchEnd" '())))))
+
+(test "a menu at a position in a view is closed by a click elsewhere, which does no more"
+  (test-browser:press! page "C-c C-m")
+  (await 1)
   (let ([had clicks])
     (click! 800 500 "left" 1)
     (await 0)
-    (check-equal? (+ had 1) clicks)))
+    (check-equal? had clicks)))
+
+(test "a menu in the middle is left by a click elsewhere, which acts"
+  (test-browser:press! page "S-<f10>")
+  (await 1)
+  (let ([had clicks])
+    (click! 800 500 "left" 1)
+    (await 0)
+    (test-runner:wait-until (lambda () (settle!) (= (+ had 1) clicks)))))
 
 (test "a right press elsewhere leaves one menu, there"
   (open-at! 300 200)

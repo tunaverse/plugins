@@ -232,6 +232,24 @@
   (test-runner:wait-until (lambda () (equal? "Old The Royal Arch" (field 'name (car (routes/model:points))))))
   (check-equal? "water" (field 'note (car (routes/model:points)))))
 
+(test "a press on the map that closes a point's menu adds no point, with one-click adding or without"
+  (plan! a b c)
+  (for-each
+    (lambda (one-click?)
+      (unless (eq? one-click? (routes/page:one-click?))
+        (test-browser:press! page "A")
+        (applied!))
+      (let-values ([(x y) (pin 2)])
+        (right-click-at! x y))
+      (menu-opens! "Delete")
+      (let-values ([(x y) (center "document.querySelector('tuna-map')")])
+        (click-at! (+ x 300) y))
+      (menu-closed!)
+      (routes/model:wait)
+      (applied!)
+      (check-equal? (list a b c) (positions)))
+    '(#t #f)))
+
 (test "marking every pin of a loop and deleting asks first, as the route would be left empty"
   (plan! a b c)
   (routes/model:close-loop!)

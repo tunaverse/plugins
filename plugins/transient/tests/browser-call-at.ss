@@ -155,9 +155,11 @@
   (resize! 1280 800)
   (open-at! 3 10)
   (check-equal? 1 (popups))
-  (test-browser:click! page (list-ref (query ".line") 25))
-  (settle!)
-  (check-equal? 0 (popups)))
+  ;; The press posts no pointer item, which test-browser:click! waits for.
+  (let ([point (views:point v)])
+    (test-browser:call (lambda () (element-click! (list-ref (query ".line") 25))))
+    (test-runner:wait-until (lambda () (settle!) (= 0 (popups))))
+    (check-equal? point (views:point v))))
 
 (commands:define-command (show-at-start) "Shows the menu at the start of the text." (transient:call-at v 1 (lambda () (transient:show! menu))))
 
