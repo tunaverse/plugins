@@ -388,11 +388,12 @@ function runsOf(features, specks, changed) {
   const runs = [];
   done.forEach((one, i) => {
     const { colour, dimmed } = looks[i];
+    const { dashed } = one.properties;
     const faded = changed(one.properties);
     const last = runs.at(-1);
-    if (last && last.properties.colour === colour && last.properties.dimmed === dimmed && last.properties.faded === faded && goesOn(last, one)) {
+    if (last && last.properties.colour === colour && last.properties.dimmed === dimmed && last.properties.faded === faded && last.properties.dashed === dashed && goesOn(last, one)) {
       last.geometry.coordinates.push(...one.geometry.coordinates.slice(1));
-    } else runs.push(feature("LineString", [...one.geometry.coordinates], { ...(colour ? { colour } : {}), dimmed, faded }));
+    } else runs.push(feature("LineString", [...one.geometry.coordinates], { ...(colour ? { colour } : {}), dimmed, faded, dashed }));
   });
   return collection(runs);
 }
@@ -448,6 +449,8 @@ const peakLayer = (colour, halo, units) => ({
   paint: { "text-color": colour, "text-halo-color": halo, "text-halo-width": 1.25 },
 });
 
+const runPaint = (c) => ({ "line-color": ["coalesce", ["get", "colour"], c.track], "line-width": stretchWidth(1), "line-opacity": ["case", ["get", "dimmed"], 0.22, ["get", "faded"], 0.3, 1] });
+
 // While a drag is drawn FADED, the legs it would change stand back. Round
 // ends would lie over each other there and show as beads.
 const lineLayers = (c, faded, dimming) => [
@@ -456,9 +459,11 @@ const lineLayers = (c, faded, dimming) => [
     id: "map-line",
     type: "line",
     source: "map-runs",
+    filter: ["!", ["get", "dashed"]],
     layout: { "line-join": "round", "line-cap": faded || dimming ? "butt" : "round" },
-    paint: { "line-color": ["coalesce", ["get", "colour"], c.track], "line-width": stretchWidth(1), "line-opacity": ["case", ["get", "dimmed"], 0.22, ["get", "faded"], 0.3, 1] },
+    paint: runPaint(c),
   },
+  { id: "map-line-dashed", type: "line", source: "map-runs", filter: ["get", "dashed"], layout: { "line-join": "round" }, paint: { ...runPaint(c), "line-dasharray": [1.6, 1.1] } },
   { id: "map-tail", type: "line", source: "map-stretches", filter: ["==", ["get", "state"], "tail"], paint: { "line-color": c.track, "line-width": width(0.6), "line-dasharray": [2, 1.5] } },
   { id: "map-waiting", type: "line", source: "map-stretches", filter: ["==", ["get", "state"], "waiting"], paint: { "line-color": c.track, "line-width": stretchWidth(0.75), "line-dasharray": [1.5, 1.2] } },
   { id: "map-failed-casing", type: "line", source: "map-stretches", filter: ["==", ["get", "state"], "failed"], paint: { "line-color": c.casing, "line-width": stretchWidth(1.5) } },
@@ -578,7 +583,9 @@ function styleOf({ background, data, c, asked: { shares, stretch } = {}, ground 
   const halo = picture ? c.aerialHalo : c.land;
   // The faded casing goes first, under the casing of what stays.
   const done = stretches.filter((stretched) => stretched.properties.state === "done");
-  const whole = [true, false].flatMap((faded) => joined(done.filter((one) => changed(one.properties) === faded)).map((line) => feature("LineString", line, { faded })));
+  // A casing under a dashed line would fill its gaps.
+  const solid = done.filter((one) => !one.properties.dashed);
+  const whole = [true, false].flatMap((faded) => joined(solid.filter((one) => changed(one.properties) === faded)).map((line) => feature("LineString", line, { faded })));
   return {
     version: 8,
     ...(background?.glyphs ? { glyphs: background.glyphs } : {}),
@@ -931,6 +938,7 @@ rocket("tuna-map", {
           properties: {
             from,
             to,
+            dashed: one.properties.dashed === true,
             state: state ?? "done",
             dimmed: props.out !== "" && kind !== props.out,
             ...(hue ? { colour: hueOf.get(hue) } : {}),

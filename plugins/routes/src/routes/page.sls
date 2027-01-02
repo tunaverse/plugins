@@ -637,7 +637,8 @@
         ;; lines before them.
         (append (map (lambda (l)
                        (let-values ([(from to kind places samples) (apply values l)])
-                         (map:stretch from to kind places)))
+                         ((if (eq? (%get (list-ref %stretches from) 'kind) 'straight) map:dashed-stretch map:stretch)
+                           from to kind places)))
                   %lines)
           (%tails points))))
   (map:set-points! %map (%pins points))

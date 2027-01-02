@@ -9,7 +9,7 @@ A map in any buffer: tracks, lines, points, a marker and layers of shapes, over 
 | Procedure | |
 |---|---|
 | `(map:set-tracks! m tracks)` | Recorded tracks, each `(map:track stretches)`, a list of lists of places |
-| `(map:set-stretches! m stretches)` | Lines, each `(map:stretch from to kind places)`: `from` and `to` are the keys of the points it joins, or `#f`; `kind` is a kind's name, `'waiting` (dashed), `'failed` (red), `'tail` (a thin dashed line that joins a mark to what it is off, and takes no press) or `#f` |
+| `(map:set-stretches! m stretches)` | Lines, each `(map:stretch from to kind places)`: `from` and `to` are the keys of the points it joins, or `#f`; `kind` is a kind's name, `'waiting` (dashed), `'failed` (red), `'tail` (a thin dashed line that joins a mark to what it is off, and takes no press) or `#f`. `(map:dashed-stretch from to kind places)` draws the line dashed |
 | `(map:set-kinds! m kinds)` | The hue of each kind, such as `'(("Gravel" . amber) ("Unknown" . none))` |
 | `(map:bring-out! m kind)` | Dims the stretches of every other kind; `#f` none |
 | `(map:set-line-details! m details)` | A list of `arrows` and `distances` |

@@ -234,6 +234,15 @@
   ;; A camera that says to fit would show the world, with nothing to fit.
   (check (> (js "JSON.parse(document.querySelector('tuna-map').getAttribute('camera')).zoom ?? 0") 10)))
 
+(test "a straight stretch is sent to the map to be drawn dashed, and a routed one solid"
+  (plan! a b c)
+  (routes/model:set-straight! '(1) #t)
+  (routes/model:wait)
+  (wait "Boolean(document.querySelector('.routes-points li[data-straight]'))")
+  (applied!)
+  (check-equal? "false,true"
+    (js "fetch(document.querySelector('tuna-map').getAttribute('stretches')).then((r) => r.json()).then((d) => String([...new Map(d.features.filter((f) => f.properties.state === null).map((f) => [f.properties.from, f.properties.dashed]))].map(([, dashed]) => dashed)))")))
+
 (define (double-click-at! x y)
   (move! x y #f)
   (for-each

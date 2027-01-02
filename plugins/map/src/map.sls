@@ -30,7 +30,7 @@
 
 (define-record-type (%stretch %make-stretch %stretch?)
   (sealed #t)
-  (fields from to kind coordinates))
+  (fields from to kind coordinates dashed))
 
 (define-record-type (%pin %make-pin %pin?)
   (sealed #t)
@@ -236,14 +236,21 @@
 
 (define %states '(waiting failed tail))
 
-(define (stretch from to kind places)
+(define (%new-stretch who from to kind places dashed)
   (unless (and (or (not from) (%key? from)) (or (not to) (%key? to)))
-    (assertion-violation 'map:stretch "not a point's key or #f" from to))
+    (assertion-violation who "not a point's key or #f" from to))
   (unless (or (not kind) (string? kind) (memq kind %states))
-    (assertion-violation 'map:stretch "not a kind's name, waiting, failed, tail or #f" kind))
+    (assertion-violation who "not a kind's name, waiting, failed, tail or #f" kind))
   (unless (and (list? places) (>= (length places) 2) (for-all %place? places))
-    (assertion-violation 'map:stretch "not two or more (longitude . latitude)" places))
-  (%make-stretch from to kind (map %coordinates places)))
+    (assertion-violation who "not two or more (longitude . latitude)" places))
+  (%make-stretch from to kind (map %coordinates places) dashed))
+
+(define (stretch from to kind places)
+  (%new-stretch 'map:stretch from to kind places #f))
+
+(define (dashed-stretch from to kind places)
+  "Returns a stretch as map:stretch does, drawn dashed in its kind's colour, as one that follows no way."
+  (%new-stretch 'map:dashed-stretch from to kind places #t))
 
 (define (%stretch-json s)
   (let ([kind (%stretch-kind s)])
@@ -252,6 +259,7 @@
             (list (cons "from" (or (%stretch-from s) 'null))
                   (cons "to" (or (%stretch-to s) 'null))
                   (cons "kind" (if (string? kind) kind 'null))
+                  (cons "dashed" (%stretch-dashed s))
                   (cons "state" (if (symbol? kind) (symbol->string kind) 'null))))
           (cons "geometry"
             (list (cons "type" "LineString")
