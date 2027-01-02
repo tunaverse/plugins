@@ -194,7 +194,7 @@
 
 (define (%draw-head)
   (haml (:header.routes-head ([contenteditable %not-text])
-          (:h1 (%get %summary 'title))
+          (:h1 ([title (%get %summary 'title)]) (%get %summary 'title))
           (:p.routes-muted
             (cond [(and %viewing %changed-at) (string-append "Saved on " (%date-text %changed-at))]
                   [(not (%get %summary 'id)) "Draft, kept as you go"]

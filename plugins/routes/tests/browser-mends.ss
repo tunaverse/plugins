@@ -470,6 +470,16 @@
     (heading-says "Draft, kept as you go")
     (check-equal? #f (routes/page:viewing))))
 
+(test "the search field stays where it is when a long name comes to the route"
+  (plan! a b)
+  (let* ([search-top (lambda () (js "document.querySelector('.routes-search').getBoundingClientRect().top"))]
+         [before (search-top)])
+    (routes/model:name-point! 0 "Chautauqua Ranger Cottage trailhead")
+    (routes/model:name-point! 1 "South Boulder Peak by the west ridge")
+    (wait "document.querySelector('tuna-routes h1').textContent.startsWith('Chautauqua')")
+    (applied!)
+    (check-equal? before (search-top))))
+
 (test "a search on an empty route asks for places near the middle of the map"
   (plan! a b)
   (routes/model:clear!)

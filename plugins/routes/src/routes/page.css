@@ -69,7 +69,10 @@
 
   .routes-plan :where(h1, h2, p, dl, dd, ol, ul, table) { margin: 0; padding: 0; }
   .routes-plan :where(ol, ul) { list-style: none; }
-  .routes-plan h1 { font-size: 1.25rem; line-height: 1.5rem; font-weight: var(--tuna-font-weight-semibold); letter-spacing: var(--tuna-letter-spacing-tight); text-wrap: balance; overflow-wrap: anywhere; }
+  .routes-plan h1 { font-size: 1.25rem; line-height: 1.5rem; font-weight: var(--tuna-font-weight-semibold); letter-spacing: var(--tuna-letter-spacing-tight); }
+  /* One line, as a name that grew as a way was worked out moved the search
+     field from under the pointer. */
+  .routes-head h1 { min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .routes-plan h2 { font-size: inherit; line-height: inherit; font-weight: var(--tuna-font-weight-semibold); }
   .routes-muted { color: var(--tuna-text-muted); }
   .routes-bad { color: var(--routes-failed); }
@@ -558,6 +561,9 @@
     .routes-side > .routes-form { order: 1; margin: 0.25rem 0.75rem; padding: 0.625rem 0.75rem 0.75rem; border: var(--tuna-border-width) solid var(--tuna-border-strong); }
     .routes-foot { order: 2; padding-inline-end: 4.25rem; }
     .routes-ask { order: 2; align-self: stretch; inline-size: auto; margin: 0.75rem; box-shadow: none; flex: none; }
+    /* Asked once the way is drawn, and so below the search field, which it
+       would otherwise move. */
+    .routes-plan:not([data-asking]) .routes-ask { order: 4; }
     .routes-side > .routes-points { order: 3; }
     .routes-side > .routes-how { order: 4; }
     .routes-side > .routes-lengths { padding-block-end: 1.5rem; }
