@@ -1,5 +1,6 @@
 #!tuna
-(import (tuna) (test) (test-runner) (options) (hooks) (timers) (brouter) (routes model) (routes screen) (routes store) (routes-test server))
+(import (tuna) (test) (test-runner) (options) (hooks) (timers) (brouter) (routes model) (routes screen) (routes store) (activities text)
+        (routes-test server))
 
 (define server (start-stand-in))
 (options:set! brouter:server-address (stand-in-url server))
@@ -282,6 +283,13 @@
   (routes/model:set-sport! 'gravel)
   (routes/model:wait)
   (check-equal? '() (kinds-warned)))
+
+(test "a place at the start of the route says so, and a short length reads in tens"
+  (options:set! activities/text:units 'imperial)
+  (check-equal? '("at the start" "at the start" "at 100 ft" "at 0.3 mi")
+    (map routes/screen:at-text '(0.0 29.0 31.0 500.0)))
+  (check-equal? '("0 ft" "10 ft" "10 ft" "490 ft") (map routes/screen:length-text '(0.0 1.0 3.0 150.0)))
+  (options:set! activities/text:units 'metric))
 
 (test "a route saved while a stretch is being worked out is the one on screen then, whatever is done meanwhile"
   (define moved '(-105.2912 . 40.031))

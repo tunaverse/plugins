@@ -7,9 +7,11 @@
 ;;; Texts
 
 (define (length-text metres)
-  "Returns METRES as a length the user reads: in the small unit where it is short."
+  "Returns METRES as a length the user reads: where it is short, in tens of the small unit."
   (if (< metres (* 0.1 (activities/text:length-metres)))
-      (format "~a ~a" (activities/text:count (/ metres (activities/text:height-metres))) (activities/text:height-unit))
+      (let ([n (/ metres (activities/text:height-metres))])
+        ;; No map or route is true to a foot, and a short length is not none.
+        (format "~a ~a" (activities/text:count (if (> n 0) (max 10 (* 10 (round (/ n 10)))) 0)) (activities/text:height-unit)))
       (format "~a ~a" (distance-number metres) (activities/text:length-unit))))
 
 (define (distance-number metres)
@@ -455,6 +457,10 @@
     [else
      (string-append (string (char-upcase (string-ref kind 0)))
        (list->string (map (lambda (c) (if (char=? c #\_) #\space c)) (cdr (string->list kind)))))]))
+
+(define (at-text metres)
+  "Returns where a place METRES along the route is."
+  (if (< metres 30) "at the start" (format "at ~a" (length-text metres))))
 
 (define (notes summary stretches)
   "Returns what to look out for: the points far from any way, counted in one, stretches with no way, and warnings, each a list that starts with far, failed or warning; far then has their count and whether any has a way near it."

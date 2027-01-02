@@ -360,7 +360,7 @@
      (let-values ([(tag text length at kind) (apply values note)])
        (haml (:li ([data-tuna-at (%mark (format "fit:~a:~a" at length))] [title "Show it on the map"])
                (%icon 'warning "!")
-               (:div text " for " (routes/screen:length-text length) ", " (:span.routes-muted "at " (routes/screen:length-text at)))
+               (:div text " for " (routes/screen:length-text length) ", " (:span.routes-muted (routes/screen:at-text at)))
                (when (and (not %viewing) (memq kind '(steps ferry)))
                  (%button "routes-quiet" (format "avoid:~a" (if (eq? kind 'steps) 'steps 'ferries))
                    "Choose ways without them" "Avoid")))))]))
