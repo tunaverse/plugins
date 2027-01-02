@@ -1,6 +1,6 @@
 #!tuna
 (plugin (calendar setup))
-(import (calendar store) (calendar accounts) (calendar caldav) (calendar sync) (calendar event) (calendar confirm) (calendar on-thread)
+(import (calendar store) (calendar accounts) (calendar caldav) (calendar sync) (calendar event) (calendar confirm) (calendar on-thread) (on-thread)
         (buffers) (document) (views) (modes) (layout) (icons) (ask) (haml) (tables) (hooks) (options))
 
 (define %self (current-owner))
@@ -394,7 +394,7 @@
       (calendar/on-thread:after
         (lambda ()
           (set! result
-            (calendar/on-thread:call
+            (on-thread:call
               (lambda ()
                 (guard (c [(calendar/caldav:failure? c) c])
                   (let-values ([(home addresses calendars) (calendar/caldav:discover session (%card-record-url card))])

@@ -1,6 +1,6 @@
 #!tuna
 (plugin (activities store))
-(import (tables) (hooks) (plugins) (activities on-thread) (rename (activities figures) (no-times figures:no-times)) (activities matching) (sqlite) (digest) (only (host) host-sync-file!)
+(import (tables) (hooks) (plugins) (on-thread) (rename (activities figures) (no-times figures:no-times)) (activities matching) (sqlite) (digest) (only (host) host-sync-file!)
         (only (datetime) make-instant instant->zoned-date-time fixed-time-zone local-time-zone))
 
 (tables:define-table formats
@@ -388,7 +388,7 @@
   (with-mutex %write-mutex
     (sqlite-call-with-transaction db thunk (sqlite-transaction-mode immediate))))
 
-(define (%call thunk) (activities/on-thread:call (lambda () (call-with-connection thunk))))
+(define (%call thunk) (on-thread:call (lambda () (call-with-connection thunk))))
 
 (define (%spawn-changed! ids)
   (unless (null? ids) (spawn-task (lambda (restore) (changed ids)))))

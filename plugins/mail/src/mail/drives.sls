@@ -1,6 +1,6 @@
 #!tuna
 (plugin (mail drives))
-(import (mail on-thread) (processes)
+(import (on-thread) (processes)
         (only (host) host-file-system-space file-system-space-available host-user-name))
 
 (define-record-type (%drive %make-drive drive?)
@@ -61,11 +61,11 @@
 
 (define (writable? path)
   (unless (string? path) (assertion-violation 'mail/drives:writable? "not a path" path))
-  (mail/on-thread:call (lambda () (%writable? (%existing path)))))
+  (on-thread:call (lambda () (%writable? (%existing path)))))
 
 (define (of path)
   (unless (string? path) (assertion-violation 'mail/drives:of "not a path" path))
-  (let ([found (%df (mail/on-thread:call (lambda () (%existing path))))]) (and (pair? found) (car found))))
+  (let ([found (%df (on-thread:call (lambda () (%existing path))))]) (and (pair? found) (car found))))
 
 (define (same? path other)
   (let ([a (of path)] [b (of other)]) (and a b (string=? (%drive-device a) (%drive-device b)))))
@@ -92,7 +92,7 @@
 (define (others)
   (let* ([home (of (getenv "HOME"))] [own (and home (%drive-device home))]
          [found (filter (lambda (d) (and (%holds-files? d) (not (equal? (%drive-device d) own)))) (%df))])
-    (mail/on-thread:call
+    (on-thread:call
       (lambda ()
         (define user (host-user-name (%c-getuid)))
         (fold-left
@@ -106,4 +106,4 @@
 
 (define (room path)
   (unless (string? path) (assertion-violation 'mail/drives:room "not a path" path))
-  (mail/on-thread:call (lambda () (file-system-space-available (host-file-system-space (%existing path))))))
+  (on-thread:call (lambda () (file-system-space-available (host-file-system-space (%existing path))))))

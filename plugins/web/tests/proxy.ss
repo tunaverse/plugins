@@ -75,7 +75,18 @@
     (check-raises refused-value? (options:set! web:listen-also 'here))))
 
 (test "an address that cannot be listened on is reported, and Tuna listens on 127.0.0.1 alone"
-  (let ([reported (reports-setting! web:proxy-secret-file "~/proxy-secret" web:listen-also "192.0.2.1")])
-    (check-equal? 1 (length reported))
-    (check-equal? "192.0.2.1" (car (caddr (car reported)))))
+  (let ([port (web-test/http:free-port)])
+    (options:set! web:port port web:listen-also #f web:proxy-secret-file "~/proxy-secret")
+    (test-runner:wait-until (lambda () (equal? (format "http://127.0.0.1:~a/" port) (web:url))))
+    (web-test/http:occupy! "127.0.0.2" port)
+    (let ([reported (reports-setting! web:listen-also "127.0.0.2")])
+      (check-equal? 1 (length reported))
+      (check-equal? (list "127.0.0.2" port) (list-head (caddr (car reported)) 2))))
   (check-equal? '(200 200) (list (status) (from-proxy (lambda () (status right '("host" . "tuna.example.org")))))))
+
+;; 192.0.2.1 is kept for documentation, so no machine has it. macOS cannot
+;; listen on an address before the machine has it.
+(test "an address the machine does not have yet is listened on, on Linux"
+  (check-equal? (if (memq (machine-type) '(ta6osx tarm64osx)) 1 0)
+                (length (reports-setting! web:listen-also "192.0.2.1")))
+  (check-equal? 200 (status)))

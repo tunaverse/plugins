@@ -80,10 +80,10 @@
       fd))
 
   ;; Without SO_REUSEADDR the bind fails on a port that unused-port holds.
-  (define (occupy-port! port)
+  (define (occupy-port! address port)
     (let ([fd (new-socket)])
       (reuse-address! fd)
-      (unless (and (fx= 0 (c-bind fd (address-of port) sockaddr-in-size)) (fx= 0 (c-listen fd 1)))
+      (unless (and (fx= 0 (c-bind fd (address-of address port) sockaddr-in-size)) (fx= 0 (c-listen fd 1)))
         (error 'http "cannot listen" port))
       fd))
 
@@ -711,7 +711,10 @@
              [(fx<= (caar runs) n) (loop (fx+ (cadar runs) 1) (cdr runs))]
              [else #t])))))
 
-(define (occupy! port) (occupy-port! port))
+(define occupy!
+  (case-lambda
+    [(port) (occupy! "127.0.0.1" port)]
+    [(address port) (occupy-port! address port)]))
 
 (define (free-port) (unused-port))
 

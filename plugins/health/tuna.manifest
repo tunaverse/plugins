@@ -1,0 +1,39 @@
+(library chez-datetime
+  (git "https://github.com/jaybonthius/chez-datetime.git")
+  (commit "0d9a09c8c1bd0c4395b7529d2d42d600a40177d0")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+(library chez-digest
+  (git "https://github.com/jaybonthius/chez-digest.git")
+  (commit "dc98451cd22fc2fb494e13a976736bc984f28a11")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+;; (h2o ffi) includes build/h2o/layout.ss from its own folder, so H2O's
+;; build goes there.
+(library chez-h2o
+  (git "https://github.com/jaybonthius/chez-h2o.git")
+  (commit "5d53fb4b23a904b0cef575f35a592c86a582f367")
+  (library-directories ("src" . "build/obj/src"))
+  (build "make" "-s" "h2o" "H2O_BUILD=src/h2o/build/h2o"))
+(library chez-haml
+  (git "https://github.com/jaybonthius/chez-haml.git")
+  (commit "ec84c27bc73ce1b5972279c54def256e15d86ea8")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+(library chez-html
+  (git "https://github.com/jaybonthius/chez-html.git")
+  (commit "844d5df519c3eff41cd05422b0eb7ef0343e0c9f")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+(library chez-json
+  (git "https://github.com/jaybonthius/chez-json.git")
+  (commit "64e81386f3ad2e7495c74c803278334550d904de")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+;; (sqlite shared-object) does not exist until the build generates it in
+;; build/gen, so that folder is a root beside src.
+(library chez-sqlite
+  (git "https://github.com/jaybonthius/chez-sqlite.git")
+  (commit "be7b47b6b7ceb4708abcd45da22605e2a6e32b34")
+  (library-directories ("src" . "build/obj/src") ("build/gen" . "build/obj/gen"))
+  (build "make" "-s" "sqlite"))

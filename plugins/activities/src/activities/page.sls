@@ -2,7 +2,7 @@
 (plugin (activities page))
 (import (activities store) (activities text)
         (except (drop-prefix (activities reading) activities/reading:) %scope lap)
-        (activities on-thread) (ui graph)
+        (on-thread) (ui graph)
         (map) (buffers) (document) (views) (modes) (ui) (icons) (keys) (hooks) (commands) (options) (tables) (web) (haml))
 
 (define %self (current-owner))
@@ -277,14 +277,11 @@
               (map (lambda (l) (haml (:span ([style (string-append "--activities-at:" (%percent (car l)))]) (cdr l)))) (graph-levels g)))))))
 
 (define (%draw-axis a reading axis)
-  (let ([choice (lambda (its name)
-                  (haml (:button ([type "button"] [tabindex "-1"] [aria-pressed (if (eq? its axis) "true" "false")]
-                                  [data-tuna-at (%mark (format "along:~a" its))]) name)))]
-        [sport (activities/store:activity-sport a)])
+  (let ([sport (activities/store:activity-sport a)])
     (haml (:div.activities-axis
             (:div.activities-margin
               (when (cdr (assq 'distance (graph-paths (car (reading-graphs reading)))))
-                (:span.activities-choice ([role "group"] [aria-label "Along"]) (choice 'distance "Distance") (choice 'time "Time"))))
+                (ui:choices click-keymap "Along" (format "along:~a" axis) '(("along:distance" "Distance") ("along:time" "Time")))))
             (:div.activities-plot
               (map (lambda (span)
                      (haml (:i.activities-lost ([title "No position here"] [style (format "--activities-from:~a;--activities-wide:~a" (%percent (car span)) (%percent (- (cdr span) (car span))))]))))
@@ -577,7 +574,7 @@
 
 (define (%read-activity a)
   (let ([series (activities/store:samples a)] [laps (activities/store:laps a)] [units-changes %units-changes])
-    (activities/on-thread:call
+    (on-thread:call
       (lambda ()
         (let ([reading (work-out a series laps)])
           (values reading (if (pair? (reading-track reading)) (list (map:track (reading-track reading))) '()) units-changes))))))

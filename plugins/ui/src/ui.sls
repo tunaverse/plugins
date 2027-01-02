@@ -426,6 +426,22 @@
                                [data-tuna-at (if part (views:keymap-mark keymap part) (views:keymap-mark keymap))])
              text))]))
 
+(define (choices keymap label on entries)
+  "Returns a group of buttons named LABEL, of which the one whose part is ON is pressed, or none for #f. ENTRIES are lists of a part and its text, and of a title where there is one; a click on a button runs what KEYMAP binds to it, and the part names which."
+  (unless (tables:table? keymap)
+    (assertion-violation 'ui:choices "not a keymap" keymap))
+  (unless (and (string? label) (or (not on) (string? on)))
+    (assertion-violation 'ui:choices "not a label and a part or #f" label on))
+  (unless (and (list? entries) (for-all (lambda (e) (and (list? e) (memv (length e) '(2 3)) (for-all string? e))) entries))
+    (assertion-violation 'ui:choices "not lists of a part, a text and perhaps a title" entries))
+  (haml (:span.ui-choices ([role "group"] [aria-label label])
+          (map (lambda (entry)
+                 (haml (:button ([type "button"] [tabindex "-1"] [title (and (pair? (cddr entry)) (caddr entry))]
+                                 [aria-pressed (if (equal? on (car entry)) "true" "false")]
+                                 [data-tuna-at (views:keymap-mark keymap (car entry))])
+                         (cadr entry))))
+               entries))))
+
 (define (button-row . arguments)
   (let-values ([(column items) (if (and (pair? arguments) (fixnum? (car arguments)))
                                    (values (car arguments) (cdr arguments))
@@ -2482,6 +2498,9 @@
     [(actions)
      (row (draw-actions view (cons %sample-action '())) (label (%times "Run" (document:node-attribute node 'n 0)) "ui-showcase-muted"))]
     [(keys) (row (key "C-") (key "ESC") (key "C-x C-s" "save"))]
+    [(choices)
+     (choices %sample-choice-keys "Along" (document:node-attribute node 'on "distance")
+       '(("distance" "Distance") ("time" "Time")))]
     [(field) (draw-field (label "Text" "ui-showcase-field-text") #f '())]
     [(empty-field) (draw-field (haml (:br)) "A placeholder" (cons (label "Below the field" "ui-showcase-muted") '()))]))
 
@@ -2576,6 +2595,15 @@
 
 (define-action %sample-action (title "Count a run") (icon 'add "+") (command %count-row-push))
 
+(tables:define-table %sample-choice-keys)
+
+(commands:define-command (%choose-sample [event (keys:command-event)])
+  "Presses the showcase choice that was clicked."
+  (let-values ([(v p) (posn-or-point)])
+    (let ([sample (document:token (buffers:document (views:buffer v)) p)])
+      (buffers:splice! (views:buffer v) p (document:node-end sample)
+        (document:from-datum (%helper-sample `((of . choices) (on . ,(views:posn-part (keys:event-start event))))))))))
+
 (define %short-rows
   '#(("init.ss" . "configuration") ("notes.org" . "outline") ("todo.txt" . "text") ("ui.sls" . "plugin")
      ("ui.css" . "stylesheet") ("README.md" . "markdown") ("Makefile" . "build") ("build.ss" . "scheme")))
@@ -2652,6 +2680,10 @@
     (%showcase-text '()
       "A click runs its command. In a tree's row they wait for the pointer:\n"
       (%helper-sample '((of . actions) (n . 0))) "\n")
+    (%showcase-heading '() "\nChoices: ui:choices\n")
+    (%showcase-text '()
+      "A click presses one and lets the other go:\n"
+      (%helper-sample '((of . choices))) "\n")
     (%showcase-heading '() "\nKeys: ui:key\n")
     (%showcase-text '()
       "A click types the key; ctrl goes on the next one:\n"
@@ -2903,6 +2935,9 @@
 ;; Ahead of the cursor's keymaps and the modes'.
 (hooks:add! keys:find-keymaps %tree-row-keymaps -5)
 (keys:bind! showcase-keymap "g" keys:undefined)
+(keys:bind! %sample-choice-keys "<mouse-1>" %choose-sample)
+(keys:bind! %sample-choice-keys "<down-mouse-1>" keys:ignore)
+(keys:bind! %sample-choice-keys "<drag-mouse-1>" keys:ignore)
 (keys:bind! %sample-row-keys "<mouse-1>" %count-row-push)
 (keys:bind! %sample-row-keys "<mouse-2>" %count-row-push)
 (keys:bind! %sample-row-keys "<down-mouse-1>" keys:ignore)
@@ -2934,6 +2969,7 @@
 (hooks:add! keys:find-keymaps %choosing-keymaps -5)
 (tables:set! views:position-describers list describe-list)
 (tables:set! web:stylesheets 'ui "ui/ui.css")
+(tables:set! web:scripts 'ui-cursor "ui/cursor.js")
 (tables:set! views:previews section-forward "landing-down")
 (tables:set! views:previews section-backward "section-back")
 (tables:set! views:previews tree-next-row "landing-down")

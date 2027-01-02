@@ -1,6 +1,6 @@
 #!tuna
 (plugin (calendar sync))
-(import (calendar store) (calendar accounts) (calendar caldav) (calendar merge) (calendar reconcile) (calendar event) (calendar text) (calendar on-thread)
+(import (calendar store) (calendar accounts) (calendar caldav) (calendar merge) (calendar reconcile) (calendar event) (calendar text) (calendar on-thread) (on-thread)
         (calendar secrets)
         (timers) (hooks) (options) (plugins) (plugins locks) (ask) (only (ical) ical-not-calendar-error?)
         (only (datetime) make-instant instant->zoned-date-time zoned-date-time-hour zoned-date-time-minute))
@@ -137,7 +137,7 @@
 
 (define (%fetch session url members)
   "Returns the entries of MEMBERS, the names of those gone meanwhile, and, for each the server will not give, its name and the failure."
-  (calendar/on-thread:call
+  (on-thread:call
     (lambda ()
       (let* ([entries (calendar/caldav:multiget session url (map cadr members))]
              [given (let ([table (make-hashtable string-hash string=?)])
@@ -191,7 +191,7 @@
 
 (define (%list-all! session account calendar)
   (let* ([url (calendar/store:calendar-url calendar)]
-         [got (calendar/on-thread:call
+         [got (on-thread:call
                 (lambda ()
                   ;; The token is read before the listing, so that what
                   ;; changes between the two is told of again.
@@ -210,7 +210,7 @@
 (define (%list-changes! session account calendar)
   (let ([url (calendar/store:calendar-url calendar)])
     (let loop ([token (calendar/store:calendar-token calendar)] [pages 0])
-      (let ([got (calendar/on-thread:call
+      (let ([got (on-thread:call
                    (lambda ()
                      (let-values ([(changes new truncated? folder) (calendar/caldav:sync-changes session url token)])
                        (and changes (list changes new truncated? folder)))))])
@@ -244,7 +244,7 @@
 
 (define (%discover! session account)
   (let* ([known (map calendar/store:calendar-url (%of account))]
-         [got (calendar/on-thread:call
+         [got (on-thread:call
                 (lambda ()
                   (let-values ([(home addresses calendars)
                                 (calendar/caldav:discover session (calendar/store:account-url account))])
@@ -285,7 +285,7 @@
 (define (%get session row)
   (let ([url (calendar/store:calendar-url (calendar/store:outgoing-calendar row))]
         [name (calendar/store:outgoing-name row)])
-    (let ([got (calendar/on-thread:call
+    (let ([got (on-thread:call
                  (lambda ()
                    (let-values ([(etag data) (calendar/caldav:fetch session url (calendar/caldav:member-url url name))])
                      (cons etag data))))])
@@ -295,7 +295,7 @@
   "Calls WRITE with the URL of ROW's calendar and its name, and returns the status and what the server said when it did not take it, or #f."
   (let ([url (calendar/store:calendar-url (calendar/store:outgoing-calendar row))]
         [name (calendar/store:outgoing-name row)])
-    (let ([got (calendar/on-thread:call
+    (let ([got (on-thread:call
                  (lambda ()
                    (let-values ([(status words) (write url name)])
                      (cons status words))))])

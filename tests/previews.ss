@@ -14,11 +14,11 @@
         (git-changes) (git-clone) (git-commit) (git-diff) (git-dired) (git-file) (git-file-tree) (git-forge) (git-ignore)
         (git-links) (git-log) (git-mode) (git-notes) (git-patches) (git-remotes) (git-sequence) (git-sparse-checkout)
         (git-stash) (git-status) (git-submodules) (git-subtree) (git-tags) (git-worktrees) (gitattributes) (gitignore)
-        (go) (grep) (hcl) (header-line) (help) (hooks) (houses) (html) (icons) (indentation) (ini) (inter) (ion) (isearch)
+        (go) (grep) (hcl) (header-line) (health) (health-life-dashboard) (help) (hooks) (houses) (html) (icons) (indentation) (ini) (inter) (ion) (isearch)
         (javascript) (jetbrains-mono) (jobs) (json-language) (jsonrpc) (jump-history) (kdl) (key-bar) (keys) (kill-ring)
         (languages) (layout) (layout-float) (layout-split) (layout-tabs) (layout-tree) (lilex) (line-picker) (lisp-indentation) (lossage)
         (lsp) (lua) (lucide) (machine) (mail) (makefile) (map) (markdown) (markdown-completion) (material-icons) (metrics)
-        (minibuffer) (mode-icons) (modes) (modus) (native) (next-error) (nix) (occur) (options) (org) (outline)
+        (minibuffer) (mode-icons) (modes) (modus) (native) (next-error) (nix) (occur) (on-thread) (options) (org) (outline)
         (outline-list) (outline-picker) (owned) (paths) (persist-text-scale) (pi) (plain-data)
         (plex-sans) (plugin-commands) (proced) (processes) (profiler) (profiler-commands) (profiler-report) (prog)
         (program-requests) (project-commands) (projects) (pulse) (python) (racket) (rainbow-delimiters) (recent-views) (remote)
@@ -92,7 +92,7 @@
      dired:unmark-backward proced:unmark-backward ui:tree-unmark-backward denote/list:unmark-backward calendar:delete training:give-effort)
     ("It opens or closes a branch, whose rows only Tuna has, or selects a row of a list, which is no text to put a cursor in."
      ui:tree-expand ui:tree-collapse ui:next-row ui:previous-row top:next-process top:previous-process top:previous-page
-     calendar:%next-row calendar:%previous-row training:next-row training:previous-row
+     calendar:%next-row calendar:%previous-row training:next-row training:previous-row health:next-strip health:previous-strip
      routes:next-point routes:previous-point routes:find-next routes:find-previous)
     ("It marks a place on a drawing, which has no text."
      activities:cursor-forward activities:cursor-backward activities:next-lap activities:previous-lap

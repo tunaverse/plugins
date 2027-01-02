@@ -1,0 +1,231 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .view:has(.health-page) {
+    container: health-page / size;
+    --views-scroll-bar-gutter: auto;
+  }
+
+  /* The axis stays over the strips, so a strip brought into view goes
+     below it. */
+  .view:has(.health-overview) { scroll-padding-block-start: calc(var(--tuna-font-size-ui-small) * 1.82); }
+
+  /* The graphs reach the view's edges. Set on the part, as layout sets its
+     padding there. */
+  .layout-view:has(.health-page) { --views-padding-inline: 0px; }
+
+  .health-page {
+    --health-size: var(--tuna-font-size-ui-small);
+    --health-row: calc(var(--health-size) * 1.45);
+    --health-edge: 0.75rem;
+    --health-margin: calc(var(--health-size) * 13.5);
+    --health-activity: var(--health-activity-color, light-dark(oklch(from var(--tuna-orange-9) 0.75 0.155 h), oklch(from var(--tuna-orange-9) 0.66 0.16 h)));
+    --health-activity-edge: var(--health-activity-edge-color, light-dark(oklch(from var(--tuna-orange-9) 0.6 0.17 h), oklch(from var(--tuna-orange-9) 0.8 0.145 h)));
+    --health-sleep: var(--health-sleep-color, light-dark(oklch(from var(--tuna-indigo-9) 0.72 0.12 h), oklch(from var(--tuna-indigo-9) 0.58 0.17 h)));
+    --health-sleep-edge: var(--health-sleep-edge-color, light-dark(oklch(from var(--tuna-indigo-9) 0.52 0.19 h), oklch(from var(--tuna-indigo-9) 0.78 0.11 h)));
+    --health-heart: var(--health-heart-color, light-dark(oklch(from var(--tuna-red-9) 0.74 0.13 15), oklch(from var(--tuna-red-9) 0.58 0.17 15)));
+    --health-heart-edge: var(--health-heart-edge-color, light-dark(oklch(from var(--tuna-red-9) 0.57 0.2 15), oklch(from var(--tuna-red-9) 0.74 0.16 15)));
+    --health-body: var(--health-body-color, light-dark(oklch(from var(--tuna-purple-9) 0.75 0.13 h), oklch(from var(--tuna-purple-9) 0.6 0.17 h)));
+    --health-body-edge: var(--health-body-edge-color, light-dark(oklch(from var(--tuna-purple-9) 0.54 0.19 h), oklch(from var(--tuna-purple-9) 0.79 0.13 h)));
+    --health-breathing: var(--health-breathing-color, light-dark(oklch(from var(--tuna-cyan-9) 0.78 0.1 h), oklch(from var(--tuna-cyan-9) 0.6 0.105 h)));
+    --health-breathing-edge: var(--health-breathing-edge-color, light-dark(oklch(from var(--tuna-cyan-9) 0.56 0.1 h), oklch(from var(--tuna-cyan-9) 0.81 0.115 h)));
+    --health-walking: var(--health-walking-color, light-dark(oklch(from var(--tuna-teal-9) 0.76 0.1 h), oklch(from var(--tuna-teal-9) 0.55 0.09 h)));
+    --health-walking-edge: var(--health-walking-edge-color, light-dark(oklch(from var(--tuna-teal-9) 0.55 0.1 h), oklch(from var(--tuna-teal-9) 0.78 0.115 h)));
+    --health-other: var(--health-other-color, light-dark(oklch(from var(--tuna-stone-9) 0.72 0.035 h), oklch(from var(--tuna-stone-9) 0.6 0.035 h)));
+    --health-other-edge: var(--health-other-edge-color, light-dark(oklch(from var(--tuna-stone-9) 0.55 0.04 h), oklch(from var(--tuna-stone-9) 0.76 0.035 h)));
+    --health-deep: var(--health-deep-color, light-dark(oklch(from var(--tuna-indigo-9) 0.42 0.17 h), oklch(from var(--tuna-indigo-9) 0.5 0.18 h)));
+    --health-light: var(--health-light-color, light-dark(oklch(from var(--tuna-blue-9) 0.72 0.115 h), oklch(from var(--tuna-blue-9) 0.68 0.12 h)));
+    --health-rem: var(--health-rem-color, light-dark(oklch(from var(--tuna-purple-9) 0.62 0.17 h), oklch(from var(--tuna-purple-9) 0.7 0.15 h)));
+    --health-awake: var(--health-awake-color, light-dark(oklch(from var(--tuna-orange-9) 0.78 0.14 h), oklch(from var(--tuna-orange-9) 0.8 0.13 h)));
+    --health-hue: var(--health-other);
+    --health-bright: var(--health-other-edge);
+
+    box-sizing: border-box;
+    min-block-size: 100cqb;
+    display: flex;
+    flex-direction: column;
+    color: var(--tuna-text-muted);
+    background-color: var(--tuna-surface);
+    font: var(--health-size) / var(--health-row) var(--tuna-font-ui);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    cursor: default;
+  }
+
+  .health-page [data-group="activity"], .health-page[data-group="activity"] { --health-hue: var(--health-activity); --health-bright: var(--health-activity-edge); }
+  .health-page [data-group="sleep"], .health-page[data-group="sleep"] { --health-hue: var(--health-sleep); --health-bright: var(--health-sleep-edge); }
+  .health-page [data-group="heart"], .health-page[data-group="heart"] { --health-hue: var(--health-heart); --health-bright: var(--health-heart-edge); }
+  .health-page [data-group="body"], .health-page[data-group="body"] { --health-hue: var(--health-body); --health-bright: var(--health-body-edge); }
+  .health-page [data-group="breathing"], .health-page[data-group="breathing"] { --health-hue: var(--health-breathing); --health-bright: var(--health-breathing-edge); }
+  .health-page [data-group="walking"], .health-page[data-group="walking"] { --health-hue: var(--health-walking); --health-bright: var(--health-walking-edge); }
+
+  .health-page * { box-sizing: border-box; min-inline-size: 0; min-block-size: 0; }
+  .health-page :where(h1, h2, p, ol) { margin: 0; padding: 0; list-style: none; font: inherit; }
+  .health-page b { font-weight: var(--tuna-font-weight-regular); color: var(--tuna-text); }
+  .health-page small { font-size: inherit; color: var(--tuna-text-muted); margin-inline-start: 0.2em; }
+  .health-part + .health-part { margin-inline-start: 0.35em; }
+  .health-link:hover { text-decoration: underline; }
+  .health-gone .health-link, .health-none .health-link { color: var(--tuna-text); }
+
+  .health-head { flex: none; display: flex; align-items: center; gap: var(--tuna-space-3) 1.25rem; min-block-size: calc(var(--health-size) * 2.9); padding-inline: var(--health-edge); border-block-end: var(--tuna-border-width) solid var(--tuna-border); }
+  .health-head h1 { font-size: var(--tuna-font-size-ui); font-weight: var(--tuna-font-weight-semibold); color: var(--tuna-text); }
+  .health-page button { font: inherit; color: inherit; border: 0; background-color: transparent; border-radius: var(--tuna-control-radius); padding: calc(var(--health-size) * 0.2) calc(var(--health-size) * 0.65); cursor: default; }
+  .health-page .ui-choices { margin-inline-start: auto; }
+  .health-page .ui-choices [aria-pressed="true"] { box-shadow: inset 0 0 0 var(--tuna-border-width) var(--tuna-border-strong); }
+  .health-period { display: flex; align-items: center; }
+  .health-period b { min-inline-size: 7em; text-align: center; }
+  .health-period button { font-size: 1.3em; line-height: 1; min-inline-size: var(--tuna-target-size, 0); min-block-size: var(--tuna-target-size, 0); }
+  .health-period button[aria-disabled="true"] { opacity: 0.3; }
+  .health-sent { color: var(--tuna-text-faint); }
+  .health-none { padding: var(--tuna-space-4) var(--health-edge); white-space: normal; }
+
+  .health-margin { flex: 0 0 var(--health-margin); inline-size: var(--health-margin); padding-inline: var(--health-edge) var(--tuna-space-4); }
+  .health-plot { position: relative; flex: 1; }
+  .health-graph { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; display: block; }
+  .health-graph path { vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  .health-rule { fill: none; stroke: color-mix(in oklab, var(--tuna-text) 8%, transparent); stroke-width: 1px; }
+  .health-foot { stop-color: color-mix(in oklab, var(--health-hue) 38%, var(--tuna-surface)); }
+  .health-crest { stop-color: var(--health-hue); }
+  .health-fill { stroke: var(--health-bright); stroke-width: 1px; }
+  .health-fill.health-under { stroke: none; }
+  .health-average { fill: none; stroke: var(--health-bright); stroke-width: 2px; }
+  .health-band { fill: color-mix(in oklab, var(--health-hue) 38%, var(--tuna-surface)); }
+  .health-line { fill: none; stroke: var(--health-bright); stroke-width: 1.5px; }
+  .health-dot, .health-lone { fill: none; stroke: var(--health-bright); stroke-width: 4.5px; stroke-linecap: round; }
+  .health-line.health-under, .health-dot.health-under, .health-lone.health-under { stroke: color-mix(in oklab, var(--health-hue) 55%, var(--tuna-surface)); }
+  .health-stage-deep { fill: var(--health-deep); background-color: var(--health-deep); }
+  .health-stage-light, .health-stage-sleeping { fill: var(--health-light); background-color: var(--health-light); }
+  .health-stage-rem { fill: var(--health-rem); background-color: var(--health-rem); }
+  .health-stage-awake { fill: var(--health-awake); background-color: var(--health-awake); }
+  .health-stage-in_bed { fill: color-mix(in oklab, var(--health-light) 45%, var(--tuna-surface)); background-color: color-mix(in oklab, var(--health-light) 45%, var(--tuna-surface)); }
+  .health-step { stroke: var(--tuna-border-strong); stroke-width: 1px; }
+  .health-usual { fill: none; stroke: var(--tuna-text); stroke-width: 1px; stroke-dasharray: 3 4; opacity: 0.55; }
+
+  .health-axis { flex: none; display: flex; block-size: calc(var(--health-row) * 1.25); align-items: center; }
+  .health-axis > .health-plot { align-self: stretch; }
+  .health-axis > .health-plot > span:not(.health-key) { position: absolute; inset-block: 0; inset-inline-start: var(--health-at, 0%); display: var(--health-tick, flex); align-items: center; padding-inline-start: 0.35em; font-size: var(--tuna-font-size-ui-tiny); }
+  .health-few { --health-tick: none; }
+  .health-figure { color: var(--tuna-text); letter-spacing: var(--tuna-letter-spacing-tight); }
+  .health-figure small { font-size: var(--tuna-font-size-ui-tiny); letter-spacing: 0; }
+  .health-resting { display: var(--health-resting, inline); }
+  .health-at { display: var(--health-pointing, none); }
+  .health-when .health-at::before { content: var(--health-when, ""); }
+  .health-cursor { position: absolute; inset-block: 0; display: var(--health-pointing, none); inline-size: 1px; background-color: var(--tuna-text); opacity: 0.55; pointer-events: none; }
+
+  .health-overview .health-axis { position: sticky; inset-block-start: 0; z-index: 2; background-color: var(--tuna-surface); border-block-end: var(--tuna-border-width) solid var(--tuna-border); }
+  .health-when { color: var(--tuna-text); }
+  .health-overview > .node, .health-body { display: flex; flex-direction: column; }
+  .health-overview > .node:last-child, .health-body { flex: 1 0 auto; }
+  .health-strips { position: relative; flex: 1; display: flex; flex-direction: column; }
+  .health-strips > .node { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .health-strips > .health-cursor { inset-inline-start: calc(var(--health-margin) + (100% - var(--health-margin)) * var(--health-cursor, 0)); }
+  .health-group { flex: 1 0 auto; display: flex; flex-direction: column; border-block-end: var(--tuna-border-width) solid var(--tuna-border); }
+  .health-group > .node { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .health-strip { flex: 1 0 calc(var(--health-size) * 3.1); display: flex; }
+  .health-group > .node:has(> .health-lead) { flex: 2 0 auto; }
+  .health-strip.health-lead { flex-basis: calc(var(--health-size) * 5.8); }
+  .health-strip .health-margin { display: grid; grid-template-columns: 1fr auto; align-content: center; column-gap: var(--tuna-space-3); line-height: 1.3; }
+  .health-strip .health-plot { margin-block: 3px 0; }
+  .health-name { grid-column: 1 / -1; color: color-mix(in oklab, var(--health-bright) 70%, var(--tuna-text)); overflow: hidden; text-overflow: ellipsis; }
+  .health-strip .health-figure { font-size: var(--tuna-font-size-ui); }
+  .health-strip .health-figure .health-at::before { content: var(--health-shown, "–"); }
+  .health-strip .health-figure .health-at::after { content: var(--health-unit, ""); margin-inline-start: 0.2em; font-size: var(--tuna-font-size-ui-tiny); color: var(--tuna-text-muted); }
+  .health-strip.health-lead .health-figure { font-size: calc(var(--tuna-font-size-ui) * 1.75); line-height: 1.15; }
+  .health-note { align-self: end; font-size: var(--tuna-font-size-ui-tiny); color: var(--tuna-text-faint); }
+  .health-strip[aria-current="true"] { background-color: color-mix(in oklab, var(--tuna-selected) 55%, transparent); }
+  .health-gone { padding: var(--tuna-space-3) var(--health-edge); white-space: normal; }
+
+  .health-one .health-main { flex: 1 0 calc(var(--health-size) * 20); display: flex; padding-block-start: calc(var(--health-size) * 0.75); }
+  .health-one { --health-margin: calc(var(--health-size) * 15); }
+  .health-one .health-main .health-margin { padding-block: 0 var(--tuna-space-3); display: flex; flex-direction: column; white-space: normal; }
+  .health-big { font-size: calc(var(--tuna-font-size-ui) * 2.6); line-height: 1.1; white-space: nowrap; }
+  .health-big small { font-size: 0.42em; }
+  .health-notes { margin-block-start: var(--tuna-space-4); display: grid; gap: var(--tuna-space-1); }
+  i.health-stage, .health-average-key { display: inline-block; inline-size: 0.6em; block-size: 0.6em; border-radius: 2px; margin-inline-end: 0.4em; }
+  .health-average-key { block-size: 2px; inline-size: 1.2em; vertical-align: middle; background-color: var(--health-bright); }
+  .health-end { flex: 0 0 calc(var(--health-size) * 4); }
+  .health-hit { position: absolute; inset-block: 0; inset-inline-start: var(--health-at, 0%); inline-size: var(--health-wide, 0%); }
+  .health-main .health-cursor { inset-inline-start: calc(100% * var(--health-cursor, 0)); }
+  .health-tip { position: absolute; display: var(--health-pointing, none); inset-block-start: 0.4em; inset-inline-start: var(--health-left, auto); inset-inline-end: var(--health-right, auto); margin-inline: 0.5em; padding: 0.15em 0.6em; border-radius: var(--tuna-control-radius); background-color: var(--tuna-surface); box-shadow: 0 0 0 1px var(--tuna-border-strong); pointer-events: none; }
+  .health-tip::before { content: var(--health-value, ""); color: var(--tuna-text); margin-inline-end: 0.6em; }
+  .health-tip::after { content: var(--health-detail, ""); }
+  .health-levels span { position: absolute; inset-inline-start: calc(100% + 0.6em); inset-block-start: var(--health-at, 0%); transform: translateY(-50%); font-size: var(--tuna-font-size-ui-tiny); color: var(--tuna-text-muted); }
+  .health-key { position: absolute; inset-inline-end: 0; inset-block: calc(var(--health-row) * 1.25) auto; display: flex; gap: 1.1em; padding-block: 0.35em; }
+
+  .health-lower { flex: none; display: flex; border-block-start: var(--tuna-border-width) solid var(--tuna-border); margin-block-start: calc(var(--health-row) * 1.5); }
+  .health-lower h2 { color: var(--tuna-text); font-weight: var(--tuna-font-weight-semibold); padding-block: var(--tuna-space-3) var(--tuna-space-2); display: flex; }
+  .health-lower h2 small { font-weight: var(--tuna-font-weight-regular); margin-inline-start: 0.75em; }
+  .health-heat { flex: 1; padding: 0 var(--health-edge) var(--tuna-space-4); }
+  .health-lower h2 small.health-mean { margin-inline-start: auto; }
+  .health-year { display: grid; grid-template-columns: 3em minmax(0, 1fr) 5.5em; align-items: center; margin-block-end: 5px; }
+  .health-year b { text-align: end; }
+  .health-year svg { inline-size: 100%; block-size: calc(var(--health-size) * 3.5); display: block; overflow: visible; }
+  .health-q0 { fill: color-mix(in oklab, var(--health-hue) 16%, var(--tuna-surface)); }
+  .health-q1 { fill: color-mix(in oklab, var(--health-hue) 40%, var(--tuna-surface)); }
+  .health-q2 { fill: color-mix(in oklab, var(--health-hue) 70%, var(--tuna-surface)); }
+  .health-q3 { fill: color-mix(in oklab, var(--health-hue) 65%, var(--health-bright)); }
+  .health-q4 { fill: light-dark(oklch(from var(--health-bright) calc(l - 0.08) c h), var(--health-bright)); }
+  .health-heat rect[data-tuna-at]:hover { stroke: var(--tuna-text); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+  .health-chosen { fill: none; stroke: var(--tuna-text); stroke-width: 1.25px; vector-effect: non-scaling-stroke; }
+  .health-side { flex: 0 0 min(36%, 27rem); border-inline-start: var(--tuna-border-width) solid var(--tuna-border); }
+  .health-side section { padding: 0 var(--health-edge) var(--tuna-space-4); border-block-end: var(--tuna-border-width) solid var(--tuna-border); }
+  .health-side section:last-child { border: 0; }
+  .health-bars { display: grid; grid-template-columns: repeat(var(--health-bars, 7), 1fr); column-gap: 2px; block-size: calc(var(--health-size) * 4.5); }
+  .health-bars > span { display: flex; align-items: end; }
+  .health-bars i { inline-size: 100%; background-color: var(--health-hue); border-radius: 1px 1px 0 0; opacity: 0.65; }
+  .health-bars .health-top i { background-color: var(--health-bright); opacity: 1; }
+  .health-bar-names { block-size: auto; font-size: var(--tuna-font-size-ui-tiny); }
+  .health-bar-names span { overflow: visible; }
+  .health-side li { display: flex; justify-content: space-between; }
+
+  @container health-page (inline-size < 48rem) {
+    .health-page { --health-margin: calc(var(--health-size) * 10); }
+    .health-head { flex-wrap: wrap; padding-block: var(--tuna-space-3); }
+    .health-sent { display: none; }
+    .health-page .ui-choices { inline-size: 100%; order: 3; }
+    .health-page .ui-choices button { flex: 1; padding-inline: 0; }
+    .health-period { margin-inline-start: auto; }
+    .health-many { --health-tick: none; }
+    .health-few { --health-tick: flex; }
+    .health-strip .health-margin { grid-template-columns: 1fr; padding-inline-end: var(--tuna-space-2); }
+    .health-note { display: none; }
+    .health-strip { flex-basis: calc(var(--health-size) * 3.4); }
+    /* A year in this width is a place to a pixel, where points and edges
+       run into one another. */
+    .health-overview .health-fill { stroke-width: 0.4px; }
+    .health-overview .health-line { stroke-width: 1px; }
+    .health-overview .health-dot { display: none; }
+    .health-overview .health-lone { stroke-width: 3px; }
+    .health-one .health-main { flex-direction: column; flex: none; }
+    .health-one .health-main .health-margin { inline-size: 100%; flex: none; }
+    .health-one .health-axis .health-margin { display: none; }
+    .health-main .health-plot { flex: none; block-size: calc(var(--health-size) * 19); margin-inline: var(--health-edge) calc(var(--health-size) * 4); }
+    .health-one .health-axis > .health-plot { margin-inline-start: var(--health-edge); }
+    .health-main > .health-end { display: none; }
+    .health-notes { grid-template-columns: 1fr 1fr; gap: var(--tuna-space-1) var(--tuna-space-4); margin-block-start: var(--tuna-space-2); }
+    .health-lower { flex-direction: column; }
+    .health-side { flex: none; border-inline-start: 0; border-block-start: var(--tuna-border-width) solid var(--tuna-border); }
+    .health-heat { flex: none; }
+    .health-year { grid-template-columns: 2.6em minmax(0, 1fr); }
+    .health-year b, .health-mean { display: none; }
+    .health-year svg { block-size: calc(var(--health-size) * 3); }
+  }
+
+  .health-pairing {
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    line-height: 1.45;
+    white-space: normal;
+    max-inline-size: 44rem;
+  }
+  .health-pairing h2 { margin-block: var(--tuna-space-4) var(--tuna-space-2); font-size: var(--tuna-font-size-ui); font-weight: var(--tuna-font-weight-semibold); }
+  .health-pairing-card { display: flex; flex-wrap: wrap; gap: var(--tuna-space-4); align-items: start; margin-block: var(--tuna-space-2) var(--tuna-space-4); }
+  .health-pairing-card > .node:first-child { flex: 1 1 16rem; min-inline-size: 0; }
+  .health-pairing-steps { display: grid; gap: var(--tuna-space-2); }
+  .health-pairing-code { display: grid; gap: var(--tuna-space-1); justify-items: center; color: var(--tuna-text-muted); }
+  .health-pairing-code svg { inline-size: 14rem; block-size: 14rem; }
+  .health-pairing-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--tuna-space-2); margin-block: var(--tuna-space-1); }
+  .health-pairing-value code { flex: 1 1 14rem; white-space: pre-wrap; word-break: break-all; }
+  .health-pairing-action { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--tuna-space-2); margin-block: var(--tuna-space-1); }
+}

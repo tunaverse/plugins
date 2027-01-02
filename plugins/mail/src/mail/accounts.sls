@@ -1,6 +1,6 @@
 #!tuna
 (plugin (mail accounts))
-(import (mail store) (mail servers) (mail imap) (mail sign-in) (mail disk) (mail drives) (mail on-thread) (mail refresher) (mail cleanup)
+(import (mail store) (mail servers) (mail imap) (mail sign-in) (mail disk) (mail drives) (on-thread) (mail refresher) (mail cleanup)
         (processes) (saved) (tables) (hooks) (files) (plugins)
         (only (host) host-real-path) (only (mail html) clean-text))
 
@@ -221,7 +221,7 @@
 (define (files-here a)
   (%check-added 'mail/accounts:files-here a)
   (let ([folder (folder-of a)])
-    (mail/on-thread:call
+    (on-thread:call
       (lambda ()
         (let count ([path folder])
           (guard (c [(i/o-error? c) 0])
@@ -327,8 +327,8 @@
   (let* ([made (string-append %notmuch-file ".new")] [set (lambda (name . values) (apply %notmuch! made "config" "set" name values))]
          [addresses (apply append (map (lambda (a) (cons (%added-address a) (%added-others a))) accounts))]
          [users (and (users-folder?) (mail/store:configuration-file))]
-         [start (if users (mail/on-thread:call (lambda () (call-with-port (open-file-input-port users) get-bytevector-all))) #vu8())])
-    (mail/on-thread:call (lambda () (mail/disk:write-file! made (if (eof-object? start) #vu8() start))))
+         [start (if users (on-thread:call (lambda () (call-with-port (open-file-input-port users) get-bytevector-all))) #vu8())])
+    (on-thread:call (lambda () (mail/disk:write-file! made (if (eof-object? start) #vu8() start))))
     (cond
       [users
        (apply set "user.other_email" (%union (%notmuch-get made "user.other_email") addresses))
@@ -376,7 +376,7 @@
   (when (and (pair? (in-use)) (not (missing-folder)))
     (let ([leaving (string-append (folder) "/" %leaving)])
       (guard (c [(i/o-error? c) (report c)])
-        (mail/on-thread:call (lambda () (when (file-directory? leaving #f) (mail/disk:delete-tree! leaving))))))))
+        (on-thread:call (lambda () (when (file-directory? leaving #f) (mail/disk:delete-tree! leaving))))))))
 
 (define (%write-files!)
   (%read-users-root!)
@@ -392,7 +392,7 @@
        (mail/store:use-configuration! #f (lambda () #f))
        (for-each (lambda (file) (delete-file file #f)) (list mbsync-file %msmtp-file %notmuch-file))]
       [else
-       (mail/on-thread:call
+       (on-thread:call
          (lambda ()
            (mail/disk:make-folder! settings-folder)
            (chmod settings-folder #o700)
@@ -459,7 +459,7 @@
           (spawn-task (lambda (restore) (changed))))))))
 
 (define (%save-password! address password)
-  (mail/on-thread:call
+  (on-thread:call
     (lambda ()
       (mail/disk:make-folder! %passwords-folder)
       (chmod %passwords-folder #o700)
@@ -478,7 +478,7 @@
 (define (%make-archive! a)
   (let* ([folders (filter string? (map cdr (%added-roles a)))] [inside? (lambda (f) (%starts-with? f "INBOX/"))]
          [archive (if (and (pair? folders) (for-all inside? folders)) "INBOX/Archive" "Archive")])
-    (mail/on-thread:call
+    (on-thread:call
       (lambda () (for-each (lambda (sub) (mail/disk:make-folder! (format "~a/~a/~a" (folder-of a) archive sub))) '("cur" "new" "tmp"))))
     (%with a [roles (cons (cons 'archive archive) (%added-roles a))])))
 
@@ -497,7 +497,7 @@
                  (delete-directory (folder-of a) #f)
                  (saved:set! %folder folder-before)
                  (raise c)])
-        (mail/on-thread:call (lambda () (mail/disk:make-folder! (folder-of a))))
+        (on-thread:call (lambda () (mail/disk:make-folder! (folder-of a))))
         (let ([a (%with-archive a)])
           (%save-password! (%added-address a) password)
           (%put! a)))
@@ -521,7 +521,7 @@
   (let* ([a (find (lambda (a) (string=? address (%added-address a))) (all))]
          [bytes (and a
                      (guard (c [(i/o-error? c) #f])
-                       (mail/on-thread:call (lambda () (call-with-port (open-file-input-port (%password-file address)) get-bytevector-all)))))])
+                       (on-thread:call (lambda () (call-with-port (open-file-input-port (%password-file address)) get-bytevector-all)))))])
     (if (bytevector? bytes)
         (mail/sign-in:secrets (utf8->string bytes) (map (lambda (server) (server-login server address)) (list (%added-receiving a) (%added-sending a))))
         '())))
@@ -546,7 +546,7 @@
         (when (and delete-mail? there?)
           (mail/store:alone
             (lambda ()
-              (mail/on-thread:call
+              (on-thread:call
                 (lambda ()
                   (when (file-directory? leaving #f) (mail/disk:delete-tree! leaving))
                   (mkdir leaving #o700)
@@ -560,12 +560,12 @@
 (define (%forget-deleted-mail! a root)
   (mail/store:alone
     (lambda ()
-      (if (mail/on-thread:call (lambda () (%holds-maildir? root 2)))
+      (if (on-thread:call (lambda () (%holds-maildir? root 2)))
           (begin
             (%write-notmuch-file! (list a))
             (%notmuch! %notmuch-file "new" "--no-hooks")
             (delete-file %notmuch-file #f))
-          (mail/on-thread:call
+          (on-thread:call
             (lambda ()
               (let ([index (string-append root "/.notmuch")]) (when (file-directory? index #f) (mail/disk:delete-tree! index)))
               (delete-directory root #f)))))))
@@ -588,7 +588,7 @@
   (%check-added 'mail/accounts:pending-changes a)
   (let ([file (string-append mbsync-file ".two-way")])
     (define (count)
-      (mail/on-thread:call (lambda () (mail/disk:write-file! file (string->utf8 (%mbsync-text (list (with-two-way a #t)))))))
+      (on-thread:call (lambda () (mail/disk:write-file! file (string->utf8 (%mbsync-text (list (with-two-way a #t)))))))
       (let*-values ([(status output errors)
                      (processes:run "mbsync" (list "--dry-run" "-c" file (inbox-channel a) (folders-channel a)) #f (processes:options [separate-stderr #t]))]
                     [(summary) (find (lambda (line) (%starts-with? line "Channels: ")) (reverse (%split (utf8->string output) #\newline)))]
@@ -618,7 +618,7 @@
 
 (define (contents path)
   (unless (string? path) (assertion-violation 'mail/accounts:contents "not a path" path))
-  (mail/on-thread:call
+  (on-thread:call
     (lambda ()
       (guard (c [(i/o-error? c) 'unreadable])
         (cond
@@ -655,7 +655,7 @@
 ;; A folder that is a link is moved as what the link leads to, since the
 ;; link itself can be to a place beside it, and leads nowhere then.
 (define (%rename-folder! from to)
-  (mail/on-thread:call
+  (on-thread:call
     (lambda ()
       (let ([arriving (string-append to "/" %arriving)]) (when (file-directory? arriving #f) (mail/disk:delete-tree! arriving)))
       (mail/disk:make-folder! (path-parent to))
@@ -675,16 +675,16 @@
 ;; would have a fetch delete the rest from the server. What a stop leaves of
 ;; it goes at the next move there.
 (define (%copy-into! from arriving)
-  (define (clear!) (mail/on-thread:call (lambda () (when (file-directory? arriving #f) (mail/disk:delete-tree! arriving)))))
+  (define (clear!) (on-thread:call (lambda () (when (file-directory? arriving #f) (mail/disk:delete-tree! arriving)))))
   (clear!)
   (guard (c [#t (clear!) (raise c)])
-    (mail/on-thread:call (lambda () (mail/disk:make-folder! arriving)))
+    (on-thread:call (lambda () (mail/disk:make-folder! arriving)))
     (apply %run! "cp" "-pPR"
-      (append (map (lambda (name) (string-append from "/" name)) (mail/on-thread:call (lambda () (%entries from)))) (list arriving)))
+      (append (map (lambda (name) (string-append from "/" name)) (on-thread:call (lambda () (%entries from)))) (list arriving)))
     (%run! "sync")))
 
 (define (%settle-copy! from to arriving)
-  (mail/on-thread:call
+  (on-thread:call
     (lambda ()
       (unless (equal? (%tree from) (%tree arriving))
         (mail/disk:delete-tree! arriving)
@@ -697,7 +697,7 @@
 ;; Tuna that ends here and starts with the old folder finds its accounts
 ;; missing, not in part.
 (define (%delete-old! from)
-  (mail/on-thread:call
+  (on-thread:call
     (lambda ()
       (let ([leaving (string-append from "/" %leaving)])
         (unless (file-directory? leaving #f) (mkdir leaving #o700))
@@ -715,7 +715,7 @@
   (define who 'mail/accounts:move!)
   (unless (and (string? to) (path-absolute? to)) (assertion-violation who "not a path from the root" to))
   (when (users-folder?) (error who "init.ss names an account, so its notmuch configuration says where mail is"))
-  (let ([from (folder)] [found (contents to)] [gone (missing-folder)] [real-to (mail/on-thread:call (lambda () (%real to)))])
+  (let ([from (folder)] [found (contents to)] [gone (missing-folder)] [real-to (on-thread:call (lambda () (%real to)))])
     (cond
       [(string=? to from) (error who (format "The mail is in ~a already" (%short to)))]
       [gone
@@ -725,7 +725,7 @@
       [(eq? found 'mail) (error who (format "~a holds mail already" (%short to)))]
       [(eq? found 'other) (error who (format "~a is not empty" (%short to)))]
       [(eq? found 'unreadable) (error who (format "~a cannot be read" (%short to)))]
-      [(let ([real-from (mail/on-thread:call (lambda () (%real from)))]) (or (%within? real-to real-from) (%within? real-from real-to))) (error who (format "One of ~a and ~a is inside the other" (%short from) (%short to)))]
+      [(let ([real-from (on-thread:call (lambda () (%real from)))]) (or (%within? real-to real-from) (%within? real-from real-to))) (error who (format "One of ~a and ~a is inside the other" (%short from) (%short to)))]
       [else (%move! who from to)])))
 
 (define (%move! who from to)

@@ -1,6 +1,6 @@
 #!tuna
 (plugin (training model))
-(import (activities store) (activities on-thread) (training figures) (hooks) (options) (tables) (plugins) (sqlite)
+(import (activities store) (on-thread) (training figures) (hooks) (options) (tables) (plugins) (sqlite)
         (only (datetime) zoned-date-time-year zoned-date-time-month zoned-date-time-day))
 
 (define %methods '(power heart-rate pace effort))
@@ -113,7 +113,7 @@
 ;; Every use is on a thread of its own, one at a time, so a slow disk holds
 ;; no typing and no writer waits inside SQLite.
 (define (%with-database proc)
-  (activities/on-thread:call
+  (on-thread:call
     (lambda () (with-mutex %mutex (%set-up!) (%on-database proc)))))
 
 (define (%doubles v)
@@ -420,7 +420,7 @@
     (let-values ([(ids read) (hashtable-entries %activities)])
       (let ([summaries (hashtable-copy %summaries)] [efforts (hashtable-copy %efforts)] [thresholds %thresholds])
         (set! %last
-          (activities/on-thread:call (lambda () (%work-out read summaries efforts thresholds settings))))
+          (on-thread:call (lambda () (%work-out read summaries efforts thresholds settings))))
         (set! %made target)))))
 
 (define (%current)
@@ -831,7 +831,7 @@
   (let* ([day (%check-date 'training/model:threshold-changes from)]
          [snapshot (%current)]
          [thresholds (%with-threshold (%snapshot-thresholds snapshot) group kind day (inexact value))])
-    (activities/on-thread:call
+    (on-thread:call
       (lambda ()
         ;; The snapshot's own estimator keeps what it made, for one thread.
         (let ([estimate (%estimator (%snapshot-quarters snapshot))] [settings (%snapshot-settings snapshot)])
