@@ -1476,6 +1476,10 @@ rocket("tuna-map", {
         bounds = box;
         if (!first && (next.by === me || handMoving)) return;
         pendingBox = null;
+        // The page may have resized the map, as it does drawing what is under
+        // it, before MapLibre has looked; a fit to the old size is not redone.
+        const drawn = map.getCanvas();
+        if (drawn.clientWidth !== canvas.clientWidth || drawn.clientHeight !== canvas.clientHeight) map.resize();
         // A view with every point in it is the one the user works in.
         if (next.unseen && !first && points.every((marker) => map.getBounds().contains(marker.getLngLat()))) fitted = true;
         else if (next.fit) fit(first ? 0 : 200);

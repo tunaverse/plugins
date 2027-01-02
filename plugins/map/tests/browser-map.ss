@@ -185,3 +185,22 @@
     (map-test/page:click! page x y))
   (test-runner:wait-until (lambda () (shown ".map-switches")))
   (viewport! 1000 800))
+
+(test "a fit the page asks as it shrinks the map fits the size it then has"
+  (define (all-in-view?)
+    (js "(() => { const m = document.querySelector('tuna-map').getBoundingClientRect();
+           return [...document.querySelectorAll('tuna-map .map-point')].every((e) => {
+             const r = e.getBoundingClientRect(), y = r.y + r.height / 2;
+             return y > m.top && y < m.bottom; }); })()"))
+  (map:set-points! m '((10.0 50.012 "n") (10.0 49.988 "s")))
+  (map:set-follows! m #f)
+  (map:refit! m)
+  (applied!)
+  (test-runner:wait-until (lambda () (all-in-view?)))
+  ;; The new height and camera reach the page's component before MapLibre
+  ;; has looked at its size again, as one patch of the screen brings them.
+  (js "const h = document.querySelector('tuna-map');
+       h.style.height = '160px'; h.style.minHeight = '0';
+       h.setAttribute('camera', JSON.stringify({ n: 1000, by: null, fit: true }))")
+  (js "new Promise((done) => setTimeout(() => done(true), 500))")
+  (check (all-in-view?)))
