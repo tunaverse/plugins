@@ -736,7 +736,9 @@
            (if (pair? positions) (map:refit! %map) (%open-empty!))]
           [(and (pair? positions) (or %reveal? (%elsewhere? positions)))
            (set! %reveal? #f)
-           (map:reveal! %map)])
+           (map:reveal! %map)]
+          ;; A page opened on a fitted map with nothing to fit shows the world.
+          [(and (null? positions) (pair? %positions)) (%open-empty!)])
         ;; A mark is a point's index, which a change to the points moves.
         (unless (equal? positions %positions) (set! %marked-points '()))
         (set! %positions positions)

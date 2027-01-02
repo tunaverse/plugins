@@ -226,6 +226,14 @@
       (check (< (abs (- x u)) 2))
       (check (< (abs (- y v)) 2)))))
 
+(test "a page opened after the route was cleared shows where the map was"
+  (plan! a b c)
+  (routes/model:clear!)
+  (wait "document.querySelectorAll('.routes-points li').length === 0")
+  (applied!)
+  ;; A camera that says to fit would show the world, with nothing to fit.
+  (check (> (js "JSON.parse(document.querySelector('tuna-map').getAttribute('camera')).zoom ?? 0") 10)))
+
 (define (double-click-at! x y)
   (move! x y #f)
   (for-each
