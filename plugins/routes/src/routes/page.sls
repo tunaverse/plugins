@@ -602,7 +602,7 @@
 (define (%draw-body node view)
   (let ([map-node (%child 'map)] [find-node (%child 'find)])
     (haml (:tuna-routes ([id (format "routes-~a" (views:id view))] ["src" %data-source]
-                         ["map" (map:element-id %map view)])
+                         ["map" (map:element-id %map view)] ["found" (and %finding? (pair? (found)) (field-text))])
             (:article.routes-plan ([data-asking (and (ask-download?) "true")])
               (if %summary
                   (list

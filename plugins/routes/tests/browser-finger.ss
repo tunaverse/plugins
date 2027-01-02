@@ -121,6 +121,16 @@
     (tap-entry! "Reverse")
     (test-runner:wait-until (lambda () (equal? (reverse before) (positions))))))
 
+(test "on a phone what a search finds is brought up under the map"
+  (let-values ([(x y) (centre "document.querySelector('.routes-search')")])
+    (tap! x y))
+  (wait "Boolean(document.querySelector('.routes-search[data-editing]'))")
+  (applied!)
+  (test-browser:type! page "Faulhorn")
+  (test-browser:press! page "RET")
+  (wait "Boolean(document.querySelector('.routes-found li'))")
+  (wait "document.querySelector('.routes-find').getBoundingClientRect().top - document.querySelector('.routes-map').getBoundingClientRect().bottom < 16"))
+
 (test "on a phone the list keeps each route's name readable, and a finger reaches what is done with a route"
   (routes/model:save!)
   (routes/model:clear!)

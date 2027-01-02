@@ -41,7 +41,7 @@ const click = (target, { clientX, clientY, screenX, screenY }) => {
 // what is inside inherits, so a screen that arrives meanwhile has nothing to
 // put back.
 customElements.define("tuna-routes", class extends HTMLElement {
-  static observedAttributes = ["src", "map"];
+  static observedAttributes = ["src", "map", "found"];
   #box = null;
   #source = null;
   #data = null;
@@ -96,8 +96,23 @@ customElements.define("tuna-routes", class extends HTMLElement {
     this.#tellMap(null);
   }
 
-  attributeChangedCallback() {
+  attributeChangedCallback(name, _old, value) {
+    // Once the screen that holds what was found has been morphed in.
+    if (name === "found") {
+      if (value !== null) queueMicrotask(() => this.#raiseSearch());
+      return;
+    }
     this.#later();
+  }
+
+  // On a narrow view, where the map stays over the top of what scrolls, what
+  // is found would open below the screen.
+  #raiseSearch() {
+    const plan = this.querySelector(".routes-plan");
+    const map = this.querySelector(".routes-map");
+    const search = this.querySelector(".routes-find");
+    if (!plan || !map || !search || getComputedStyle(map).position !== "sticky") return;
+    plan.scrollTop += search.getBoundingClientRect().top - map.getBoundingClientRect().bottom;
   }
 
   // A screen changes the attributes one by one.
