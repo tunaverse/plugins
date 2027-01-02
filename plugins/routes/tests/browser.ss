@@ -124,9 +124,13 @@
     (let ([at (js "(() => { const b = document.querySelectorAll('.routes-points li .routes-name')[1].getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()")])
       (click-at! (vector-ref at 0) (vector-ref at 1)))
     (menu-opens! "Delete")
+    ;; The first press outside a menu only closes it.
     (let-values ([(x y) (pin "Point 1")])
       (drag! x y 0 -60)
       (menu-closed!))
+    (check-equal? before (positions))
+    (let-values ([(x y) (pin "Point 1")])
+      (drag! x y 0 -60))
     (test-runner:wait-until (lambda () (not (equal? before (positions)))))
     (routes/model:wait)
     (check (> (cdar (positions)) (cdar before)))
