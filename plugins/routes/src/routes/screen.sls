@@ -408,10 +408,24 @@
 
 (define (%megabytes bytes) (max 1 (exact (round (/ bytes 1000000)))))
 
-(define (%need-row need region)
+;; Where the area NAME lies, such as W110_N35 for the five degrees north and
+;; east of that corner.
+(define (%extent name)
+  (define (side part positive negative)
+    (let* ([from (* (string->number (substring part 1 (string-length part))) (if (char=? (string-ref part 0) negative) -1 1))]
+           [to (+ from 5)])
+      (if (< from 0) (format "~a–~a° ~a" (- to) (- from) negative) (format "~a–~a° ~a" from to positive))))
+  (let ([at (let find ([i 0]) (if (char=? (string-ref name i) #\_) i (find (+ i 1))))])
+    (format "~a, ~a" (side (substring name (+ at 1) (string-length name)) #\N #\S) (side (substring name 0 at) #\E #\W))))
+
+;; APART? has an area say where it lies, as two of one region read alike.
+(define (%need-row need region apart?)
   (let ([kind (%get need 'kind)] [server (%get need 'server)])
     (list (case kind
-            [(area) (if region (format "Paths and roads, ~a and around" region) "Paths and roads around the route")]
+            [(area)
+             (string-append
+               (if region (format "Paths and roads, ~a and around" region) "Paths and roads around the route")
+               (if apart? (format ", ~a" (%extent (%get need 'name))) ""))]
             [else (%get need 'title)])
       (cond [(eq? kind 'java) (string-append server ", since this computer has none")]
             [(and (eq? kind 'area) (equal? server "brouter.de")) "brouter.de, run by volunteers"]
@@ -431,7 +445,8 @@
     (values
       (format "Working out ways needs ~a"
         (case count [(1) "a download"] [(2) "two downloads"] [(3) "three downloads"] [else (format "~a downloads" count)]))
-      (map (lambda (need) (%need-row need region)) needs)
+      (let ([apart? (> (length (filter (lambda (n) (eq? (%get n 'kind) 'area)) needs)) 1)])
+        (map (lambda (need) (%need-row need region apart?)) needs))
       (if (for-all (lambda (n) (%get n 'size)) needs) (format "Download ~a MB" (%megabytes total)) "Download"))))
 
 (define (point-height profile i)

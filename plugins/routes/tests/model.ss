@@ -250,6 +250,15 @@
     (check (routes/model:undo!))
     (check-equal? '() (positions))))
 
+(test "two map areas of one region say where each lies"
+  (define (area name)
+    (list (cons 'kind 'area) (cons 'name name) (cons 'title name) (cons 'size 1000000) (cons 'server "brouter.de")))
+  (let-values ([(title rows button) (routes/screen:download-question (list (area "W110_N35") (area "E5_S40")) "CO")])
+    (check-equal? '("Paths and roads, CO and around, 35–40° N, 105–110° W" "Paths and roads, CO and around, 35–40° S, 5–10° E")
+      (map car rows)))
+  (let-values ([(title rows button) (routes/screen:download-question (list (area "W110_N35")) "CO")])
+    (check-equal? '("Paths and roads, CO and around") (map car rows))))
+
 (test "a file the planner wrote gives the same plan back, and one whose line has changed since does not"
   (define path (string-append (getenv "TMPDIR") "/plan.gpx"))
   (define (plan)
