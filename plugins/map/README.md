@@ -1,6 +1,6 @@
 # map
 
-A map in any buffer: tracks, lines, points, a marker and layers of shapes, over OpenFreeMap's streets, Esri's World Imagery or a background of your own. Each service sees which area is looked at, as does the server of the heights once shading or contours are on. `+`, `-` and `0` zoom in, zoom out and fit with point at the map; `v` changes the ground, `l` shows or hides a layer, `h` shading, `c` contours, and `.` finds the device.
+A map in any buffer: tracks, lines, points, a marker and layers of shapes, over OpenFreeMap's streets, Esri's World Imagery or a background of your own. Each service sees which area is looked at, as does the server of the heights once shading or contours are on. Paths and tracks are dashed from zoom 11; below zoom 13, where OpenFreeMap's tiles hold hardly any, they are read from the zoom-13 tiles, 4 or 16 requests for each tile of the map. `+`, `-` and `0` zoom in, zoom out and fit with point at the map; `v` changes the ground, `l` shows or hides a layer, `h` shading, `c` contours, and `.` finds the device.
 
 `(map:make buffer)` makes a map and `(map:atom m)` is its content. A place is a `(longitude . latitude)`.
 

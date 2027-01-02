@@ -1,6 +1,7 @@
 import { action, rocket } from "datastar";
 import { spotUnder } from "views-spot";
 import { event as send, report } from "tuna";
+import { trailSource, trailTile, trailZoom } from "./trails.js";
 
 const streets = "https://tiles.openfreemap.org/styles/positron";
 const imagery = {
@@ -45,6 +46,7 @@ function loadMapLibre() {
     // MapLibre finds its own worker only on http and https, and an app's
     // page has a scheme of its own.
     loaded.setWorkerUrl(new URL("./vendor/maplibre-gl-worker.mjs", import.meta.url).href);
+    loaded.addProtocol("map-trails", trailTile);
     return loaded;
   });
   return library;
@@ -398,18 +400,24 @@ function runsOf(features, specks, changed) {
   return collection(runs);
 }
 
-const pathLayer = (colour) => ({
-  id: "map-paths",
-  type: "line",
-  source: "openmaptiles",
-  "source-layer": "transportation",
-  filter: ["all", ["==", ["geometry-type"], "LineString"], ["match", ["get", "class"], ["path", "track"], true, false]],
-  paint: {
-    "line-color": colour,
-    "line-width": ["interpolate", ["linear"], ["zoom"], 11, 0.7, 14, 1.4, 18, 3],
-    "line-dasharray": [3, 1.2],
-  },
-});
+// The background's tiles serve from trailZoom up, and those of trails below.
+const pathLayers = (colour) =>
+  [
+    ["map-paths-low", "map-trails", { maxzoom: trailZoom }],
+    ["map-paths", "openmaptiles", { minzoom: trailZoom }],
+  ].map(([id, source, zooms]) => ({
+    id,
+    type: "line",
+    source,
+    "source-layer": "transportation",
+    ...zooms,
+    filter: ["all", ["==", ["geometry-type"], "LineString"], ["match", ["get", "class"], ["path", "track"], true, false]],
+    paint: {
+      "line-color": colour,
+      "line-width": ["interpolate", ["linear"], ["zoom"], 11, 0.7, 14, 1.4, 18, 3],
+      "line-dasharray": [3, 1.2],
+    },
+  }));
 
 function contourLayers(c, colour, halo) {
   return [
@@ -592,6 +600,7 @@ function styleOf({ background, data, c, asked: { shares, stretch } = {}, ground 
     ...(background?.sprite ? { sprite: background.sprite } : {}),
     sources: {
       ...background?.sources,
+      ...(openmaptiles ? { "map-trails": trailSource(openmaptiles.url ?? openmaptiles.tiles[0]) } : {}),
       ...(aerial ? { "map-imagery": { type: "raster", tileSize: 256, maxzoom: 19, ...imagery } } : {}),
       ...(tiled ? { "map-imagery": { type: "raster", tileSize: 256, maxzoom: 19, tiles: [tiled.address], attribution: tiled.credit } } : {}),
       // MapLibre's worker resolves no relative address.
@@ -623,7 +632,7 @@ function styleOf({ background, data, c, asked: { shares, stretch } = {}, ground 
       ...(shading ? [{ id: "map-shading", type: "hillshade", source: "map-heights", paint: { "hillshade-shadow-color": c.shadow, "hillshade-highlight-color": c.sun, "hillshade-accent-color": c.shadow, "hillshade-exaggeration": 0.35 } }] : []),
       ...(contours ? contourLayers(c, contourColour, halo).slice(0, 1) : []),
       ...(picture ? [] : fills.slice(split)),
-      ...(openmaptiles ? [pathLayer(aerial ? c.aerialText : c.path)] : []),
+      ...(openmaptiles ? pathLayers(aerial ? c.aerialText : c.path) : []),
       ...layers.map((layer) => shapeOf(layer, c)),
       ...(contours ? contourLayers(c, contourColour, halo).slice(1) : []),
       ...(aerial ? names.map((layer) => ({ ...layer, paint: { ...layer.paint, "text-color": c.aerialText, "text-halo-color": c.aerialHalo } })) : names),

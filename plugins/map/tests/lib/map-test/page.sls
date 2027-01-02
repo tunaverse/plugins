@@ -13,10 +13,24 @@
      if (!url.startsWith('https://tiles.openfreemap.org/')) return real(address, options);
      window.groundAsked++;
      if (localStorage.getItem('ground') === 'offline') return Promise.reject(new TypeError('offline'));
+     // A path across the middle of each zoom-13 tile, but for every other
+     // column's, which cannot be had.
+     if (url.startsWith('https://tiles.openfreemap.org/stand/')) {
+       const [z, x, y] = url.split('/stand/')[1].split('/').map(Number);
+       if (z !== 13 || x % 2 === 0) return Promise.resolve(new Response('', { status: 404 }));
+       (window.beneath ??= []).push(x + '/' + y);
+       const field = (number, bytes) => [number * 8 + 2, bytes.length, ...bytes];
+       const text = (s) => [...new TextEncoder().encode(s)];
+       const line = [9, 0, 0x80, 0x20, 10, 0x80, 0x40, 0];
+       const layer = [0x78, 2, ...field(1, text('transportation')), ...field(2, [...field(2, [0, 0]), 0x18, 2, ...field(4, line)]),
+                      ...field(3, text('class')), ...field(4, field(1, text('path'))), 0x28, 0x80, 0x20];
+       return Promise.resolve(new Response(new Uint8Array(field(3, layer))));
+     }
      if (url.endsWith('/planet')) return Promise.reject(new TypeError('offline'));
      const water = [[[9.9, 49.9], [9.985, 49.9], [9.985, 50.1], [9.9, 50.1], [9.9, 49.9]]];
      const sources = { drawn: { type: 'geojson', attribution: '<a href=\"https://example.org\" target=\"_blank\">Made up</a>',
                                 data: { type: 'Feature', geometry: { type: 'Polygon', coordinates: water } } } };
+     if (localStorage.getItem('ground') === 'paths') sources.openmaptiles = { type: 'vector', maxzoom: 14, tiles: ['https://tiles.openfreemap.org/stand/{z}/{x}/{y}'] };
      if (localStorage.getItem('ground') === 'no-tiles') sources.far = { type: 'vector', url: 'https://tiles.openfreemap.org/planet' };
      if (localStorage.getItem('ground') === 'tiles') {
        sources.tiles = { type: 'vector', minzoom: 11, maxzoom: 11, tiles: [location.origin + localStorage.getItem('tile') + '?{z}/{x}/{y}'] };
