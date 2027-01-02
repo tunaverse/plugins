@@ -17,7 +17,7 @@ A map in any buffer: tracks, lines, points, a marker and layers of shapes, over 
 | `(map:select-point! m key)` | `#f` none |
 | `(map:set-marker! m place)` | `#f` none |
 
-A map fits everything when first drawn, and again as its lines or points change until the user moves it, unless `(map:set-follows! m #f)`; `(map:refit! m)` fits everything, `(map:reveal! m)` only where a point is out of view, and `(map:fit-places! m places)` fits some places.
+A map fits everything when first drawn, and again as its lines or points change until the user moves it, unless `(map:set-follows! m #f)`; `(map:refit! m)` fits everything and `(map:fit-places! m places)` some places. Selecting a point moves nothing; `(map:pan-to! m place)` brings a place into view, without zooming, where it is outside it.
 
 `(map:camera m)` is the view a page last told, `(longitude latitude zoom)` as a vector or `#f`; `(map:set-camera! m longitude latitude zoom)` sets one, and `map:moved` runs when a page tells of its own.
 
@@ -59,7 +59,7 @@ A dragged point goes back to where the map has it unless the hook's plugin sets 
 
 ## Buttons and space
 
-`(map:set-buttons! m buttons)` draws a list of `ground`, `shading`, `contours`, `zoom`, `fit` and `locate` over the map. `(map:locate! m)`, from a command, asks the page where its device is; a browser says only to a page served over HTTPS or from localhost.
+`(map:set-buttons! m buttons)` draws a list of `ground`, `shading`, `contours`, `zoom`, `fit` and `locate` over the map. `(map:locate! m)`, from a command, asks the page where its device is and shows it; `(map:ask-location! m)` asks and leaves the map where it is. A browser says only to a page served over HTTPS or from localhost.
 
 To fill its place, draw the map's node inside an element of class `map-place`. An element of class `map-controls` beside it holds the plugin's own buttons at the top left.
 

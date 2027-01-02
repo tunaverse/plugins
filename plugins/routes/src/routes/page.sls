@@ -57,7 +57,6 @@
 (define %positions '())
 (define %version 0)
 (define %refit? #f)
-(define %reveal? #f)
 
 (define (%get alist key) (cdr (assq key alist)))
 
@@ -647,12 +646,6 @@
   (map:set-gestures! %map (if %viewing '(scroll) '(press drag scroll menu)))
   (buffers:with-buffer %buffer (options:set-local! map:units (activities/text:units))))
 
-;; A route whose points are all new ones, such as one an undo brings back, may
-;; lie outside the view, which a change by hand never does.
-(define (%elsewhere? positions)
-  (and (>= (length positions) 2)
-       (not (exists (lambda (p) (member p %positions)) positions))))
-
 (define (%datums)
   (let ([text (field-text)])
     (list
@@ -694,6 +687,10 @@
                  (map (lambda (p) (%get p 'position)) (routes/model:points (%get (car routes) 'id))))])
     (and (pair? at) at)))
 
+(define (%keep-view!)
+  (let ([c (or (map:camera %map) (last-camera))])
+    (when c (map:set-camera! %map (vector-ref c 0) (vector-ref c 1) (vector-ref c 2)))))
+
 ;; An empty route has nothing for the map to fit.
 (define (%open-empty!)
   (cond
@@ -733,13 +730,10 @@
         (cond
           [%refit?
            (set! %refit? #f)
-           (set! %reveal? #f)
            (if (pair? positions) (map:refit! %map) (%open-empty!))]
-          [(and (pair? positions) (or %reveal? (%elsewhere? positions)))
-           (set! %reveal? #f)
-           (map:reveal! %map)]
-          ;; A page opened on a fitted map with nothing to fit shows the world.
-          [(and (null? positions) (pair? %positions)) (%open-empty!)])
+          ;; A page opened later on a fitted map with nothing to fit would show
+          ;; the world.
+          [(and (null? positions) (pair? %positions)) (%keep-view!)])
         ;; A mark is a point's index, which a change to the points moves.
         (unless (equal? positions %positions) (set! %marked-points '()))
         (set! %positions positions)
@@ -783,11 +777,6 @@
 (define (refit!)
   "Fits the map to the route at the next working out."
   (set! %refit? #t)
-  (redraw!))
-
-(define (reveal!)
-  "Fits the map to the route at the next working out, if a point of it is out of view."
-  (set! %reveal? #t)
   (redraw!))
 
 (define (make! . name)

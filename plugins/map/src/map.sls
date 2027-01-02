@@ -7,9 +7,10 @@
   (fields bytes bounds))
 
 ;; The camera's changes are counted, so a page sees one that puts back a
-;; value it already had. A camera is #f, which fits everything, reveal,
-;; which does only where a point is out of view, a vector of
-;; a longitude, a latitude and a zoom, or a vector of the bounds to fit.
+;; value it already had. A camera is #f, which fits everything, a vector of
+;; a longitude, a latitude and a zoom, or a vector of the bounds to fit. A
+;; pan, its number and a place, is apart from the camera, so that one leaves
+;; a fitted map fitted.
 (define-record-type (%map %make-map %map?)
   (sealed #t)
   (fields number buffer
@@ -17,7 +18,7 @@
           (mutable stretch-path) (mutable stretch-bounds) (mutable kinds) (mutable brought-out)
           (mutable points) (mutable point-bounds) (mutable selected)
           (mutable marker) (mutable here)
-          (mutable camera) (mutable changes) (mutable by) (mutable follows)
+          (mutable camera) (mutable changes) (mutable by) (mutable follows) (mutable pan)
           (mutable ground) (mutable layers) (mutable shown) (mutable titles)
           (mutable gestures) (mutable line-details) (mutable terrain) (mutable buttons)
           (mutable drags) (mutable unfolded)
@@ -25,7 +26,7 @@
   (protocol
     (lambda (new)
       (lambda (number buffer)
-        (new number buffer '() #f #f #f '() #f '#() #f #f #f #f #f 0 #f #t 'streets #f '() '() '() '() '() '()
+        (new number buffer '() #f #f #f '() #f '#() #f #f #f #f #f 0 #f #t '#() 'streets #f '() '() '() '() '() '()
           0 #f #f (make-weak-eq-hashtable))))))
 
 (define-record-type (%stretch %make-stretch %stretch?)
@@ -400,10 +401,14 @@
   (%check-map 'map:refit! m)
   (%camera-changed! m #f #f))
 
-(define (reveal! m)
-  "Fits M to everything, unless every point of it is already in a page's view."
-  (%check-map 'map:reveal! m)
-  (%camera-changed! m 'reveal #f))
+(define (pan-to! m place)
+  "Brings PLACE to the middle of each page's view of M that it lies outside of, without zooming."
+  (%check-map 'map:pan-to! m)
+  (unless (%place? place)
+    (assertion-violation 'map:pan-to! "not a (longitude . latitude)" place))
+  (let ([last (%map-pan m)])
+    (%map-pan-set! m (vector (if (eqv? (vector-length last) 0) 1 (+ (vector-ref last 0) 1))
+                       (%round (car place)) (%round (cdr place))))))
 
 (define (fit-places! m places)
   (%check-map 'map:fit-places! m)
@@ -425,13 +430,20 @@
     (assertion-violation 'map:set-camera! "not a zoom" zoom))
   (%camera-changed! m (vector (%round longitude) (%round latitude) zoom) #f))
 
-(define (locate! m)
-  "Asks the page of the client whose command runs where its device is, and fits M on it. The hook located says where it is."
-  (%check-map 'map:locate! m)
+(define (%ask-device! who m stays?)
+  (%check-map who m)
   (let ([client (web:current-client)])
     (unless client
-      (errorf 'map:locate! "no page asked"))
-    (web:call-page! client "mapLocate" (%map-number m))))
+      (errorf who "no page asked"))
+    (web:call-page! client "mapLocate" (list (cons "map" (%map-number m)) (cons "stays" stays?)))))
+
+(define (locate! m)
+  "Asks the page of the client whose command runs where its device is, and fits M on it. The hook located says where it is."
+  (%ask-device! 'map:locate! m #f))
+
+(define (ask-location! m)
+  "Asks as map:locate! does, and leaves M's view where it is."
+  (%ask-device! 'map:ask-location! m #t))
 
 (define (%check-switchable who m)
   (%check-map who m)
@@ -474,7 +486,6 @@
            (cons "by" (or (%map-by m) 'null))
            (cond
              [(not camera) (list (cons "fit" #t))]
-             [(eq? camera 'reveal) (list (cons "fit" #t) (cons "unseen" #t))]
              [(= (vector-length camera) 4) (list (cons "box" camera))]
              [else (list (cons "center" (vector (vector-ref camera 0) (vector-ref camera 1)))
                          (cons "zoom" (vector-ref camera 2)))]))))
@@ -530,6 +541,7 @@
                     ["marker" (web:attribute-json (or (%map-marker m) '#()))]
                     ["here" (web:attribute-json (or (%map-here m) '#()))]
                     ["camera" (web:attribute-json (%camera-json m))]
+                    ["pan" (web:attribute-json (%map-pan m))]
                     ["follows" (if (%map-follows m) "yes" "")]
                     ["ground" (if (%map-ground m) (symbol->string (%map-ground m)) "")]
                     ["backgrounds" (web:attribute-json (list->vector (map %background-json (%backgrounds))))]
@@ -763,11 +775,12 @@
           (unless (and place (real? accuracy))
             (assertion-violation 'map "not a device's position" item))
           (when m
-            (let ([from (%camera-seen m)])
-              (%map-here-set! m (%coordinates place))
-              (%camera-changed! m
-                (vector (car place) (cdr place) (max 14 (if from (vector-ref from 2) 0)))
-                #f))
+            (%map-here-set! m (%coordinates place))
+            (unless (%item-field item "stays")
+              (let ([from (%camera-seen m)])
+                (%camera-changed! m
+                  (vector (car place) (cdr place) (max 14 (if from (vector-ref from 2) 0)))
+                  #f)))
             (located m place accuracy))))))
 
 (define (%switch client item)

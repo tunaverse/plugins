@@ -232,15 +232,21 @@
 
 ;;; The search field
 
-(define (%add! text at name insert?)
+;; An empty route's map may show a whole country, where a route's first place
+;; in view would still not be found. Paths are drawn from zoom 11.
+(define (%show-arrival! at first?)
+  (let* ([m (routes/page:the-map)] [view (map:camera m)])
+    (if (and first? (or (not view) (< (vector-ref view 2) 11)))
+        (map:set-camera! m (car at) (cdr at) 13)
+        (map:pan-to! m at))))
+
+(define (%add! at name insert?)
   (routes/page:stop-find!)
   (let ([first? (null? (%points))])
     (if insert?
         (routes/model:insert-point! at name)
         (routes/model:add-point! at name))
-    ;; The first place searched for is gone to, though a map of the whole
-    ;; world has it in view.
-    (if first? (routes/page:refit!) (routes/page:reveal!))))
+    (%show-arrival! at first?)))
 
 (commands:define-command (find)
   "Takes a place, an address or coordinates to search for."
@@ -256,7 +262,7 @@
   (let ([found (routes/page:chosen)])
     (unless found (error 'routes:find "Search first"))
     ;; Coordinates name nothing, as routes/model:plan! has them.
-    (%add! "" (%get found 'position)
+    (%add! (%get found 'position)
       (and (not (equal? (%get found 'kind) "coordinates")) (routes/model:found (%get found 'name)))
       insert?)))
 
@@ -299,7 +305,7 @@
   "Adds the place where this device is at the end of the route."
   (%planning 'routes:add-here)
   (routes/page:set-locating! #t)
-  (map:locate! (routes/page:the-map)))
+  (map:ask-location! (routes/page:the-map)))
 
 (define (%read-place question)
   (let ([places (routes/model:places)])
@@ -309,7 +315,7 @@
 (commands:define-command (add-saved-place [place (%read-place "Add saved place: ")])
   "Adds a saved place at the end of the route."
   (%planning 'routes:add-saved-place)
-  (%add! "" (cdr place) (car place) #f))
+  (%add! (cdr place) (car place) #f))
 
 (commands:define-command (save-place)
   "Asks the name to keep the selected point under, to be found by it."
@@ -327,11 +333,17 @@
 
 ;;; Points
 
+;; A point the user turns to is brought into view; one an edit leaves selected
+;; is not.
+(define (%turn-to! i)
+  (routes/page:select! i)
+  (map:pan-to! (routes/page:the-map) (%get (list-ref (%points) i) 'position)))
+
 (define (%move-selection! by)
   (%on-page 'routes:next-point)
   (let ([n (length (%points))] [i (routes/page:selected)])
     (when (> n 0)
-      (routes/page:select! (if i (max 0 (min (- n 1) (+ i by))) (if (> by 0) 0 (- n 1)))))))
+      (%turn-to! (if i (max 0 (min (- n 1) (+ i by))) (if (> by 0) 0 (- n 1)))))))
 
 (commands:define-command (next-point)
   "Selects the point after."
@@ -685,7 +697,7 @@
   (%show-about! posn (if (null? (%points)) empty-menu ground-menu) (make-%about 'place #f place name from #f)))
 
 (define (%point-chosen! i posn)
-  (routes/page:select! i)
+  (%turn-to! i)
   (unless (routes/page:viewing) (%point-menu! i posn)))
 
 (define (%place who)
@@ -749,7 +761,7 @@
          (let ([found (routes/page:found)])
            (when (and (pair? found) (< (number) (length found)))
              (let ([f (list-ref found (number))])
-               (%add! "" (%get f 'position) (routes/model:found (%get f 'name)) #f))))]
+               (%add! (%get f 'position) (routes/model:found (%get f 'name)) #f))))]
         [(string=? name "add-end") (%add-chosen! #f)]
         [(string=? name "add-way") (%add-chosen! #t)]
         [(string=? name "locate-add") (commands:run add-here)]
@@ -1057,7 +1069,9 @@
   (when (and (eq? m (routes/page:the-map)) (routes/page:locating?))
     (routes/page:set-locating! #f)
     (when (and place (%pressed m))
-      (routes/model:add-point! place))))
+      (let ([first? (null? (%points))])
+        (routes/model:add-point! place)
+        (%show-arrival! place first?)))))
 
 (define (%reordered client item)
   (let ([from (cond [(assoc "from" item) => cdr] [else #f])] [to (cond [(assoc "to" item) => cdr] [else #f])])

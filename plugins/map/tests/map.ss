@@ -256,6 +256,24 @@
   (check-equal? "No position of this device: the browser refused it" (car said))
   (check-raises error? (map:locate! m)))
 
+(test "a device asked for without being shown is marked and told, and the camera stays"
+  (let ([before (camera)])
+    (check-equal? '((located (11.5 . 51.5) 20))
+      (hearing (lambda () (post! "map-located" '("stays" . #t) '("place" . #(11.5 51.5)) '("accuracy" . 20)))))
+    (check-equal? '#(11.5 51.5) (json-of (car (hosts)) "here"))
+    (check-equal? before (camera)))
+  (check-raises error? (map:ask-location! m)))
+
+(test "a pan is sent to pages apart from the camera, and counted"
+  (let ([before (camera)])
+    (map:pan-to! m '(11 . 51))
+    (test-user:settle)
+    (map:pan-to! m '(11 . 51))
+    (test-user:settle)
+    (check-equal? '#(2 11.0 51.0) (json-of (car (hosts)) "pan"))
+    (check-equal? before (camera)))
+  (check-raises assertion-violation? (map:pan-to! m '(11 . 91))))
+
 (test "a background of the table is a ground that v reaches and a page may switch to"
   (tables:set! map:backgrounds 'topo (map:background "Topo" "https://example.org/{z}/{x}/{y}.png" "Made up"))
   (map:set-buttons! m '(ground))

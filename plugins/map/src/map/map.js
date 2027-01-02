@@ -105,8 +105,8 @@ for (const name of ["map-switch", "map-press", "map-drag", "map-menu"]) {
 // localhost.
 action({
   name: "mapLocate",
-  apply: (ctx, number) => {
-    const tell = (what) => send({ type: "map-located", map: number, ...what });
+  apply: (ctx, { map: number, stays }) => {
+    const tell = (what) => send({ type: "map-located", map: number, stays, ...what });
     if (!window.isSecureContext || !navigator.geolocation) return tell({ error: "insecure" });
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => tell({ place: [coords.longitude, coords.latitude], accuracy: coords.accuracy }),
@@ -681,6 +681,7 @@ rocket("tuna-map", {
     selected: json.default(() => []),
     marker: json.default(() => []),
     camera: json.default(() => ({ n: 0, by: null, fit: true })),
+    pan: json.default(() => []),
     follows: string.default(""),
     stretches: string.default(""),
     kinds: json.default(() => ({})),
@@ -759,6 +760,7 @@ rocket("tuna-map", {
     let pointsPlaced = null;
     let dot = null;
     let camera = null;
+    let panned = null;
     let bounds = null;
     let background = null;
     let backgroundState = "off";
@@ -1314,18 +1316,10 @@ rocket("tuna-map", {
       if (b) host.dispatchEvent(new CustomEvent("map-switch", { bubbles: true, detail: { ...b.dataset } }));
     });
 
-    let selected = null;
     const followSelected = () => {
       const key = props.selected[0];
-      let chosen = null;
-      for (const marker of points) {
-        const current = key !== undefined && marker.key === key;
-        marker.getElement().toggleAttribute("data-current", current);
-        if (current) chosen = marker;
-      }
+      for (const marker of points) marker.getElement().toggleAttribute("data-current", key !== undefined && marker.key === key);
       thin();
-      if (chosen && key !== selected && !map.getBounds().contains(chosen.getLngLat())) map.easeTo({ center: chosen.getLngLat(), duration: 250 }, notByHand);
-      selected = key;
     };
 
     // Rows elsewhere on the page name a point by data-map-point, so that
@@ -1465,6 +1459,13 @@ rocket("tuna-map", {
       if (fitBox(box, duration)) fitted = true;
     };
 
+    // The page may have resized the map, as it does drawing what is under
+    // it, before MapLibre has looked.
+    const measure = () => {
+      const drawn = map.getCanvas();
+      if (drawn.clientWidth !== canvas.clientWidth || drawn.clientHeight !== canvas.clientHeight) map.resize();
+    };
+
     // A camera of the page's own, which came back, is where the hand left
     // the map already; a hand that is moving it wins over one from Tuna.
     const followCamera = () => {
@@ -1476,19 +1477,26 @@ rocket("tuna-map", {
         bounds = box;
         if (!first && (next.by === me || handMoving)) return;
         pendingBox = null;
-        // The page may have resized the map, as it does drawing what is under
-        // it, before MapLibre has looked; a fit to the old size is not redone.
-        const drawn = map.getCanvas();
-        if (drawn.clientWidth !== canvas.clientWidth || drawn.clientHeight !== canvas.clientHeight) map.resize();
-        // A view with every point in it is the one the user works in.
-        if (next.unseen && !first && points.every((marker) => map.getBounds().contains(marker.getLngLat()))) fitted = true;
-        else if (next.fit) fit(first ? 0 : 200);
+        // A fit to the map's old size is not redone.
+        measure();
+        if (next.fit) fit(first ? 0 : 200);
         else if (next.box) pendingBox = fitBox(next.box, first ? 0 : 200) ? null : next.box;
         else map.easeTo({ center: next.center, zoom: next.zoom, duration: first ? 0 : 200 }, notByHand);
       } else if (box !== bounds) {
         bounds = box;
         if (next.fit && (props.follows || !fitted)) fit(0);
       }
+    };
+
+    // A page that has just drawn the map has not seen what the pan was for.
+    const followPan = () => {
+      const [n = 0, ...place] = props.pan;
+      if (n === panned) return;
+      const first = panned === null;
+      panned = n;
+      if (first || !n || handMoving) return;
+      measure();
+      if (!map.getBounds().contains(place)) map.easeTo({ center: place, duration: 250 }, { ...notByHand, pan: true });
     };
 
     const tell = (hand) => {
@@ -1553,6 +1561,7 @@ rocket("tuna-map", {
       followScale();
       followGestures();
       followCamera();
+      followPan();
       followSelected();
     };
 
@@ -1587,6 +1596,7 @@ rocket("tuna-map", {
       "selected",
       "marker",
       "camera",
+      "pan",
       "ground",
       "switches",
       "layers",
@@ -1982,7 +1992,9 @@ rocket("tuna-map", {
           thin();
           // A hand cuts the component's own move off, whose end is not the
           // end of the hand's.
-          if (event.byComponent) return void tell(false);
+          // A pan of a map that is not fitted moves its camera, as a hand's
+          // move does, or the next zoom would go back to where it was.
+          if (event.byComponent) return void tell(Boolean(event.pan) && !props.camera.fit);
           tell(handMoving);
           handMoving = false;
         });

@@ -536,8 +536,13 @@
     (map:select-point! %map %selected)))
 
 (define (%select-on-map! home)
-  (set! %selected (and home (houses/store:home-zpid home)))
-  (when %map (map:select-point! %map %selected)))
+  (let ([zpid (and home (houses/store:home-zpid home))])
+    (unless (eqv? zpid %selected)
+      (set! %selected zpid)
+      (when %map
+        (map:select-point! %map zpid)
+        (let ([place (and home (houses/store:home-place home))])
+          (when place (map:pan-to! %map place)))))))
 
 (define (shown-map)
   "Returns the map beside the list. Raises when there is none."

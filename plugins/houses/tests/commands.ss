@@ -63,10 +63,21 @@
   (check-equal? "[1]" (selected))
   (check-equal? "12 N Birch Ln" (houses/store:home-address (houses/page:home))))
 
+;; What the map's element was last asked to bring into view, but for its number.
+(define (panned-to)
+  (let walk ([x (test-user:screen)])
+    (cond
+      [(not (pair? x)) #f]
+      [(eq? (car x) 'tuna-map)
+       (let ([pan (test-user:element-attribute x "pan")])
+         (and (not (string=? pan "[]")) (substring pan (+ 1 (let comma ([i 0]) (if (char=? (string-ref pan i) #\,) i (comma (+ i 1))))) (string-length pan))))]
+      [else (or (walk (car x)) (walk (cdr x)))])))
+
 (test "the page and the map follow point"
   (press! "n")
   (test-user:settle)
   (check-equal? "[2]" (selected))
+  (check-equal? "-117.5,47.5]" (panned-to))
   (check-equal? "20 N Alder Ct" (houses/store:home-address (houses/page:home)))
   (press! "p")
   (test-user:settle)
