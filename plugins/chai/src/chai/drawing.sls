@@ -182,7 +182,7 @@
       (chat/drawing:text-state history)
       (chat/drawing:text-state live)))
 
-(define (%reply-datum s item open? drawing-of)
+(define (%reply-datum s item open? drawing-of sign-in-button)
   (let* ([pending? (eq? (chai/records:reply-stop item) 'pending)] [state (if pending? (chat/drawing:text-state streaming) (%text-state s item))])
     (apply chat/drawing:reply (list (cons 'key (chai/records:item-key item)) (cons 'stop (chai/records:reply-stop item)))
       (append
@@ -201,8 +201,13 @@
         (case (chai/records:reply-stop item)
           [(stopped) (list (chat/drawing:notice '((key . stopped) (level . error)) "Stopped\n"))]
           [(failed)
-           (list (chat/drawing:notice '((key . stopped) (level . error))
-                   (ended-line (string-append "Failed" (if (chai/records:reply-error item) (string-append ": " (chai/records:reply-error item)) "")))))]
+           (cons (chat/drawing:notice '((key . stopped) (level . error))
+                   (ended-line (string-append "Failed" (if (chai/records:reply-error item) (string-append ": " (chai/records:reply-error item)) ""))))
+             (let ([wanted (chai/records:reply-sign-in item)])
+               (if wanted
+                   (list (chat/drawing:actions '((key . sign-in))
+                           (sign-in-button (list (cons 'vendor (car wanted)) (cons 'account (cdr wanted))) "Sign in") "\n"))
+                   '())))]
           [else '()])))))
 
 (define (%sender from)
@@ -227,14 +232,14 @@
               (chat/drawing:markdown-blocks text (%text-state s item) 0))
           '()))))
 
-(define (item s item open? drawing-of)
-  "The datum of ITEM of the session S; OPEN? says of a part whether it is unfolded, and DRAWING-OF gives a tool's drawing or #f."
+(define (item s item open? drawing-of sign-in-button)
+  "The datum of ITEM of the session S; OPEN? says of a part whether it is unfolded, DRAWING-OF gives a tool's drawing or #f, and SIGN-IN-BUTTON makes the button under a reply that failed for want of a sign-in."
   (cond
     [(chai/records:message? item)
      (apply chat/drawing:user-message (list (cons 'key (chai/records:item-key item)))
        (append (chat/drawing:message-blocks (chai/records:message-text item) (%text-state s item) 0)
                (%figures s (%pictures (chai/records:message-images item)))))]
-    [(chai/records:reply? item) (%reply-datum s item open? drawing-of)]
+    [(chai/records:reply? item) (%reply-datum s item open? drawing-of sign-in-button)]
     [(chai/records:news? item) (%news-datum s item open?)]
     [(chai/records:summary? item)
      (let ([unfolded? (and (open? 0 #f) #t)] [tokens (chai/records:summary-tokens item)])

@@ -20,7 +20,8 @@
 ;; that what had come of it stays.
 (define-record-type (%reply %make-reply reply?)
   (parent %item) (sealed #t)
-  (fields (immutable parts reply-parts) (immutable stop reply-stop) (immutable error reply-error) (immutable asked reply-asked)))
+  (fields (immutable parts reply-parts) (immutable stop reply-stop) (immutable error reply-error) (immutable asked reply-asked)
+          (immutable sign-in reply-sign-in)))
 
 (define-record-type (%summary %make-summary summary?)
   (parent %item) (sealed #t)
@@ -142,7 +143,7 @@
         (lambda (reply)
           (%make-reply (item-key reply) (item-node reply) (item-time reply)
             (map (lambda (p) (if (and (call? p) (string=? (call-id p) id)) (change p) p)) (reply-parts reply))
-            (reply-stop reply) (reply-error reply) (reply-asked reply)))))))
+            (reply-stop reply) (reply-error reply) (reply-asked reply) (reply-sign-in reply)))))))
 
 ;; A request that Chai was cut off in gets no reply, and is made again.
 (define (%drop-unanswered! b)
@@ -164,6 +165,10 @@
      => cdr]
     [else 'unknown]))
 
+(define (%sign-in body)
+  (let* ([sign-in (ref body "sign-in")] [vendor (%string sign-in "vendor")] [account (%string sign-in "account")])
+    (and vendor account (cons vendor account))))
+
 (define (%apply-record! b records r)
   (let ([n (ref r "n")] [type (ref r "type")] [body (ref r "body")])
     (cond
@@ -171,7 +176,7 @@
        (%drop-unanswered! b)
        (for-each (lambda (m) (let ([item (%message-item records m n)]) (when item (%push! b item))))
                  (elements (ref body "takes")))
-       (%push! b (%make-reply (cons 'reply n) #f (record-time r) '() 'pending #f n))]
+       (%push! b (%make-reply (cons 'reply n) #f (record-time r) '() 'pending #f n #f))]
       [(or (equal? type "reply") (equal? type "failed"))
        (let* ([asked (ref body "asked")] [key (cons 'reply asked)]
               [parts (%reply-parts n (ref body "parts"))]
@@ -180,7 +185,8 @@
          (for-each (lambda (c) (hashtable-set! (%builder-calls b) (call-id c) key)) (%calls-of parts))
          (%replace! b key
            (lambda (reply)
-             (%make-reply key (number->string n) (record-time r) parts stop (and (equal? type "failed") (%string body "why")) asked))))]
+             (%make-reply key (number->string n) (record-time r) parts stop (and (equal? type "failed") (%string body "why")) asked
+               (%sign-in body)))))]
       [(equal? type "started")
        (%change-call! b (ref body "call")
          (lambda (c) (%make-call (call-id c) (call-name c) (call-arguments c) 'running (call-output c) (call-data c) (call-images c) (record-time r) #f #f)))]
@@ -253,7 +259,7 @@
 
 (define (reply-with-live reply text)
   "The reply that is coming in, with TEXT as its one part."
-  (%make-reply (item-key reply) #f (item-time reply) (list (%make-text text)) 'pending #f (reply-asked reply)))
+  (%make-reply (item-key reply) #f (item-time reply) (list (%make-text text)) 'pending #f (reply-asked reply) #f))
 
 (define (reply-with-children reply child-of)
   "REPLY with the session that CHILD-OF gives for each of its calls, or REPLY itself when no call has one."
@@ -266,7 +272,8 @@
                     (reply-parts reply))])
     (if (for-all eq? parts (reply-parts reply))
         reply
-        (%make-reply (item-key reply) (item-node reply) (item-time reply) parts (reply-stop reply) (reply-error reply) (reply-asked reply)))))
+        (%make-reply (item-key reply) (item-node reply) (item-time reply) parts (reply-stop reply) (reply-error reply) (reply-asked reply)
+          (reply-sign-in reply)))))
 
 (define (log-running-call log)
   "The call that runs for the newest reply, or #f."
@@ -372,7 +379,7 @@ when N is no such message."
     (cond
       [(or (equal? type "reply") (equal? type "failed"))
        (let ([parts (%reply-parts n (ref body "parts"))])
-         (node (number->string n) 'reply (reply-text (%make-reply 0 #f #f parts 'end #f 0))
+         (node (number->string n) 'reply (reply-text (%make-reply 0 #f #f parts 'end #f 0 #f))
                (cond
                  [(equal? type "failed") (if (equal? (%string body "kind") "stopped") 'cancelled 'failed)]
                  [(equal? (%string body "stop") "end") 'finished]

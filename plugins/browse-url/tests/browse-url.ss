@@ -50,6 +50,12 @@
   (check-equal? '("mailto:jay@example.org" "HTTP://TUNA.EXAMPLE") (opened laptop))
   (check-equal? '("https://tuna.example/a") (opened phone)))
 
+(test "a private address has its own call of the page, and no error names it"
+  (browse-url:open-private "https://tuna.example/in?state=s3cret" laptop)
+  (check-equal? '(("tunaOpenPrivate" . "https://tuna.example/in?state=s3cret")) (test-user:take-page-calls! laptop))
+  (let ([refused (guard (c [#t c]) (browse-url:open-private "file:///s3cret" laptop) #f)])
+    (check-equal? '() (if (irritants-condition? refused) (condition-irritants refused) '()))))
+
 (define (asked-of-app client)
   (filter (lambda (message) (not (equal? '(("type" . "hello")) message)))
           (map cdr (filter (lambda (call) (equal? "tunaTellApp" (car call))) (test-user:take-page-calls! client)))))

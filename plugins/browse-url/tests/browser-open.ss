@@ -15,6 +15,14 @@
     (check (warning? (car reported)))
     (check-equal? '("The browser blocked the new tab for https://tuna.example/guide") (map condition-message reported))))
 
+(test "a blocked tab for a private address is told without it"
+  (let ([reported (test-runner:reports-during
+                    (lambda ()
+                      (browse-url:open-private "https://tuna.example/in?state=s3cret" (test-browser:client page))
+                      (test-browser:wait-for-applied page))
+                    1)])
+    (check-equal? '("The browser blocked the new tab; open the address by its link") (map condition-message reported))))
+
 (define (evaluate page expression)
   (let ([result (test-browser:call
                   (lambda ()

@@ -2,7 +2,7 @@
 (import (tuna) (test) (test-user) (test-runner) (chai-test) (chai client) (chai records) (chai) (chat) (chat conversation) (chat-test)
         (chat-test picking) (only (json) json->string))
 
-(chai-test:serve!)
+(chai-test:serve! "(import (openai))" "(options:set! openai:key '(command \"echo none\"))")
 
 (define s (chai-test:started))
 
@@ -43,10 +43,10 @@
   (account! "work" #f)
   (check-equal? '("chatgpt/gpt-plan@home" "chatgpt/gpt-plan@work") (offered))
   (choose! "chatgpt/gpt-plan@work")
-  (chai-test:waiting-for (lambda () (chai-test:contains? (screen) "run: chai login chatgpt work")))
+  (chai-test:waiting-for (lambda () (chai-test:contains? (screen) "chai login chatgpt work")))
   (check (chai-test:contains? (screen) "gpt-plan@home")))
 
 (test "a turn whose sign-in has ended says which command signs in again"
   (account! "home" #f)
   (chai-test:say! "go on")
-  (chai-test:waiting-for (lambda () (chai-test:contains? (chai-test:shown s) "run: chai login chatgpt home"))))
+  (chai-test:waiting-for (lambda () (chai-test:contains? (chai-test:shown s) "chai login chatgpt home"))))

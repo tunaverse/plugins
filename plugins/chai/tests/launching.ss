@@ -1,7 +1,7 @@
 #!tuna
 (import (tuna) (test) (test-user) (test-runner) (chai-test) (agents) (agents launchers) (chai client) (chai records) (chai) (chat) (chat conversation) (buffers) (layout))
 
-(chai-test:serve!)
+(chai-test:serve! "(import (openai))" "(options:set! openai:key '(command \"echo none\"))")
 
 (define reports '())
 (define data #f)

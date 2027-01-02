@@ -19,6 +19,8 @@
 
 (hooks:define-hook noticed "Called with what Chai told every client of itself.")
 
+(hooks:define-hook models-changed "Called when the models that Chai knows have changed.")
+
 (hooks:define-hook not-set "Called with a session and why Chai did not take its choice of model or effort.")
 
 (hooks:define-hook given-back
@@ -371,6 +373,9 @@ back himself.")
 (define (%lost! c)
   (when (eq? c %connection)
     (set! %connection #f)
+    (let ([followed (vector->list (hashtable-values %followed))])
+      (hashtable-clear! %followed)
+      (for-each (lambda (procedure) (procedure #f)) followed))
     (hashtable-clear! %in-flight)
     (hashtable-clear! %creating)
     (vector-for-each
@@ -461,6 +466,8 @@ back himself.")
         (lambda (m)
           (cond
             [(chai/records:ref m "answer") (%answered! m)]
+            [(or (chai/records:ref m "sign-in") (chai/records:ref m "sign-out"))
+             => (lambda (number) (%news! number m))]
             [(chai/records:ref m "notice")
              ;; A question is drawn in its chat.
              (unless (assoc "asks" m) (noticed (chai/records:ref m "notice")))
@@ -479,6 +486,50 @@ back himself.")
       (for-each refresh-state! recorded)
       (for-each session-changed touched))))
 
+;;; Signing in
+
+;; The procedure that the news of each sign-in and sign-out go to, by the number of its request.
+(define %followed (make-eqv-hashtable))
+
+(define (%news! number m)
+  (let ([procedure (hashtable-ref %followed number #f)])
+    (when procedure
+      (when (or (chai/records:ref m "done") (chai/records:ref m "failed")) (hashtable-delete! %followed number))
+      (procedure m))))
+
+(define (%follow! fields procedure)
+  (ready!)
+  (let ([number (+ %number 1)])
+    ;; Before it is sent, as news can come before the answer.
+    (hashtable-set! %followed number procedure)
+    (guard (c [#t (hashtable-delete! %followed number) (raise c)])
+      (%call! fields #f))
+    number))
+
+(define (accounts)
+  "The vendors that Chai can sign in to, and their accounts, as its protocol tells them."
+  (ready!)
+  (chai/records:elements (chai/records:ref (%call! '(("do" . "accounts")) #f) "vendors")))
+
+(define (sign-in! vendor account procedure)
+  "Begins a sign-in to the account ACCOUNT of VENDOR and returns its number. PROCEDURE is called with each message of Chai's about it, and with #f when the connection ends before the last."
+  (%follow! (list (cons "do" "sign-in") (cons "vendor" vendor) (cons "account" account)) procedure))
+
+(define (sign-out! vendor account procedure)
+  "Signs out of the account ACCOUNT of VENDOR. PROCEDURE is called as by sign-in!."
+  (%follow! (list (cons "do" "sign-out") (cons "vendor" vendor) (cons "account" account)) procedure))
+
+(define (paste! number text)
+  "Passes TEXT, which the user pasted, to the sign-in NUMBER."
+  (ready!)
+  (%call! (list (cons "do" "sign-in-answer") (cons "sign-in" number) (cons "text" text)) #f))
+
+(define (cancel-sign-in! number)
+  "Ends the sign-in NUMBER, whose news are no longer told."
+  (hashtable-delete! %followed number)
+  (when %connection
+    (%request! (list (cons "do" "sign-in-answer") (cons "sign-in" number) (cons "cancel" #t)) #f (lambda (m) (void)))))
+
 ;;; The sessions of Chai
 
 (define %models '())
@@ -489,10 +540,12 @@ back himself.")
 
 (define (load-models!)
   "Asks again which models Chai knows, as a sign-in adds some while it runs."
-  (let ([m (%call! '(("do" . "models")) #f)])
-    (set! %models (chai/records:elements (chai/records:ref m "models")))
+  (let* ([m (%call! '(("do" . "models")) #f)] [models (chai/records:elements (chai/records:ref m "models"))]
+         [changed? (not (and %models-loaded? (equal? models %models)))])
+    (set! %models models)
     (set! %default-model (chai/records:ref m "default"))
-    (set! %models-loaded? #t)))
+    (set! %models-loaded? #t)
+    (when changed? (models-changed))))
 
 (define (models) "The models Chai knows: alists as its protocol tells them." %models)
 

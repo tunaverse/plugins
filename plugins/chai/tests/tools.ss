@@ -86,5 +86,5 @@
   (test-user:press! "C-c C-p")
   (check-equal? '("m" "Model (stand-in)") (cadr (assoc "Settings" (cdr (transient-test:menu)))))
   (check-equal? '("t" "Effort (default)") (caddr (assoc "Settings" (cdr (transient-test:menu)))))
-  (check-equal? '("Chai" ("X" "Restart Chai")) (assoc "Chai" (cdr (transient-test:menu))))
+  (check-equal? '("Chai" ("a" "Accounts") ("X" "Restart Chai")) (assoc "Chai" (cdr (transient-test:menu))))
   (test-user:press! "C-g"))

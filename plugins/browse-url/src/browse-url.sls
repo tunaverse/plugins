@@ -59,6 +59,20 @@
         [client (web:call-page! client "tunaOpen" url)]
         [else (assertion-violation 'browse-url:open "no browser to open it in" url)]))))
 
+(define (open-private url client)
+  "Opens URL, an address that holds a secret, such as the state of a sign-in, as browse-url:open does, for a caller that offers a link of its own: no error or warning of Tuna's names URL, and a tab that the browser blocks is told without it."
+  (unless (web:client? client)
+    (assertion-violation 'browse-url:open-private "not a client" client))
+  (let ([scheme (%openable-scheme url)])
+    (unless scheme
+      (error 'browse-url:open-private "Tuna does not open this kind of address"))
+    (let ([handler (tables:ref handlers scheme #f)])
+      (cond
+        [(procedure? handler) (call-as-owner (tables:owner handlers scheme) (lambda () (handler url client) (void)))]
+        [(native:can? client (native:ability open-url))
+         (native:tell! client (native:ability open-url) (list (cons "url" url)))]
+        [else (web:call-page! client "tunaOpenPrivate" url)]))))
+
 ;; The page gives the path its address, since a proxy may stand between
 ;; and only the page knows the origin its browser reached Tuna by.
 (define (open-published path client)
@@ -117,13 +131,15 @@
 
 ;; A browser may open a tab only soon after the user's click or key, and
 ;; Safari and Firefox count the round trip to Tuna as too late.
+(define (%warn message)
+  (raise-continuable (condition (make-warning) (make-message-condition message))))
+
 (define (%blocked client item)
   (let ([url (cdr (or (assoc "url" item) '(#f . #f)))])
-    (unless (string? url)
-      (assertion-violation 'browse-url "not a browse-url item" item))
-    (raise-continuable
-      (condition (make-warning)
-        (make-message-condition (format "The browser blocked the new tab for ~a" url))))))
+    (cond
+      [(assoc "private" item) (%warn "The browser blocked the new tab; open the address by its link")]
+      [(string? url) (%warn (format "The browser blocked the new tab for ~a" url))]
+      [else (assertion-violation 'browse-url "not a browse-url item" item)])))
 
 (tables:set! web:scripts 'browse-url "browse-url/browse-url.js")
 (tables:set! web:input-handlers "browse-url" %blocked)

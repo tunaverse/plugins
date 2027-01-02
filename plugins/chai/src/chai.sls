@@ -2,7 +2,7 @@
 (plugin chai)
 (import (agents) (agents launchers) (ask) (buffers) (views) (commands) (keys) (modes) (hooks) (tables) (saved) (timers) (ui)
         (chat) (chat source) (chat conversation) (chat drawing) (chat questions) (chat pictures) (chat slash) (chat text)
-        (chai records) (chai client) (chai drawing))
+        (chai records) (chai client) (chai drawing) (chai accounts))
 
 (saved:define-saved prompt-history '() (lambda (v) (and (list? v) (for-all string? v))))
 
@@ -211,12 +211,24 @@ datums below it. A tool with none is drawn as its name, main argument and folded
   (let ([children (map %child (chai/client:session-children s))])
     (map (lambda (item) (%shown-item s children item)) (chai/records:log-items (%log s)))))
 
-(define (%item-datum s item open?) (chai/drawing:item s item open? %drawing-of))
+(define (%item-datum s item open?) (chai/drawing:item s item open? %drawing-of %sign-in-button))
 
 (define (%pictures-of s item)
   (if (chai/records:message? item) (%files->pictures (chai/records:message-images item)) '()))
 
 (define (%location s item part-key) (chai/drawing:location item part-key))
+
+;;; Signing in
+
+(commands:define-command (accounts)
+  "Shows the accounts of Chai, to sign in to them and out."
+  (chai/accounts:show! #f #f))
+
+(commands:define-command (%sign-in)
+  "Shows the account that the message whose button was pushed needs."
+  (chai/accounts:show! (chat/drawing:attribute (ui:pushed-button) 'vendor) (chat/drawing:attribute (ui:pushed-button) 'account)))
+
+(ui:define-button %sign-in-button %sign-in)
 
 ;;; What a command that goes on has written
 
@@ -316,6 +328,9 @@ datums below it. A tool with none is drawn as its name, main argument and folded
       [t (chat/source:trouble (cdr t) "Try again" chai/client:connect!)]
       [(and (chai/client:session-created? s) (not (chai/client:connected?)))
        (chat/source:trouble "Connecting to Chai…" "Try again" chai/client:connect! (chat/source:level info))]
+      [(and (chai/client:models-loaded?) (null? (chai/client:models)) (not (chai/client:model-of s)))
+       (chat/source:trouble "Chai has no model. Sign in to a vendor, or set an API key in Chai's init.ss and restart Chai."
+         "Sign in" (lambda () (commands:run accounts)))]
       [(and (chai/client:models-loaded?) (not (chai/client:model-of s)))
        (chat/source:trouble "No model is set. Choose one, or set models:model in Chai's init.ss and restart Chai."
          "Choose a model" (lambda () (commands:run chat:select-model)))]
@@ -463,7 +478,8 @@ datums below it. A tool with none is drawn as its name, main argument and folded
   (ask:message "Chai restarts once its replies are in"))
 
 (define (%actions s)
-  (list (chat/source:action [group "Chai"] [label "Restart Chai"] [key "X"] [command restart])))
+  (list (chat/source:action [group "Chai"] [label "Accounts"] [key "a"] [slash "/login"] [command accounts])
+        (chat/source:action [group "Chai"] [label "Restart Chai"] [key "X"] [command restart])))
 
 (define (%saved-sessions folder)
   (map (lambda (saved) (chat/source:saved-session [id (vector-ref saved 0)] [title (vector-ref saved 1)] [value saved]))
@@ -734,11 +750,13 @@ datums below it. A tool with none is drawn as its name, main argument and folded
 (tables:set! tool-drawings "recall" chai/drawing:result-drawing)
 
 (tables:set! commands:command-modes restart (list mode))
+(tables:set! commands:command-modes accounts #t)
 (tables:set! commands:command-modes open #t)
 
 (hooks:add! chai/client:session-changed %session-changed)
 (hooks:add! chai/client:listed %all-changed)
 (hooks:add! chai/client:connection-changed %all-changed)
+(hooks:add! chai/client:models-changed %all-changed)
 (hooks:add! chai/client:file-changed %file-changed)
 (hooks:add! chai/client:noticed %noticed)
 (hooks:add! chai/client:not-set %not-set)

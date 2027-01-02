@@ -1,0 +1,14 @@
+@layer defaults {
+  /* On a line of its own, under the accounts. */
+  .chai-status {
+    flex-basis: 100%;
+  }
+
+  .chai-link {
+    color: var(--tuna-link);
+  }
+
+  .chai-link[aria-current="true"] {
+    outline: var(--tuna-focus-width) solid var(--tuna-focus);
+  }
+}

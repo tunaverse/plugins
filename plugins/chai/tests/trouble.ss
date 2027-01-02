@@ -45,7 +45,7 @@
 
 (test "with no model the chat says so and offers to choose one, and keeps a message until then"
   (chai-test:stop-chai!)
-  (chai-test:configure! "(options:set! models:model #f)")
+  (chai-test:configure! "(import (anthropic))" "(options:set! anthropic:key '(command \"echo none\"))" "(options:set! models:model #f)")
   (let ([s (show-new!)])
     (chai-test:waiting-for (lambda () (chai/client:connected?)))
     (on-screen "No model is set")
@@ -61,3 +61,12 @@
     (chai-test:waiting-for (lambda () (equal? "stand-in/stand-in" (chai/client:model-of s))))
     (test-user:press! "RET")
     (on-screen "You said: nobody to answer")))
+
+(test "with no key and no account the chat offers to sign in"
+  (chai-test:stop-chai!)
+  (chai-test:configure! "(options:set! models:model #f)")
+  (let ([s (show-new!)])
+    (on-screen "Chai has no model. Sign in to a vendor")
+    (press-trouble-button!)
+    (on-screen "Chai accounts")
+    (on-screen "Continue with ChatGPT")))
