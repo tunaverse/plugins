@@ -184,6 +184,11 @@
   (let-values ([(x y) (map-test/page:centre page ".map-unfold button")])
     (map-test/page:click! page x y))
   (test-runner:wait-until (lambda () (shown ".map-switches")))
+  (applied!)
+  ;; A press on the map beside them only folds them.
+  (let-values ([(x y) (map-test/page:centre page "tuna-map")])
+    (map-test/page:click! page x y))
+  (test-runner:wait-until (lambda () (not (shown ".map-switches"))))
   (viewport! 1000 800))
 
 (test "a fit the page asks as it shrinks the map fits the size it then has"

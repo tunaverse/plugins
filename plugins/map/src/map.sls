@@ -783,6 +783,11 @@
                   #f)))
             (located m place accuracy))))))
 
+;; The page's own word of a press it kept from everything else.
+(define (%folded client item)
+  (let ([m (%item-map item)])
+    (when m (%map-unfolded-set! m #f))))
+
 (define (%switch client item)
   (let ([m (%item-map item)]
         [ground (%item-field item "ground")]
@@ -817,6 +822,7 @@
 (tables:set! web:input-handlers "map-camera" %camera-reported)
 (tables:set! web:input-handlers "map-point" %point-pressed)
 (tables:set! web:input-handlers "map-switch" %switch)
+(tables:set! web:input-handlers "map-fold" %folded)
 (tables:set! web:input-handlers "map-press" %pressed)
 (tables:set! web:input-handlers "map-drag" %dragged)
 (tables:set! web:input-handlers "map-menu" %menu-asked)

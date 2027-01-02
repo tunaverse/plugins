@@ -96,6 +96,33 @@ function ask(id, change) {
 
 const numberOf = (host) => Number(host.id.split("-").at(-1));
 
+// A press on a narrow map beside the buttons unfolded over it only folds
+// them, so the whole gesture is kept from what is under it.
+let folding = false;
+const unfoldedOver = (target) => {
+  const host = target instanceof Element ? target.closest("tuna-map") : null;
+  if (host === null || target.closest(".map-switches") !== null) return null;
+  const unfold = host.parentElement.querySelector(":scope > .map-unfold");
+  const narrow = unfold !== null && getComputedStyle(unfold).display !== "none";
+  return narrow && host.querySelector(".map-switches[data-open]") !== null ? host : null;
+};
+const keep = (event) => {
+  event.preventDefault();
+  event.stopImmediatePropagation();
+};
+window.addEventListener("pointerdown", (event) => {
+  const host = event.isPrimary && event.button === 0 ? unfoldedOver(event.target) : null;
+  folding = host !== null;
+  if (!folding) return;
+  keep(event);
+  send({ type: "map-fold", map: numberOf(host) });
+}, { capture: true });
+for (const type of ["pointerup", "mousedown", "mouseup", "click", "touchstart", "touchend"]) {
+  window.addEventListener(type, (event) => {
+    if (folding && event.isTrusted) keep(event);
+  }, { capture: true, passive: false });
+}
+
 document.addEventListener("map-point-press", (e) => send({ type: "map-point", map: numberOf(e.target), ...e.detail }));
 for (const name of ["map-switch", "map-press", "map-drag", "map-menu"]) {
   document.addEventListener(name, (e) => send({ type: name, map: numberOf(e.target), ...e.detail }));
