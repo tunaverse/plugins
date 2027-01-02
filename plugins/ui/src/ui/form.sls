@@ -587,6 +587,8 @@
   "Starts selecting text from the press, in the field point is in or one with nothing to open."
   (let*-values ([(posn) (keys:event-start event)] [(form field) (%posn-field posn)])
     (when field
+      ;; The mouse commands do nothing in a popup that is not selected.
+      (layout:select! (views:posn-view posn))
       (let ([now (and (%form-place form) (%field-named form (%form-place form)))])
         (when (or (eq? field now) (and (%plain-text? field) (%plain-text? now)))
           (commands:run editing:mouse-drag-region event))))))
@@ -596,6 +598,7 @@
   (let*-values ([(posn) (keys:event-start event)] [(view) (views:posn-view posn)] [(form field) (%posn-field posn)])
     (cond
       [field
+       (layout:select! view)
        (commands:run editing:mouse-set-point event)
        (when (eq? (%field-name field) (%form-place form)) (%run-help form view field %type-entered))]
       [(in view)

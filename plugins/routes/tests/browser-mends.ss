@@ -196,6 +196,42 @@
   (test-browser:press! page "o")
   (wait "!document.querySelector('.routes-form')"))
 
+(define (field-box n) (format "document.querySelectorAll('.routes-card')[0].closest('.ui-form').querySelectorAll('.ui-form-input')[~a]" n))
+
+;; Just inside the start of the field's text.
+(define (click-field-start! n)
+  (let ([at (js (format "(() => { const b = (~a).getBoundingClientRect(); return [b.x + 1, b.y + Math.min(b.height / 2, 10)]; })()" (field-box n)))])
+    (click-at! (vector-ref at 0) (vector-ref at 1)))
+  (applied!))
+
+(define (field-shows! n text)
+  (wait (format "(~a)?.textContent.includes('~a')" (field-box n) text))
+  (applied!))
+
+(test "a click places the caret in the name card's Name and in its Note, also after a click elsewhere"
+  (plan! a b c)
+  (routes/model:name-point! 0 "Royal Arch")
+  (routes/page:select! 0)
+  (applied!)
+  (test-browser:press! page "n")
+  (wait "Boolean(document.querySelector('.routes-card'))")
+  (applied!)
+  (click-field-start! 0)
+  (test-browser:type! page "The ")
+  (field-shows! 0 "The Royal Arch")
+  (click-field-start! 1)
+  (test-browser:type! page "water")
+  (field-shows! 1 "water")
+  (let-values ([(x y) (center "document.querySelector('tuna-routes h1')")])
+    (click-at! x y))
+  (applied!)
+  (click-field-start! 0)
+  (test-browser:type! page "Old ")
+  (field-shows! 0 "Old The Royal Arch")
+  (test-browser:press! page "RET")
+  (test-runner:wait-until (lambda () (equal? "Old The Royal Arch" (field 'name (car (routes/model:points))))))
+  (check-equal? "water" (field 'note (car (routes/model:points)))))
+
 (test "marking every pin of a loop and deleting asks first, as the route would be left empty"
   (plan! a b c)
   (routes/model:close-loop!)

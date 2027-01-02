@@ -2372,7 +2372,12 @@
 (define (%posn-view posn)
   (let ([view (views:posn-view posn)])
     (and view (views:buffer view)
-         (let ([node (layout:view-node view)]) (and node (not (layout:locked? node))))
+         (let ([node (layout:view-node view)])
+           ;; A popup is no part of the layout, but one being typed in, as a
+           ;; card, takes the caret where it is clicked.
+           (if node
+               (not (layout:locked? node))
+               (and (layout:popup-node view) (eq? view (layout:selected-view)))))
          view)))
 
 (define (%mouse-view who event)
@@ -2446,7 +2451,7 @@
                    (select-between! view c (if d (drag-anchor-position d) p) p mode #f))]))))))))
 
 (commands:define-command (drop-media posn media)
-  "Selects the view POSN is in, moves point to POSN as a click does, and puts MEDIA there as editing:paste-media does; does nothing in a locked view."
+  "Selects the view POSN is in, moves point to POSN as a click does, and puts MEDIA there as editing:paste-media does; does nothing in a locked view, nor in a popup that is not selected."
   (%check-media-list 'editing:drop-media media)
   (let ([view (%posn-view posn)])
     (when view
