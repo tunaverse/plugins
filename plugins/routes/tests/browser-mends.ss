@@ -154,6 +154,17 @@
     (applied!)
     (check-equal? before (positions))))
 
+(test "a point let go on the buttons over the map goes back"
+  (plan! a b c)
+  (let-values ([(x y) (pin 2)] [(u v) (center "document.querySelector('.map-controls button')")])
+    (down! x y)
+    (move! x (- y 20) #t)
+    (move! u v #t)
+    (up! u v))
+  (applied!)
+  (routes/model:wait)
+  (check-equal? (list a b c) (positions)))
+
 (test "a row let go over the map goes back"
   (plan! a b c)
   (let-values ([(x y) (lift-row! 1 3)] [(u v) (center "document.querySelector('tuna-map')")])
