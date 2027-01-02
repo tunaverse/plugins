@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (options) (brouter) (codicons)
+(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (options) (brouter) (codicons) (design-tokens)
         (buffers) (views) (layout) (minibuffer) (command-picker) (echo-area) (map) (routes) (routes model) (routes page)
         (routes-test server))
 
@@ -153,6 +153,20 @@
         (click-at! u v)))
     (applied!)
     (check-equal? before (positions))))
+
+(test "the map does not move when a question opens under it or closes"
+  (plan! a b c)
+  (let ([at (lambda () (let-values ([(x y) (pin 2)]) (list (round x) (round y))))]
+        [height (lambda () (js "document.querySelector('tuna-map').clientHeight"))])
+    (let ([before (at)] [tall (height)])
+      (test-browser:press! page "C-c C-k")
+      (test-runner:wait-until (lambda () (< (height) tall)))
+      (drawn!)
+      (check-equal? before (at))
+      (test-browser:press! page "C-g")
+      (test-runner:wait-until (lambda () (= (height) tall)))
+      (drawn!)
+      (check-equal? before (at)))))
 
 (test "a point let go on the buttons over the map goes back"
   (plan! a b c)
@@ -340,7 +354,10 @@
       (wait (format "document.querySelectorAll('.routes-points li').length === ~a" points))
       (when (>= points 2)
         (drawn!))
-      (check-equal? view (map:camera (routes/page:the-map))))
+      ;; Not to the last bit, which a map shorter for a moment does not keep.
+      (let ([now (map:camera (routes/page:the-map))])
+        (check (centred? now (cons (vector-ref view 0) (vector-ref view 1))))
+        (check-equal? (vector-ref view 2) (vector-ref now 2))))
     (let-values ([(x y) (center "document.querySelector('tuna-map')")])
       ;; Adding with Alt, dragging that point, and the line out of pin 1.
       (unmoved (lambda ()

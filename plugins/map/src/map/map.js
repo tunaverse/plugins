@@ -2029,13 +2029,19 @@ rocket("tuna-map", {
           tell(handMoving);
           handMoving = false;
         });
+        let { clientWidth: width, clientHeight: height } = canvas;
         map.on("resize", () => {
           // MapLibre announces a resize outside a movement as a move too,
           // which no hand makes.
           if (!map.isMoving()) handMoving = false;
+          // MapLibre keeps the middle, so a question opening under the map
+          // would shift all that is on it.
+          const lower = canvas.clientWidth === width && height && canvas.clientHeight ? (canvas.clientHeight - height) / 2 : 0;
+          ({ clientWidth: width, clientHeight: height } = canvas);
           if (!handMoving) {
             if (props.camera.fit && (props.follows || !fitted)) fit(0);
             else if (pendingBox && fitBox(pendingBox, 0)) pendingBox = null;
+            else if (lower) map.panBy([0, lower], { duration: 0 }, notByHand);
           }
           // MapLibre calls a control's resize listener though an earlier one
           // removed it, so the credits are replaced after the event.
