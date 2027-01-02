@@ -343,9 +343,13 @@
   .routes-points li[aria-current="true"] .routes-mark { --map-pin-ink: var(--routes-picked); }
 
   .routes-notes h2 { margin-block-end: 0.25rem; }
-  .routes-notes li { display: grid; grid-template-columns: 1.375rem minmax(0, 1fr) auto; gap: 0.625rem; align-items: start; padding-block: 0.125rem; }
-  .routes-notes li > [data-icon-set] { justify-self: center; margin-block-start: 0.125rem; }
-  .routes-notes li:not(.routes-bad) > [data-icon-set] { color: light-dark(oklch(from var(--tuna-orange-9) 0.6 0.17 h), var(--routes-orange)); }
+  .routes-notes > ul > li { display: grid; grid-template-columns: 1.375rem minmax(0, 1fr) auto; column-gap: 0.625rem; align-items: start; padding-block: 0.125rem; }
+  /* As high as one line of the text, so that a picture or a higher button in it
+     is centred on the first line. */
+  .routes-first-line { display: flex; align-items: center; justify-content: center; block-size: 1lh; }
+  /* A button then reaches past its line by half of what it is higher. */
+  .routes-notes > ul > li[data-beside] { padding-block: max(0.125rem, (var(--routes-control) - 1lh) / 2); }
+  .routes-warning .routes-first-line > [data-icon-set] { color: light-dark(oklch(from var(--tuna-orange-9) 0.6 0.17 h), var(--routes-orange)); }
   .routes-notes li.routes-bad > div { color: var(--tuna-text); }
 
   .routes-tabs { display: flex; gap: 0.125rem; margin-inline: -0.125rem; padding: 0.125rem; border-radius: var(--tuna-radius-4); background-color: var(--tuna-surface-subtle); }

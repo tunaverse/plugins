@@ -394,6 +394,15 @@
         '("mousePressed" "mouseReleased") '(1 0)))
     '(1 2)))
 
+(test "the button that avoids what a warning names is centred on the first line beside it"
+  (plan! '(7.6 . 46.0) '(7.62 . 46.0))
+  (wait "Boolean(document.querySelector('.routes-warning .routes-first-line > button'))")
+  (applied!)
+  (check (< (js "(() => { const row = document.querySelector('.routes-warning'), text = row.children[1],
+                           r = row.querySelector('.routes-first-line > button').getBoundingClientRect();
+                     return Math.abs(r.y + r.height / 2 - (text.getBoundingClientRect().y + parseFloat(getComputedStyle(text).lineHeight) / 2)); })()")
+           1)))
+
 (test "a double click on the ground adds one point with one-click adding, zooms nothing and loses no typing"
   (plan! a b c)
   (test-browser:press! page "A")

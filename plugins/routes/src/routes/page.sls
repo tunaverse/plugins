@@ -336,7 +336,7 @@
     [(far)
      (let-values ([(tag count near?) (apply values note)])
        (haml (:li.routes-bad
-               (%icon 'error "!")
+               (:span.routes-first-line (%icon 'error "!"))
                (:div (:b (if (= count 1) "1 point is off any way." (format "~a points are off any way." count)))
                  (unless near? " No way is near.")
                  (unless %viewing
@@ -350,7 +350,7 @@
     [(failed)
      (let-values ([(tag i message) (apply values note)])
        (haml (:li.routes-bad
-               (%icon 'error "!")
+               (:span.routes-first-line (%icon 'error "!"))
                (:div (:b (format "No way from point ~a to ~a." (+ i 1) (+ i 2))) " " message
                  (unless %viewing
                    (:div.routes-row-acts
@@ -358,12 +358,14 @@
                      (%button "routes-button" "retry" "Work it out again" "Try again")))))))]
     [else
      (let-values ([(tag text length at kind) (apply values note)])
-       (haml (:li ([data-tuna-at (%mark (format "fit:~a:~a" at length))] [title "Show it on the map"])
-               (%icon 'warning "!")
+       (haml (:li.routes-warning ([data-tuna-at (%mark (format "fit:~a:~a" at length))] [title "Show it on the map"]
+                                  [data-beside (and (not %viewing) (memq kind '(steps ferry)) "true")])
+               (:span.routes-first-line (%icon 'warning "!"))
                (:div text " for " (routes/screen:length-text length) ", " (:span.routes-muted (routes/screen:at-text at)))
                (when (and (not %viewing) (memq kind '(steps ferry)))
-                 (%button "routes-quiet" (format "avoid:~a" (if (eq? kind 'steps) 'steps 'ferries))
-                   "Choose ways without them" "Avoid")))))]))
+                 (:span.routes-first-line
+                   (%button "routes-quiet" (format "avoid:~a" (if (eq? kind 'steps) 'steps 'ferries))
+                     "Choose ways without them" "Avoid"))))))]))
 
 (define (%draw-notes)
   (let ([found (routes/screen:notes %summary %stretches)])

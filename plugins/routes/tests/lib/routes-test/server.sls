@@ -14,6 +14,9 @@
   ;; A way from here goes far round.
   (define (%detour? lon lat) (and (= lon 7.5) (= lat 46.0)))
 
+  ;; A way from here starts up a flight of steps.
+  (define (%stairs? lon lat) (and (= lon 7.6) (= lat 46.0)))
+
   (define (%split text separator)
     (let loop ([i 0] [start 0] [out '()])
       (cond
@@ -43,7 +46,8 @@
                         (+ (/ (round (* 500000 (+ (cdr from) (cdr to)))) 1000000.0)
                            (if (%detour? (car from) (cdr from)) 0.05 0)))])
       (format "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"track-length\":\"100\",\"filtered ascend\":\"10\",\"messages\":[[\"Longitude\",\"Latitude\",\"Elevation\",\"Distance\",\"CostPerKm\",\"ElevCost\",\"TurnCost\",\"NodeCost\",\"InitialCost\",\"WayTags\",\"NodeTags\",\"Time\",\"Energy\"],~a,~a]},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[~a,~a,~a]}}]}"
-        (%row middle "highway=path surface=gravel") (%row to "highway=residential surface=asphalt")
+        (%row middle (if (%stairs? (car from) (cdr from)) "highway=steps" "highway=path surface=gravel"))
+        (%row to "highway=residential surface=asphalt")
         (%point from (%ground from)) (%point middle (%ground middle)) (%point to (%ground to)))))
 
   (define (%engine s)
