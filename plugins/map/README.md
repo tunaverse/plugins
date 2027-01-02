@@ -42,7 +42,7 @@ A point without a key and without room for its label is a dot. An element of the
 
 A posn is a press's position, as `transient:call-at` takes to open a menu at the pointer.
 
-A dragged point goes back to where the map has it unless the hook's plugin sets the points and lines again. One let go off the map goes back, and so does what is in hand when the points change; the map then raises `map-points` on its element.
+A dragged point goes back to where the map has it unless the hook's plugin sets the points and lines again. One let go off the map, on what floats over it, or where it was taken hold of goes back, and so does what is in hand when the points change; the map then raises `map-points` on its element.
 
 ## Ground and terrain
 
