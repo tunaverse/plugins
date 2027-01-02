@@ -29,6 +29,7 @@
 (define %map #f)
 (define %viewing #f)
 (define %selected #f)
+(define %selected-at #f) ; its position, which it keeps as its index moves
 (define %out #f)
 (define %marked-points '())
 (define %line-hidden? #f)
@@ -740,6 +741,16 @@
     ;; Not a fit, which would take the map to the first point added to it.
     [else (map:set-camera! %map 0 0 0)]))
 
+;; An insert or a delete before the selected point moves its index. A loop's
+;; start and return share a position, so the nearest to the old index is it.
+(define (%selection positions)
+  (let ([there (filter (lambda (i) (equal? (list-ref positions i) %selected-at)) (iota (length positions)))])
+    (cond
+      [(pair? there)
+       (fold-left (lambda (best i) (if (< (abs (- i %selected)) (abs (- best %selected))) i best)) (car there) (cdr there))]
+      [(< %selected (length positions)) %selected]
+      [else #f])))
+
 (define (%update!)
   (let* ([id %viewing]
          [summary (routes/model:summary id)]
@@ -764,7 +775,8 @@
         (set! %unsaved? unsaved?)
         (set! %lines lines)
         (set! %picture (routes/screen:profile-picture line points))
-        (when (and %selected (>= %selected (length points))) (set! %selected #f))
+        (when %selected (set! %selected (%selection positions)))
+        (set! %selected-at (and %selected (list-ref positions %selected)))
         (%publish-data! (and %picture (routes/screen:cursor-data line lines)))
         (%publish-gpx! (and (pair? stretches) gpx) (%get summary 'title))
         (%show-on-map! line points)
@@ -872,6 +884,8 @@
 (define (select! i)
   "Selects the point I, or with #f none."
   (set! %selected i)
+  (set! %selected-at (and i (let ([points (routes/model:points %viewing)])
+                              (and (< i (length points)) (%get (list-ref points i) 'position)))))
   (when %map (map:select-point! %map i)))
 
 (define (choose! open?)

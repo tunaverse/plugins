@@ -419,6 +419,22 @@
     (applied!)
     (check-equal? view (map:camera (routes/page:the-map)))))
 
+(test "the selection stays with its point as the route changes about it"
+  (plan! a b c)
+  (routes/page:select! 2)
+  (applied!)
+  (for-each
+    (lambda (change! index)
+      (change!)
+      (routes/model:wait)
+      (applied!)
+      (check-equal? index (routes/page:selected)))
+    (list (lambda () (routes/model:insert-point! '(-105.285 . 40.02) #f 0))
+          (lambda () (routes/model:delete-point! 0))
+          (lambda () (test-browser:press! page "M-<up>"))
+          (lambda () (routes/model:undo!)))
+    '(3 2 1 2)))
+
 (test "a search on an empty route asks for places near the middle of the map"
   (plan! a b)
   (routes/model:clear!)
