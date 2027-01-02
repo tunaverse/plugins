@@ -418,13 +418,19 @@
         (cons 'title (brouter:need-title need)) (cons 'size (brouter:need-size need))
         (cons 'server (brouter:need-server need))))
 
+;; A route deleted since is no longer what the one being planned is saved as,
+;; though it keeps the id for a restore.
+(define (%saved-id state)
+  (let ([id (state-id state)])
+    (and id (routes/store:saved-route? id) id)))
+
 (define (summary . id)
   "Returns the route being planned, or the saved route ID, an association list of its title, name, sport, preferences, notes, saved id, points and figures, with what there is to download, needs, and of that the map areas beside its ways, nearby."
   (let-values ([(state results) (%reading 'routes/model:summary (and (pair? id) (car id)))])
     (append
       (list (cons 'title (%title state results)) (cons 'name (state-name state)) (cons 'sport (state-sport state))
             (cons 'preferences (state-preferences state)) (cons 'notes (state-notes state))
-            (cons 'id (state-id state)) (cons 'points (%points-of state results)))
+            (cons 'id (%saved-id state)) (cons 'points (%points-of state results)))
       (%figures state results)
       (let ([saved? (and (pair? id) (car id))])
         (list (cons 'needs (if saved? '() (map %need-alist (needs))))
@@ -831,12 +837,14 @@
 (define (delete! id)
   "Deletes the saved route ID; routes/model:restore! brings it back."
   (%check-saved 'routes/model:delete! id)
-  (routes/store:set-deleted! id #t))
+  (routes/store:set-deleted! id #t)
+  (changed 'route))
 
 (define (restore! id)
   "Brings the deleted route ID back."
   (%check-saved 'routes/model:restore! id)
-  (routes/store:set-deleted! id #f))
+  (routes/store:set-deleted! id #f)
+  (changed 'route))
 
 ;;; Places
 

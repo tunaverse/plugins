@@ -80,6 +80,10 @@
 (define (summaries deleted?)
   (map %summary (sqlite-rows (%open) (string-append %columns "where deleted = ? order by changed desc, id desc") (if deleted? 1 0))))
 
+(define (saved-route? id)
+  "Returns whether ID is a saved route's, and not a deleted one's."
+  (and (sqlite-row (%open) "select 1 from route where id = ? and deleted = 0" id) #t))
+
 (define (summary id)
   (let ([row (sqlite-row (%open) (string-append %columns "where id = ?") id)])
     (and row (%summary row))))

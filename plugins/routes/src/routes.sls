@@ -1098,7 +1098,12 @@
   (when (eq? m (routes/page:the-map)) (routes/page:map-switched!)))
 
 (define (%changed what)
-  (%redraw)
+  ;; A saved route looked at can be deleted from another browser, and then
+  ;; there is nothing of it to draw.
+  (let ([id (routes/page:viewing)])
+    (if (and id (not (exists (lambda (e) (eqv? (%get e 'id) id)) (routes/model:saved))))
+        (routes/page:show! #f)
+        (%redraw)))
   (when (routes/list:buffer) (routes/list:refresh!)))
 
 (define (%units-changed)

@@ -455,6 +455,21 @@
           (lambda () (routes/model:undo!)))
     '(3 2 1 2)))
 
+(test "deleting the saved route that is planned, or looked at, leaves a draft on the page"
+  (define (heading-says text)
+    (wait (format "document.querySelector('tuna-routes .routes-head p').textContent === '~a'" text)))
+  (plan! a b c)
+  (let ([id (routes/model:save!)])
+    (heading-says "Saved")
+    (routes/model:delete! id)
+    (heading-says "Draft, kept as you go"))
+  (let ([id (routes/model:save!)])
+    (routes/page:show! id)
+    (wait "document.querySelector('tuna-routes .routes-head p').textContent.startsWith('Saved on')")
+    (routes/model:delete! id)
+    (heading-says "Draft, kept as you go")
+    (check-equal? #f (routes/page:viewing))))
+
 (test "a search on an empty route asks for places near the middle of the map"
   (plan! a b)
   (routes/model:clear!)
