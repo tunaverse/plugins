@@ -183,7 +183,7 @@
         (and c (<= (abs (- (car c) (car at))) 1) (<= (abs (- (cdr c) (cdr at))) 1))))
     menu-corner))
 
-(test "a finger's menu opens at the pointer, and a press elsewhere on the map leaves one menu or none"
+(test "a finger's menu opens at the pointer, a right press elsewhere moves it, and a press elsewhere only closes it"
   (set! menus? #t)
   (forget!)
   (hold! on-ground)
@@ -194,9 +194,8 @@
   (forget!)
   ;; Above the open menu, which starts where the last press was.
   (map-test/page:click! page (car on-ground) (- (cdr on-ground) 20))
-  (heard! 1)
   (test-runner:wait-until (lambda () (applied!) (null? (popups))))
-  (check-equal? '((ground ())) heard)
+  (check-equal? '() heard)
   (set! menus? #f))
 
 (test "a map that takes no menu tells of none"
