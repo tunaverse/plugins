@@ -307,13 +307,15 @@
   (saved:set! chosen-speeds (cons (cons sport (inexact kmh)) (remp (lambda (e) (eq? (car e) sport)) (chosen-speeds))))
   (changed 'stretches))
 
-(define (%detour? state results i)
+;; How many metres more than the straight line the stretch I takes, when that is
+;; far round, else #f.
+(define (%detour-more state results i)
   (let ([result (list-ref results i)])
     (and (%done? result)
          (eq? (list-ref (state-legs state) i) 'routed)
          (let-values ([(from to) (stretch-ends state i)])
-           (let ([length (%length-of result)])
-             (and (> length 1000) (> length (* 3 (brouter:distance from to)))))))))
+           (let ([length (%length-of result)] [straight (brouter:distance from to)])
+             (and (> length 1000) (> length (* 3 straight)) (- length straight)))))))
 
 ;; A trail limit can send a way far round rather than fail, which nothing else
 ;; tells.
@@ -323,12 +325,12 @@
         (let loop ([rest results] [i 0] [at 0.0] [out '()])
           (if (null? rest)
               (reverse out)
-              (let ([length (%length-of (car rest))])
+              (let ([length (%length-of (car rest))] [more (%detour-more state results i)])
                 (loop (cdr rest) (+ i 1) (+ at length)
-                  (if (%detour? state results i)
-                      (cons (list (cons 'kind 'detour)
-                                  (cons 'text (format "A long way round, trails above T~a left out" trail))
-                                  (cons 'at at) (cons 'length length))
+                  (if more
+                      (cons (list (cons 'kind 'detour) (cons 'text "A long way round")
+                                  (cons 'because (format "trails above T~a left out" trail))
+                                  (cons 'at at) (cons 'length length) (cons 'more more))
                         out)
                       out)))))
         '())))

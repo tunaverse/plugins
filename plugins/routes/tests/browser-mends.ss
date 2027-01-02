@@ -394,6 +394,29 @@
         '("mousePressed" "mouseReleased") '(1 0)))
     '(1 2)))
 
+(test "warnings of one kind are one line, which lists its places, and one button allows harder trails"
+  ;; The stand-in goes far round from the first place alone.
+  (define line "document.querySelector('.routes-warning .routes-open')")
+  (apply plan! (map (lambda (i) (if (even? i) '(7.5 . 46.0) '(7.52 . 46.0))) (iota 6)))
+  (wait (format "Boolean(~a)" line))
+  (check (js (format "/^A long way round in 3 places, .+ more: trails above T3 left out/.test(~a.textContent.trim())" line)))
+  (check-equal? 1 (js "document.querySelectorAll('.routes-warning').length"))
+  (check-equal? 1 (js "[...document.querySelectorAll('.routes-notes button')].filter((e) => e.textContent === 'Allow harder trails').length"))
+  (check-equal? 0 (js "document.querySelectorAll('.routes-notes li li').length"))
+  (let-values ([(x y) (center line)])
+    (click-at! x y))
+  (wait "document.querySelectorAll('.routes-notes li li').length === 3")
+  (applied!)
+  (check-equal? "true" (js (format "~a.getAttribute('aria-expanded')" line)))
+  (check-equal? "at the start" (js "document.querySelector('.routes-notes li li').firstChild.textContent.trim()"))
+  (zoom-to! a 12)
+  (let-values ([(x y) (center "document.querySelectorAll('.routes-notes li li')[1]")])
+    (click-at! x y))
+  (test-runner:wait-until (lambda () (< (abs (- 7.51 (vector-ref (map:camera (routes/page:the-map)) 0))) 0.02)))
+  (let-values ([(x y) (center "document.querySelector('.routes-warning .routes-row-acts button')")])
+    (click-at! x y))
+  (test-runner:wait-until (lambda () (= 4 (field 'trail (field 'preferences (routes/model:summary)))))))
+
 (test "the button that avoids what a warning names is centred on the first line beside it"
   (plan! '(7.6 . 46.0) '(7.62 . 46.0))
   (wait "Boolean(document.querySelector('.routes-warning .routes-first-line > button'))")

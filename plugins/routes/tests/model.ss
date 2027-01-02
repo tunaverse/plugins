@@ -280,9 +280,31 @@
   (define (kinds-warned) (map (lambda (w) (field 'kind w)) (field 'warnings (routes/model:summary))))
   (routes/model:plan! (list '(7.5 . 46.0) '(7.52 . 46.0)) 'hiking)
   (check-equal? '(detour) (kinds-warned))
+  (let ([warning (car (field 'warnings (routes/model:summary)))])
+    (check (< 1000 (field 'more warning) (field 'length warning))))
   (routes/model:set-sport! 'gravel)
   (routes/model:wait)
   (check-equal? '() (kinds-warned)))
+
+(test "the warnings of one kind are one line, and what a hiker has most to lose by comes first"
+  (define (warned kind text at length . more)
+    (append (list (cons 'kind kind) (cons 'text text) (cons 'at at) (cons 'length length)) more))
+  (define (detour at)
+    (warned 'detour "A long way round" at 2000.0 '(because . "trails above T3 left out") '(more . 1200.0)))
+  (define notes
+    (routes/screen:notes
+      (list (cons 'points '())
+            (cons 'warnings (list (warned 'steps "Steps" 0.0 3.0) (detour 100.0) (warned 'ferry "Ferry" 500.0 3000.0)
+                              (detour 5000.0) (warned 'grade "Trail harder than T3" 9000.0 400.0)
+                              (warned 'steps "Steps" 9500.0 20.0) (warned 'far "No way is near a point" 0.0 5.0))))
+      '()))
+  (options:set! activities/text:units 'imperial)
+  (check-equal? '(grade ferry detour steps) (map cadr notes))
+  (check-equal?
+    '("Trail harder than T3 for 0.2 mi" "Ferry for 1.9 mi"
+      "A long way round in 2 places, 1.5 mi more: trails above T3 left out" "Steps in 2 places, 80 ft in all")
+    (map (lambda (note) (routes/screen:warning-text (cadr note) (caddr note))) notes))
+  (options:set! activities/text:units 'metric))
 
 (test "a place at the start of the route says so, and a short length reads in tens"
   (options:set! activities/text:units 'imperial)

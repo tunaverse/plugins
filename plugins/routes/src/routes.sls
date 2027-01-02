@@ -774,6 +774,8 @@
         [(string=? name "delete-far") (commands:run delete-far-points)]
         [(string=? name "retry") (commands:run retry)]
         [(string=? name "avoid") (%set-preference! 'avoid (cons (symbol) (remq (symbol) (%get (%preferences) 'avoid))))]
+        [(string=? name "harder") (%set-preference! 'trail (+ 1 (%get (%preferences) 'trail)))]
+        [(string=? name "warning") (routes/page:toggle-warning! (symbol))]
         [(string=? name "fit")
          (let-values ([(at length-text) (%split rest)])
            (let ([places (routes/page:part-places (string->number at) (string->number length-text))])

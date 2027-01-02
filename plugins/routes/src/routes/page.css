@@ -351,6 +351,25 @@
   .routes-notes > ul > li[data-beside] { padding-block: max(0.125rem, (var(--routes-control) - 1lh) / 2); }
   .routes-warning .routes-first-line > [data-icon-set] { color: light-dark(oklch(from var(--tuna-orange-9) 0.6 0.17 h), var(--routes-orange)); }
   .routes-notes li.routes-bad > div { color: var(--tuna-text); }
+  /* The line that lists its places is a button that reads as the text it is. */
+  .routes-plan .routes-side .routes-notes button.routes-open {
+    align-items: start;
+    justify-content: start;
+    gap: 0.25rem;
+    min-block-size: 0;
+    padding: 0;
+    text-align: start;
+    white-space: normal;
+    line-height: inherit;
+  }
+  .routes-notes li > :is(ul, .routes-row-acts) { grid-column: 2 / -1; }
+  .routes-notes li > ul > li {
+    display: flex;
+    gap: 0.625rem;
+    align-items: center;
+    min-block-size: max(1.5rem, var(--tuna-target-size, 0rem));
+    border-radius: var(--tuna-control-radius);
+  }
 
   .routes-tabs { display: flex; gap: 0.125rem; margin-inline: -0.125rem; padding: 0.125rem; border-radius: var(--tuna-radius-4); background-color: var(--tuna-surface-subtle); }
   .routes-plan .routes-side .routes-tabs button { flex: auto; min-block-size: 1.5rem; min-inline-size: 0; padding-inline: 0.375rem; }

@@ -33,6 +33,7 @@
 (define %marked-points '())
 (define %line-hidden? #f)
 (define %warning -1)
+(define %open-warnings '()) ; kinds whose places are listed
 (define %choosing? #f)
 (define %finding? #f)
 (define %found #f)
@@ -357,15 +358,48 @@
                      (%button "routes-button" (format "straight:~a" i) "Join them with a straight line" "Go straight there")
                      (%button "routes-button" "retry" "Work it out again" "Try again")))))))]
     [else
-     (let-values ([(tag text length at kind) (apply values note)])
-       (haml (:li.routes-warning ([data-tuna-at (%mark (format "fit:~a:~a" at length))] [title "Show it on the map"]
-                                  [data-beside (and (not %viewing) (memq kind '(steps ferry)) "true")])
-               (:span.routes-first-line (%icon 'warning "!"))
-               (:div text " for " (routes/screen:length-text length) ", " (:span.routes-muted (routes/screen:at-text at)))
-               (when (and (not %viewing) (memq kind '(steps ferry)))
-                 (:span.routes-first-line
-                   (%button "routes-quiet" (format "avoid:~a" (if (eq? kind 'steps) 'steps 'ferries))
-                     "Choose ways without them" "Avoid"))))))]))
+     (let-values ([(tag kind places) (apply values note)])
+       (%draw-warning kind places))]))
+
+(define (%fit-mark place)
+  (%mark (format "fit:~a:~a" (%get place 'at) (%get place 'length))))
+
+;; The choice that a warning of KIND leaves out every place of, or #f.
+(define (%avoidable kind)
+  (case kind [(steps) "steps"] [(ferry) "ferries"] [else #f]))
+
+(define (%draw-warning kind places)
+  (let ([one (and (null? (cdr places)) (car places))]
+        [open? (memq kind %open-warnings)]
+        [avoid (and (not %viewing) (%avoidable kind))])
+    (haml (:li.routes-warning ([data-beside (and avoid "true")])
+            (:span.routes-first-line (%icon 'warning "!"))
+            (if one
+                (haml (:div ([data-tuna-at (%fit-mark one)] [title "Show it on the map"])
+                        (routes/screen:warning-text kind places) ", "
+                        (:span.routes-muted (routes/screen:at-text (%get one 'at)))))
+                (haml (:div
+                        (:button.routes-open ([type "button"] [tabindex "-1"] [aria-expanded (if open? "true" "false")]
+                                              [title (if open? "Hide the places" "List the places")]
+                                              [data-tuna-at (%mark (format "warning:~a" kind))])
+                          (:span (routes/screen:warning-text kind places))
+                          (:span.routes-first-line
+                            (if open? (%icon 'chevron-down "▾") (%icon 'chevron-right "▸")))))))
+            (when avoid
+              (:span.routes-first-line
+                (%button "routes-quiet" (format "avoid:~a" avoid) "Choose ways without them" "Avoid")))
+            (when (and (not one) open?)
+              (:ul (map (lambda (place)
+                          (haml (:li ([data-tuna-at (%fit-mark place)] [title "Show it on the map"])
+                                  (routes/screen:at-text (%get place 'at))
+                                  (:span.routes-end.routes-muted (routes/screen:place-size kind place)))))
+                     places)))
+            ;; Only a trail limit under the hardest makes a long way round.
+            (when (and (not %viewing) (eq? kind 'detour))
+              (:div.routes-row-acts
+                (%button "routes-button" "harder"
+                  (format "Take trails up to T~a" (+ 1 (%get (%get %summary 'preferences) 'trail)))
+                  "Allow harder trails")))))))
 
 (define (%draw-notes)
   (let ([found (routes/screen:notes %summary %stretches)])
@@ -812,6 +846,7 @@
   (set! %marked-points '())
   (set! %line-hidden? #f)
   (set! %warning -1)
+  (set! %open-warnings '())
   (set! %choosing? #f)
   (set! %summary #f)
   (set! %positions '())
@@ -865,14 +900,20 @@
                       [rest (- (length names) (length (cdr rest)))]
                       [else (length names)]))))
 
+(define (toggle-warning! kind)
+  "Lists the places of the warnings of KIND, or hides them."
+  (set! %open-warnings (if (memq kind %open-warnings) (remq kind %open-warnings) (cons kind %open-warnings))))
+
 (define (next-warning!)
-  "Returns the places of the next warning, or #f with none."
-  (let ([warnings (filter (lambda (note) (eq? (car note) 'warning)) (routes/screen:notes %summary %stretches))])
-    (and (pair? warnings)
+  "Returns the places of the route where the next warning is, in the order listed, or #f with none."
+  (let ([found (apply append
+                 (map (lambda (note) (if (eq? (car note) 'warning) (caddr note) '()))
+                   (routes/screen:notes %summary %stretches)))])
+    (and (pair? found)
          (begin
-           (set! %warning (mod (+ %warning 1) (length warnings)))
-           (let-values ([(tag text length at kind) (apply values (list-ref warnings %warning))])
-             (part-places at length))))))
+           (set! %warning (mod (+ %warning 1) (length found)))
+           (let ([place (list-ref found %warning)])
+             (part-places (%get place 'at) (%get place 'length)))))))
 
 (define (marked-points)
   "Returns the indices of the marked points."

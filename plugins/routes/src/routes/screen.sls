@@ -458,12 +458,34 @@
      (string-append (string (char-upcase (string-ref kind 0)))
        (list->string (map (lambda (c) (if (char=? c #\_) #\space c)) (cdr (string->list kind)))))]))
 
+;; What a hiker has most to lose by not knowing comes first.
+(define %warning-order '(grade construction no-bicycles ferry detour surface sand steps))
+
 (define (at-text metres)
   "Returns where a place METRES along the route is."
   (if (< metres 30) "at the start" (format "at ~a" (length-text metres))))
 
+(define (%sum places name)
+  (fold-left (lambda (sum place) (+ sum (%get place name))) 0.0 places))
+
+(define (warning-text kind places)
+  "Returns the one line for the PLACES of the warning KIND, which says what, in how many places and how far."
+  (let ([what (%get (car places) 'text)]
+        [in (if (null? (cdr places)) "" (format " in ~a places" (length places)))])
+    (cond
+      [(eq? kind 'detour)
+       (format "~a~a, ~a more: ~a" what in (length-text (%sum places 'more)) (%get (car places) 'because))]
+      [(null? (cdr places)) (format "~a for ~a" what (length-text (%sum places 'length)))]
+      [else (format "~a~a, ~a in all" what in (length-text (%sum places 'length)))])))
+
+(define (place-size kind place)
+  "Returns how far the PLACE of a warning of KIND goes, or for a long way round how much more."
+  (if (eq? kind 'detour)
+      (format "~a more" (length-text (%get place 'more)))
+      (length-text (%get place 'length))))
+
 (define (notes summary stretches)
-  "Returns what to look out for: the points far from any way, counted in one, stretches with no way, and warnings, each a list that starts with far, failed or warning; far then has their count and whether any has a way near it."
+  "Returns what to look out for: the points far from any way, counted in one, stretches with no way, and the warnings of each kind, each a list that starts with far, failed or warning; far then has their count and whether any has a way near it, and warning has the kind and its places along the route, as routes/model:summary has them."
   (let* ([lost (filter (lambda (p) (%get p 'far)) (%get summary 'points))]
          [far (if (null? lost)
                   '()
@@ -473,6 +495,9 @@
                           (and (eq? (%get s 'state) 'failed) (not (memq (%get s 'reason) '(missing far)))
                                (list 'failed i (%get s 'message))))
                      stretches (iota (length stretches))))]
-         [warnings (map (lambda (w) (list 'warning (%get w 'text) (%get w 'length) (%get w 'at) (%get w 'kind)))
-                     (remp (lambda (w) (eq? (%get w 'kind) 'far)) (%get summary 'warnings)))])
+         [warnings (filter values
+                     (map (lambda (kind)
+                            (let ([places (filter (lambda (w) (eq? (%get w 'kind) kind)) (%get summary 'warnings))])
+                              (and (pair? places) (list 'warning kind places))))
+                       %warning-order))])
     (append far failed warnings)))
